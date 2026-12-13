@@ -3,16 +3,16 @@
  "allow_rename": 0,
  "autoname": "naming_series:",
  "creation": "2026-12-13 17:00:00.000000",
- "description": "Cotización de flete al cliente: Costo = Km×Costo/Km + Casetas + Días×Costo fijo + Riesgo% × (Km×Costo/Km + Casetas); Precio = Costo / (1 − Margen)",
+ "description": "Cotización de flete al cliente. Regreso completo = Km×Costo km + Casetas + Días regreso×Costo día; Costo = Km×Costo km + Casetas + (Días ida + maniobra)×Costo día + Riesgo%×Regreso completo; Precio = Costo / (1 − Margen)",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
   "naming_series",
   "cliente",
   "fecha",
-  "valida_hasta",
+  "vigencia_hasta",
   "column_break_estado",
-  "status",
+  "estado",
   "viaje",
   "section_ruta",
   "origen",
@@ -26,35 +26,44 @@
   "distancia_km",
   "duracion_horas",
   "column_break_casetas",
-  "casetas_base",
+  "casetas_ida_api",
   "factor_casetas",
-  "casetas",
+  "casetas_ida",
+  "section_tiempo",
+  "horas_operacion_dia",
+  "dias_ida",
+  "column_break_tiempo",
+  "dias_regreso",
+  "dias_maniobra",
   "section_costos",
-  "costo_por_km",
-  "costo_distancia",
+  "costo_km_variable",
+  "costo_dia_fijo",
   "column_break_costos",
-  "dias",
-  "costo_fijo_dia",
-  "costo_dias",
   "riesgo_regreso_vacio",
   "riesgo_slider",
-  "riesgo_retorno",
+  "section_desglose",
+  "costo_ida",
+  "costo_fijo_ida",
+  "column_break_desglose",
+  "costo_regreso_completo",
+  "costo_regreso_esperado",
   "section_precio",
   "costo_total",
-  "margen",
+  "margen_objetivo",
   "column_break_precio",
   "moneda",
-  "precio",
-  "utilidad"
+  "precio_sugerido",
+  "utilidad_estimada",
+  "amended_from"
  ],
  "fields": [
   {
-   "default": "CF-.YYYY.-.#####",
+   "default": "CPQ-.YYYY.-.#####",
    "fieldname": "naming_series",
    "fieldtype": "Select",
    "label": "Serie",
    "no_copy": 1,
-   "options": "CF-.YYYY.-.#####",
+   "options": "CPQ-.YYYY.-.#####",
    "print_hide": 1,
    "reqd": 1
   },
@@ -75,26 +84,28 @@
    "reqd": 1
   },
   {
-   "fieldname": "valida_hasta",
+   "fieldname": "vigencia_hasta",
    "fieldtype": "Date",
-   "label": "Válida Hasta"
+   "label": "Vigencia Hasta"
   },
   {
    "fieldname": "column_break_estado",
    "fieldtype": "Column Break"
   },
   {
+   "allow_on_submit": 1,
    "default": "Borrador",
-   "fieldname": "status",
+   "fieldname": "estado",
    "fieldtype": "Select",
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Estado",
    "no_copy": 1,
-   "options": "Borrador\nEnviada\nAceptada\nRechazada",
+   "options": "Borrador\nEnviada\nAceptada\nRechazada\nExpirada",
    "reqd": 1
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "viaje",
    "fieldtype": "Link",
    "label": "Viaje",
@@ -176,9 +187,9 @@
   },
   {
    "description": "Costo de casetas para automóvil (Google Maps o captura manual)",
-   "fieldname": "casetas_base",
+   "fieldname": "casetas_ida_api",
    "fieldtype": "Currency",
-   "label": "Casetas Base (auto)",
+   "label": "Casetas Ida (API / auto)",
    "non_negative": 1,
    "options": "moneda"
   },
@@ -190,11 +201,51 @@
    "non_negative": 1
   },
   {
-   "fieldname": "casetas",
+   "description": "= Casetas API × Factor; editable",
+   "fieldname": "casetas_ida",
    "fieldtype": "Currency",
-   "label": "Casetas",
-   "options": "moneda",
-   "read_only": 1
+   "label": "Casetas Estimadas (solo ida)",
+   "options": "moneda"
+  },
+  {
+   "fieldname": "section_tiempo",
+   "fieldtype": "Section Break",
+   "label": "Tiempo"
+  },
+  {
+   "default": "10",
+   "fieldname": "horas_operacion_dia",
+   "fieldtype": "Float",
+   "label": "Horas de Operación por Día",
+   "non_negative": 1
+  },
+  {
+   "description": "Calculado: Duración / Horas por día; editable",
+   "fieldname": "dias_ida",
+   "fieldtype": "Float",
+   "label": "Días Ida",
+   "non_negative": 1,
+   "precision": "2"
+  },
+  {
+   "fieldname": "column_break_tiempo",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Por defecto = Días Ida; editable",
+   "fieldname": "dias_regreso",
+   "fieldtype": "Float",
+   "label": "Días Regreso",
+   "non_negative": 1,
+   "precision": "2"
+  },
+  {
+   "description": "Carga / descarga; editable",
+   "fieldname": "dias_maniobra",
+   "fieldtype": "Float",
+   "label": "Días Maniobra",
+   "non_negative": 1,
+   "precision": "2"
   },
   {
    "fieldname": "section_costos",
@@ -202,47 +253,26 @@
    "label": "Costos"
   },
   {
-   "fieldname": "costo_por_km",
+   "fieldname": "costo_km_variable",
    "fieldtype": "Currency",
-   "label": "Costo por Km",
+   "label": "Costo Km Variable",
    "non_negative": 1,
    "options": "moneda"
   },
   {
-   "fieldname": "costo_distancia",
+   "fieldname": "costo_dia_fijo",
    "fieldtype": "Currency",
-   "label": "Costo por Distancia",
-   "options": "moneda",
-   "read_only": 1
+   "label": "Costo Día Fijo",
+   "non_negative": 1,
+   "options": "moneda"
   },
   {
    "fieldname": "column_break_costos",
    "fieldtype": "Column Break"
   },
   {
-   "default": "1",
-   "fieldname": "dias",
-   "fieldtype": "Float",
-   "label": "Días",
-   "non_negative": 1
-  },
-  {
-   "fieldname": "costo_fijo_dia",
-   "fieldtype": "Currency",
-   "label": "Costo Fijo por Día",
-   "non_negative": 1,
-   "options": "moneda"
-  },
-  {
-   "fieldname": "costo_dias",
-   "fieldtype": "Currency",
-   "label": "Costo por Días",
-   "options": "moneda",
-   "read_only": 1
-  },
-  {
-   "default": "0",
-   "description": "0% = carga de retorno asegurada · 100% = sin retorno. Se aplica a (Costo por Distancia + Casetas) del regreso.",
+   "default": "60",
+   "description": "0% = carga de retorno asegurada · 100% = sin retorno. Se aplica al costo completo del regreso (km + casetas + días × costo fijo).",
    "fieldname": "riesgo_regreso_vacio",
    "fieldtype": "Percent",
    "label": "Riesgo de Regreso Vacío",
@@ -254,11 +284,39 @@
    "label": "Riesgo Slider"
   },
   {
-   "description": "Riesgo de Regreso Vacío % × (Costo por Distancia + Casetas)",
-   "fieldname": "riesgo_retorno",
+   "fieldname": "section_desglose",
+   "fieldtype": "Section Break",
+   "label": "Desglose"
+  },
+  {
+   "fieldname": "costo_ida",
    "fieldtype": "Currency",
-   "label": "Riesgo de Retorno",
-   "non_negative": 1,
+   "label": "Costo Ida (km + casetas)",
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "costo_fijo_ida",
+   "fieldtype": "Currency",
+   "label": "Costo Fijo Ida",
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_desglose",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "costo_regreso_completo",
+   "fieldtype": "Currency",
+   "label": "Costo Regreso Completo",
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "costo_regreso_esperado",
+   "fieldtype": "Currency",
+   "label": "Costo Regreso Esperado",
    "options": "moneda",
    "read_only": 1
   },
@@ -277,9 +335,9 @@
   },
   {
    "description": "Se toma del Tipo de Unidad; editable",
-   "fieldname": "margen",
+   "fieldname": "margen_objetivo",
    "fieldtype": "Percent",
-   "label": "Margen"
+   "label": "Margen Objetivo"
   },
   {
    "fieldname": "column_break_precio",
@@ -295,24 +353,34 @@
   },
   {
    "bold": 1,
-   "fieldname": "precio",
+   "fieldname": "precio_sugerido",
    "fieldtype": "Currency",
    "in_list_view": 1,
-   "label": "Precio",
+   "label": "Precio Sugerido",
    "options": "moneda",
    "read_only": 1
   },
   {
-   "fieldname": "utilidad",
+   "fieldname": "utilidad_estimada",
    "fieldtype": "Currency",
-   "label": "Utilidad",
+   "label": "Utilidad Estimada",
    "options": "moneda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "no_copy": 1,
+   "options": "Cotizacion Flete",
+   "print_hide": 1,
    "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
+ "is_submittable": 1,
  "links": [],
- "modified": "2026-12-13 18:00:00.000000",
+ "modified": "2026-12-13 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Cotizacion Flete",
@@ -320,6 +388,8 @@
  "owner": "Administrator",
  "permissions": [
   {
+   "amend": 1,
+   "cancel": 1,
    "create": 1,
    "delete": 1,
    "email": 1,
@@ -329,6 +399,7 @@
    "report": 1,
    "role": "System Manager",
    "share": 1,
+   "submit": 1,
    "write": 1
   }
  ],

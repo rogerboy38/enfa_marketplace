@@ -1,36 +1,50 @@
 // Copyright (c) 2026, AMB WELLNESS and contributors
 // For license information, please see license.txt
 
+// Mirrors CotizacionFlete.calcular() in cotizacion_flete.py; the server recalculates on save.
 const CF_INPUTS = [
-	"distancia_km", "costo_por_km", "casetas_base", "factor_casetas",
-	"dias", "costo_fijo_dia", "riesgo_regreso_vacio", "margen",
+	"distancia_km", "costo_km_variable", "casetas_ida", "dias_ida", "dias_regreso",
+	"dias_maniobra", "costo_dia_fijo", "riesgo_regreso_vacio", "margen_objetivo",
 ];
 
 function calcular(frm) {
 	const d = frm.doc;
-	if (flt(d.margen) >= 100) {
+	if (d.docstatus !== 0) return;
+	if (flt(d.margen_objetivo) >= 100) {
 		frappe.msgprint(__("El margen debe ser menor a 100%."));
 		return;
 	}
-	const casetas = flt(d.casetas_base) * flt(d.factor_casetas || 1);
-	const costo_distancia = flt(d.distancia_km) * flt(d.costo_por_km);
-	const costo_dias = flt(d.dias) * flt(d.costo_fijo_dia);
-	const riesgo_pct = Math.min(Math.max(flt(d.riesgo_regreso_vacio), 0), 100);
-	const riesgo_retorno = (riesgo_pct / 100) * (costo_distancia + casetas);
-	const costo_total = costo_distancia + casetas + costo_dias + riesgo_retorno;
-	const precio = costo_total / (1 - flt(d.margen) / 100);
+	const riesgo = Math.min(Math.max(flt(d.riesgo_regreso_vacio), 0), 100) / 100;
+	const km_cv = flt(d.distancia_km) * flt(d.costo_km_variable);
+	const costo_ida = km_cv + flt(d.casetas_ida);
+	const costo_fijo_ida = (flt(d.dias_ida) + flt(d.dias_maniobra)) * flt(d.costo_dia_fijo);
+	const costo_regreso_completo = km_cv + flt(d.casetas_ida) + flt(d.dias_regreso) * flt(d.costo_dia_fijo);
+	const costo_regreso_esperado = riesgo * costo_regreso_completo;
+	const costo_total = costo_ida + costo_fijo_ida + costo_regreso_esperado;
+	const precio_sugerido = costo_total / (1 - flt(d.margen_objetivo) / 100);
 	frm.set_value({
-		casetas, costo_distancia, costo_dias, riesgo_retorno, costo_total, precio,
-		utilidad: precio - costo_total,
+		costo_ida, costo_fijo_ida, costo_regreso_completo, costo_regreso_esperado,
+		costo_total, precio_sugerido, utilidad_estimada: precio_sugerido - costo_total,
 	});
 	render_riesgo_slider(frm);
+}
+
+function calcular_dias(frm) {
+	const horas_dia = flt(frm.doc.horas_operacion_dia) || 10;
+	const dias = flt(frm.doc.duracion_horas) / horas_dia;
+	frm.set_value({ dias_ida: dias, dias_regreso: dias }).then(() => calcular(frm));
+}
+
+function calcular_casetas(frm) {
+	if (!flt(frm.doc.casetas_ida_api)) return;
+	frm.set_value("casetas_ida", flt(frm.doc.casetas_ida_api) * flt(frm.doc.factor_casetas || 1));
 }
 
 function render_riesgo_slider(frm) {
 	const field = frm.fields_dict.riesgo_slider;
 	if (!field) return;
 	const value = Math.round(flt(frm.doc.riesgo_regreso_vacio));
-	const disabled = frm.doc.status === "Aceptada" || !frm.perm?.[0]?.write;
+	const disabled = frm.doc.docstatus !== 0 || !frm.perm?.[0]?.write;
 	const $w = $(field.wrapper);
 	if (!$w.find(".cf-riesgo-range").length) {
 		$w.html(`
@@ -63,7 +77,7 @@ const handlers = {
 
 	refresh(frm) {
 		render_riesgo_slider(frm);
-		if (frm.doc.fuente_ruta === "Google Maps" && frm.doc.status !== "Aceptada") {
+		if (frm.doc.docstatus === 0 && frm.doc.fuente_ruta === "Google Maps") {
 			frm.add_custom_button(__("Calcular ruta (Google Maps)"), () => {
 				if (!frm.doc.origen || !frm.doc.destino) {
 					frappe.msgprint(__("Capture Origen y Destino primero."));
@@ -72,11 +86,20 @@ const handlers = {
 				frm.call({ method: "calcular_ruta", doc: frm.doc, freeze: true }).then(() => frm.refresh_fields());
 			});
 		}
+		if (frm.doc.docstatus === 1 && frm.doc.estado === "Enviada") {
+			frm.add_custom_button(__("Aceptada"), () => frm.set_value("estado", "Aceptada").then(() => frm.save("Update")), __("Estado"));
+			frm.add_custom_button(__("Rechazada"), () => frm.set_value("estado", "Rechazada").then(() => frm.save("Update")), __("Estado"));
+		}
 	},
 
 	fuente_ruta(frm) {
 		frm.refresh();
 	},
+
+	duracion_horas: calcular_dias,
+	horas_operacion_dia: calcular_dias,
+	casetas_ida_api: calcular_casetas,
+	factor_casetas: calcular_casetas,
 
 	tipo_de_unidad(frm) {
 		if (!frm.doc.tipo_de_unidad) return;
@@ -84,12 +107,13 @@ const handlers = {
 			.get_value("Tipo de Unidad", frm.doc.tipo_de_unidad, ["factor_casetas", "margen_default"])
 			.then(({ message: r }) => {
 				if (!r) return;
-				frm.set_value({ factor_casetas: r.factor_casetas, margen: r.margen_default });
-				calcular(frm);
+				frm.set_value({ factor_casetas: r.factor_casetas, margen_objetivo: r.margen_default });
 			})
 			.catch(() => frappe.msgprint(__("No se pudo leer el Tipo de Unidad.")));
 	},
 };
 CF_INPUTS.forEach((field) => (handlers[field] = calcular));
+// dias_ida drives dias_regreso unless the user then overrides dias_regreso
+handlers.dias_ida = (frm) => frm.set_value("dias_regreso", frm.doc.dias_ida).then(() => calcular(frm));
 
 frappe.ui.form.on("Cotizacion Flete", handlers);

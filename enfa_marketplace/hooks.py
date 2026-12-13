@@ -264,3 +264,7 @@ after_install = "enfa_marketplace.install.after_install"
 fixtures = [
 	{"dt": "Custom Field", "filters": [["name", "in", ["Vehicle-custom_transportista"]]]},
 ]
+
+scheduler_events = {
+	"daily": ["enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.cotizacion_flete.expirar_cotizaciones"],
+}

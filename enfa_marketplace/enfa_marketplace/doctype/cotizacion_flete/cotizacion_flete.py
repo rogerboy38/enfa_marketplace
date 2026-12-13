@@ -16,18 +16,28 @@ class CotizacionFlete(Document):
 		self.set_valores_tipo_de_unidad()
 
 	def validate(self):
-		self.calcular()
-		self.validate_aceptada()
+		self.validate_estado()
+		if self.docstatus == 0:
+			self.calcular()
 
-	def on_update(self):
-		if self.status == "Aceptada" and not self.viaje:
+	def on_submit(self):
+		self.db_set("estado", "Enviada")
+
+	def before_update_after_submit(self):
+		# validate() does not run on Update after Submit; estado changes happen here
+		self.validate_estado()
+
+	def on_update_after_submit(self):
+		if self.estado == "Aceptada" and not self.viaje:
 			self.crear_viaje()
 
 	def set_defaults_from_settings(self):
-		if not self.costo_por_km:
-			self.costo_por_km = flt(frappe.db.get_single_value("ENFA Settings", "costo_por_km_default"))
-		if not self.costo_fijo_dia:
-			self.costo_fijo_dia = flt(frappe.db.get_single_value("ENFA Settings", "costo_fijo_dia_default"))
+		# TODO: fill costo_km_variable / costo_dia_fijo from the Tipo de Unidad Flete cost profile
+		# (spec 4.2 resolver_tarifas) once it exists; editable inputs until then.
+		if not self.costo_km_variable:
+			self.costo_km_variable = flt(frappe.db.get_single_value("ENFA Settings", "costo_por_km_default"))
+		if not self.costo_dia_fijo:
+			self.costo_dia_fijo = flt(frappe.db.get_single_value("ENFA Settings", "costo_fijo_dia_default"))
 
 	def set_valores_tipo_de_unidad(self):
 		"""New doc: fill empty factor/margen from the unit. Unit changed later: refresh both (same as the form)."""
@@ -40,32 +50,49 @@ class CotizacionFlete(Document):
 		)
 		if cambio or not flt(self.factor_casetas):
 			self.factor_casetas = factor
-		if cambio or (self.is_new() and not flt(self.margen)):
-			self.margen = margen
+		if cambio or (self.is_new() and not flt(self.margen_objetivo)):
+			self.margen_objetivo = margen
+		if cambio and flt(self.casetas_ida_api):
+			self.casetas_ida = flt(self.casetas_ida_api) * flt(self.factor_casetas)
+
+	def calcular_dias(self):
+		"""Days default from duration / operating hours; values already set are user overrides."""
+		horas_dia = flt(self.horas_operacion_dia) or 10
+		if not flt(self.duracion_horas) and flt(self.distancia_km):
+			# TODO: velocidad_promedio_kmh from Tipo de Unidad Flete (spec 2.3 Manual mode); 60 km/h until then
+			self.duracion_horas = flt(self.distancia_km) / 60
+		if not flt(self.dias_ida):
+			self.dias_ida = flt(self.duracion_horas) / horas_dia
+		if not flt(self.dias_regreso):
+			self.dias_regreso = self.dias_ida
 
 	def calcular(self):
-		"""Costo = Km x Costo/Km + Casetas + Dias x Costo fijo/dia + Riesgo de retorno; Precio = Costo / (1 - Margen).
-
-		Riesgo de retorno = Riesgo de Regreso Vacio % x (Costo por Distancia + Casetas): the expected cost of
-		driving back empty. Fixed daily cost is not included because Dias already covers the round trip.
-		"""
-		if flt(self.margen) >= 100:
+		"""Regreso completo = Km x Cv + Casetas + Dias regreso x Cf; esperado = Riesgo% x completo.
+		Costo = Km x Cv + Casetas + (Dias ida + maniobra) x Cf + Regreso esperado; Precio = Costo / (1 - Margen)."""
+		if flt(self.margen_objetivo) >= 100:
 			frappe.throw(_("El margen debe ser menor a 100%."))
 		if not 0 <= flt(self.riesgo_regreso_vacio) <= 100:
 			frappe.throw(_("El Riesgo de Regreso Vacío debe estar entre 0% y 100%."))
-		self.casetas = flt(self.casetas_base) * flt(self.factor_casetas or 1)
-		self.costo_distancia = flt(self.distancia_km) * flt(self.costo_por_km)
-		self.costo_dias = flt(self.dias) * flt(self.costo_fijo_dia)
-		self.riesgo_retorno = flt(self.riesgo_regreso_vacio) / 100 * (self.costo_distancia + self.casetas)
-		self.costo_total = self.costo_distancia + self.casetas + self.costo_dias + flt(self.riesgo_retorno)
-		self.precio = self.costo_total / (1 - flt(self.margen) / 100)
-		self.utilidad = self.precio - self.costo_total
+		if self.casetas_ida is None or (flt(self.casetas_ida_api) and not flt(self.casetas_ida)):
+			self.casetas_ida = flt(self.casetas_ida_api) * flt(self.factor_casetas or 1)
+		self.calcular_dias()
 
-	def validate_aceptada(self):
+		km_cv = flt(self.distancia_km) * flt(self.costo_km_variable)
+		self.costo_ida = km_cv + flt(self.casetas_ida)
+		self.costo_fijo_ida = (flt(self.dias_ida) + flt(self.dias_maniobra)) * flt(self.costo_dia_fijo)
+		self.costo_regreso_completo = km_cv + flt(self.casetas_ida) + flt(self.dias_regreso) * flt(self.costo_dia_fijo)
+		self.costo_regreso_esperado = flt(self.riesgo_regreso_vacio) / 100 * self.costo_regreso_completo
+		self.costo_total = self.costo_ida + self.costo_fijo_ida + self.costo_regreso_esperado
+		self.precio_sugerido = self.costo_total / (1 - flt(self.margen_objetivo) / 100)
+		self.utilidad_estimada = self.precio_sugerido - self.costo_total
+
+	def validate_estado(self):
+		if self.docstatus == 0 and self.estado != "Borrador":
+			frappe.throw(_("Una cotización sin enviar debe estar en Borrador; envíela (Submit) primero."))
 		before = self.get_doc_before_save()
-		if before and before.status == "Aceptada" and self.status != "Aceptada" and self.viaje:
+		if before and before.estado == "Aceptada" and self.estado != "Aceptada" and self.viaje:
 			frappe.throw(_("La cotización ya generó el viaje {0}; no puede cambiar de estado.").format(self.viaje))
-		if self.status == "Aceptada" and flt(self.precio) <= 0:
+		if self.estado == "Aceptada" and flt(self.precio_sugerido) <= 0:
 			frappe.throw(_("No se puede aceptar una cotización con precio 0."))
 
 	def crear_viaje(self):
@@ -119,5 +146,17 @@ class CotizacionFlete(Document):
 		self.duracion_horas = flt(str(route.get("duration", "0s")).rstrip("s")) / 3600
 		precios = (route.get("travelAdvisory") or {}).get("tollInfo", {}).get("estimatedPrice") or []
 		mxn = next((p for p in precios if p.get("currencyCode") == "MXN"), precios[0] if precios else None)
-		self.casetas_base = flt(mxn.get("units")) + flt(mxn.get("nanos")) / 1e9 if mxn else 0
+		self.casetas_ida_api = flt(mxn.get("units")) + flt(mxn.get("nanos")) / 1e9 if mxn else 0
+		self.casetas_ida = self.casetas_ida_api * flt(self.factor_casetas or 1)
+		self.dias_ida = self.dias_regreso = 0  # recompute from the new duration
 		self.calcular()
+
+
+def expirar_cotizaciones():
+	"""Daily: Enviada quotes past vigencia_hasta become Expirada."""
+	for name in frappe.get_all(
+		"Cotizacion Flete",
+		filters={"docstatus": 1, "estado": "Enviada", "vigencia_hasta": ["<", today()]},
+		pluck="name",
+	):
+		frappe.db.set_value("Cotizacion Flete", name, "estado", "Expirada")
