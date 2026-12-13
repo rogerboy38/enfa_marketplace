@@ -19,6 +19,7 @@
   "distancia_km",
   "carga",
   "section_asignacion",
+  "cotizacion_flete",
   "cotizacion_aceptada",
   "tarifa",
   "moneda",
@@ -118,6 +119,14 @@
    "label": "Asignación"
   },
   {
+   "fieldname": "cotizacion_flete",
+   "fieldtype": "Link",
+   "label": "Cotización de Flete",
+   "no_copy": 1,
+   "options": "Cotizacion Flete",
+   "read_only": 1
+  },
+  {
    "fieldname": "cotizacion_aceptada",
    "fieldtype": "Link",
    "label": "Cotización Aceptada",
@@ -207,7 +216,7 @@
    "link_fieldname": "viaje"
   }
  ],
- "modified": "2026-12-13 12:00:00.000000",
+ "modified": "2026-12-13 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

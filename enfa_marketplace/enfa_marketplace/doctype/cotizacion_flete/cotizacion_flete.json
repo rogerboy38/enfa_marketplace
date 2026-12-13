@@ -1,0 +1,326 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "naming_series:",
+ "creation": "2026-12-13 17:00:00.000000",
+ "description": "Cotización de flete al cliente: Costo = Km×Costo/Km + Casetas + Días×Costo fijo + Riesgo de retorno; Precio = Costo / (1 − Margen)",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "cliente",
+  "fecha",
+  "valida_hasta",
+  "column_break_estado",
+  "status",
+  "viaje",
+  "section_ruta",
+  "origen",
+  "destino",
+  "fecha_viaje",
+  "column_break_ruta",
+  "tipo_de_unidad",
+  "carga",
+  "section_distancia",
+  "fuente_ruta",
+  "distancia_km",
+  "duracion_horas",
+  "column_break_casetas",
+  "casetas_base",
+  "factor_casetas",
+  "casetas",
+  "section_costos",
+  "costo_por_km",
+  "costo_distancia",
+  "column_break_costos",
+  "dias",
+  "costo_fijo_dia",
+  "costo_dias",
+  "riesgo_retorno",
+  "section_precio",
+  "costo_total",
+  "margen",
+  "column_break_precio",
+  "moneda",
+  "precio",
+  "utilidad"
+ ],
+ "fields": [
+  {
+   "default": "CF-.YYYY.-.#####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Serie",
+   "no_copy": 1,
+   "options": "CF-.YYYY.-.#####",
+   "print_hide": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "cliente",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Cliente",
+   "options": "Customer",
+   "reqd": 1
+  },
+  {
+   "default": "Today",
+   "fieldname": "fecha",
+   "fieldtype": "Date",
+   "label": "Fecha",
+   "reqd": 1
+  },
+  {
+   "fieldname": "valida_hasta",
+   "fieldtype": "Date",
+   "label": "Válida Hasta"
+  },
+  {
+   "fieldname": "column_break_estado",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Borrador",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "no_copy": 1,
+   "options": "Borrador\nEnviada\nAceptada\nRechazada",
+   "reqd": 1
+  },
+  {
+   "fieldname": "viaje",
+   "fieldtype": "Link",
+   "label": "Viaje",
+   "no_copy": 1,
+   "options": "Viaje",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_ruta",
+   "fieldtype": "Section Break",
+   "label": "Ruta"
+  },
+  {
+   "fieldname": "origen",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Origen",
+   "reqd": 1
+  },
+  {
+   "fieldname": "destino",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Destino",
+   "reqd": 1
+  },
+  {
+   "fieldname": "fecha_viaje",
+   "fieldtype": "Date",
+   "label": "Fecha del Viaje"
+  },
+  {
+   "fieldname": "column_break_ruta",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "tipo_de_unidad",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Tipo de Unidad",
+   "options": "Tipo de Unidad",
+   "reqd": 1
+  },
+  {
+   "fieldname": "carga",
+   "fieldtype": "Small Text",
+   "label": "Carga"
+  },
+  {
+   "fieldname": "section_distancia",
+   "fieldtype": "Section Break",
+   "label": "Distancia y Casetas"
+  },
+  {
+   "default": "Manual",
+   "description": "Google Maps requiere API key en ENFA Settings; sin ella, captura manual.",
+   "fieldname": "fuente_ruta",
+   "fieldtype": "Select",
+   "label": "Fuente de Ruta",
+   "options": "Manual\nGoogle Maps",
+   "reqd": 1
+  },
+  {
+   "fieldname": "distancia_km",
+   "fieldtype": "Float",
+   "label": "Distancia (km)",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "duracion_horas",
+   "fieldtype": "Float",
+   "label": "Duración Estimada (horas)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_casetas",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Costo de casetas para automóvil (Google Maps o captura manual)",
+   "fieldname": "casetas_base",
+   "fieldtype": "Currency",
+   "label": "Casetas Base (auto)",
+   "non_negative": 1,
+   "options": "moneda"
+  },
+  {
+   "description": "Se toma del Tipo de Unidad; editable",
+   "fieldname": "factor_casetas",
+   "fieldtype": "Float",
+   "label": "Factor Casetas",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "casetas",
+   "fieldtype": "Currency",
+   "label": "Casetas",
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_costos",
+   "fieldtype": "Section Break",
+   "label": "Costos"
+  },
+  {
+   "fieldname": "costo_por_km",
+   "fieldtype": "Currency",
+   "label": "Costo por Km",
+   "non_negative": 1,
+   "options": "moneda"
+  },
+  {
+   "fieldname": "costo_distancia",
+   "fieldtype": "Currency",
+   "label": "Costo por Distancia",
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_costos",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "dias",
+   "fieldtype": "Float",
+   "label": "Días",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "costo_fijo_dia",
+   "fieldtype": "Currency",
+   "label": "Costo Fijo por Día",
+   "non_negative": 1,
+   "options": "moneda"
+  },
+  {
+   "fieldname": "costo_dias",
+   "fieldtype": "Currency",
+   "label": "Costo por Días",
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
+   "description": "Costo esperado del regreso vacío",
+   "fieldname": "riesgo_retorno",
+   "fieldtype": "Currency",
+   "label": "Riesgo de Retorno",
+   "non_negative": 1,
+   "options": "moneda"
+  },
+  {
+   "fieldname": "section_precio",
+   "fieldtype": "Section Break",
+   "label": "Precio"
+  },
+  {
+   "bold": 1,
+   "fieldname": "costo_total",
+   "fieldtype": "Currency",
+   "label": "Costo Total",
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
+   "description": "Se toma del Tipo de Unidad; editable",
+   "fieldname": "margen",
+   "fieldtype": "Percent",
+   "label": "Margen"
+  },
+  {
+   "fieldname": "column_break_precio",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "MXN",
+   "fieldname": "moneda",
+   "fieldtype": "Link",
+   "label": "Moneda",
+   "options": "Currency",
+   "reqd": 1
+  },
+  {
+   "bold": 1,
+   "fieldname": "precio",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Precio",
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "utilidad",
+   "fieldtype": "Currency",
+   "label": "Utilidad",
+   "options": "moneda",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-13 17:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Cotizacion Flete",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "cliente,origen,destino",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "cliente",
+ "track_changes": 1
+}

@@ -1,0 +1,71 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-13 17:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_google",
+  "google_maps_api_key",
+  "section_defaults",
+  "costo_por_km_default",
+  "column_break_defaults",
+  "costo_fijo_dia_default"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_google",
+   "fieldtype": "Section Break",
+   "label": "Google Maps"
+  },
+  {
+   "description": "Routes API (computeRoutes con TOLLS). Vacío = captura manual.",
+   "fieldname": "google_maps_api_key",
+   "fieldtype": "Password",
+   "label": "Google Maps API Key"
+  },
+  {
+   "fieldname": "section_defaults",
+   "fieldtype": "Section Break",
+   "label": "Valores por Defecto de Cotización"
+  },
+  {
+   "fieldname": "costo_por_km_default",
+   "fieldtype": "Currency",
+   "label": "Costo por Km Default"
+  },
+  {
+   "fieldname": "column_break_defaults",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "costo_fijo_dia_default",
+   "fieldtype": "Currency",
+   "label": "Costo Fijo por Día Default"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-13 17:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "ENFA Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
