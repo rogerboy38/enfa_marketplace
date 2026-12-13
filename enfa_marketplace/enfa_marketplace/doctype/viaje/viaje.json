@@ -69,7 +69,7 @@
    "in_standard_filter": 1,
    "label": "Estado",
    "no_copy": 1,
-   "options": "Borrador\nAbierto\nAsignado\nEn Tránsito\nEntregado\nCancelado",
+   "options": "Borrador\nAbierto\nAsignado\nEn Transito\nEntregado\nCancelado",
    "reqd": 1
   },
   {
