@@ -15,7 +15,26 @@
   "ejes",
   "column_break_tarifa",
   "factor_casetas",
-  "margen_default"
+  "margen_default",
+  "section_costos_variables",
+  "precio_diesel",
+  "rendimiento_km_l",
+  "llantas_km",
+  "column_break_variables",
+  "mantenimiento_km",
+  "operador_km",
+  "otros_variables_km",
+  "costo_km_variable",
+  "section_costos_fijos",
+  "operador_dia",
+  "costo_fijo_unidad_dia",
+  "column_break_fijos",
+  "dias_operativos_mes",
+  "section_tiempos",
+  "horas_operacion_dia",
+  "horas_carga_descarga",
+  "column_break_tiempos",
+  "velocidad_promedio_kmh"
  ],
  "fields": [
   {
@@ -75,11 +94,124 @@
    "fieldtype": "Percent",
    "label": "Margen Default",
    "non_negative": 1
+  },
+  {
+   "fieldname": "section_costos_variables",
+   "fieldtype": "Section Break",
+   "label": "Perfil de Costos · Variables por km"
+  },
+  {
+   "fieldname": "precio_diesel",
+   "fieldtype": "Currency",
+   "label": "Precio Diésel (MXN/L)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "rendimiento_km_l",
+   "fieldtype": "Float",
+   "label": "Rendimiento (km/L)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "llantas_km",
+   "fieldtype": "Currency",
+   "label": "Llantas (MXN/km)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_variables",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "mantenimiento_km",
+   "fieldtype": "Currency",
+   "label": "Mantenimiento (MXN/km)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "operador_km",
+   "fieldtype": "Currency",
+   "label": "Operador Variable (MXN/km)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "otros_variables_km",
+   "fieldtype": "Currency",
+   "label": "Otros Variables (MXN/km)",
+   "non_negative": 1
+  },
+  {
+   "bold": 1,
+   "description": "Diésel / Rendimiento + Llantas + Mantenimiento + Operador + Otros",
+   "fieldname": "costo_km_variable",
+   "fieldtype": "Currency",
+   "label": "Costo Km Variable",
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_costos_fijos",
+   "fieldtype": "Section Break",
+   "label": "Perfil de Costos · Fijos por día"
+  },
+  {
+   "fieldname": "operador_dia",
+   "fieldtype": "Currency",
+   "label": "Operador (MXN/día)",
+   "non_negative": 1
+  },
+  {
+   "description": "Seguro, depreciación, financiamiento, GPS, placas (por día). TODO: tabla de costos fijos mensuales (spec 3.3).",
+   "fieldname": "costo_fijo_unidad_dia",
+   "fieldtype": "Currency",
+   "label": "Fijo de la Unidad (MXN/día)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_fijos",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "24",
+   "fieldname": "dias_operativos_mes",
+   "fieldtype": "Int",
+   "label": "Días Operativos por Mes",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "section_tiempos",
+   "fieldtype": "Section Break",
+   "label": "Tiempos"
+  },
+  {
+   "default": "10",
+   "fieldname": "horas_operacion_dia",
+   "fieldtype": "Float",
+   "label": "Horas de Operación por Día",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "horas_carga_descarga",
+   "fieldtype": "Float",
+   "label": "Horas de Carga / Descarga",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_tiempos",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "60",
+   "description": "Modo Manual: Duración = Distancia / Velocidad",
+   "fieldname": "velocidad_promedio_kmh",
+   "fieldtype": "Float",
+   "label": "Velocidad Promedio (km/h)",
+   "non_negative": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-13 16:00:00.000000",
+ "modified": "2026-12-13 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Tipo de Unidad",

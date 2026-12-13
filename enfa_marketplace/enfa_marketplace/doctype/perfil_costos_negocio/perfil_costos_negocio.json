@@ -1,0 +1,96 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:company",
+ "creation": "2026-12-13 20:00:00.000000",
+ "description": "Overhead mensual del negocio (renta, sueldos administrativos, software, seguros) por Compañía",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "unidades_activas",
+  "column_break_totales",
+  "overhead_mensual_total",
+  "overhead_unidad_mes",
+  "section_lineas",
+  "lineas"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Compañía",
+   "options": "Company",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "description": "TODO: contar Vehicles activos automáticamente (spec 3.3)",
+   "fieldname": "unidades_activas",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Unidades Activas",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_totales",
+   "fieldtype": "Column Break"
+  },
+  {
+   "bold": 1,
+   "fieldname": "overhead_mensual_total",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Overhead Mensual Total",
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "overhead_unidad_mes",
+   "fieldtype": "Currency",
+   "label": "Overhead por Unidad al Mes",
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_lineas",
+   "fieldtype": "Section Break",
+   "label": "Costos del Negocio (mensuales)"
+  },
+  {
+   "fieldname": "lineas",
+   "fieldtype": "Table",
+   "label": "Líneas",
+   "options": "Costo Negocio Linea"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-13 20:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Perfil Costos Negocio",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

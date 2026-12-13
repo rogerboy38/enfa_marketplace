@@ -7,13 +7,20 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, today
 
+from enfa_marketplace.rates import resolver_tarifas
+
 ROUTES_API = "https://routes.googleapis.com/directions/v2:computeRoutes"
 
 
 class CotizacionFlete(Document):
 	def before_validate(self):
-		self.set_defaults_from_settings()
+		if not self.company:
+			self.company = frappe.defaults.get_user_default("Company") or frappe.db.get_single_value(
+				"Global Defaults", "default_company"
+			)
 		self.set_valores_tipo_de_unidad()
+		if self.docstatus == 0:
+			self.set_tarifas()
 
 	def validate(self):
 		self.validate_estado()
@@ -31,9 +38,30 @@ class CotizacionFlete(Document):
 		if self.estado == "Aceptada" and not self.viaje:
 			self.crear_viaje()
 
+	def set_tarifas(self):
+		"""Snapshot rates from the cost profiles (spec 4.2) unless the user captures them manually."""
+		self._velocidad = 60
+		t = None if self.tarifas_manuales else resolver_tarifas(self.tipo_de_unidad, self.company)
+		if not t:
+			self.set_defaults_from_settings()
+			return
+		self.costo_km_variable = t.costo_km_variable
+		self.costo_dia_fijo = t.costo_dia_fijo
+		self.precio_diesel_usado = t.precio_diesel
+		self.overhead_dia_usado = t.overhead_dia
+		self.horas_operacion_dia = t.horas_operacion_dia
+		self._velocidad = t.velocidad_promedio_kmh
+		if not flt(self.dias_maniobra):
+			self.dias_maniobra = t.horas_carga_descarga / t.horas_operacion_dia
+		if not t.tiene_perfil_negocio:
+			frappe.msgprint(
+				_("No hay Perfil Costos Negocio para {0}: el Costo Día Fijo no incluye overhead.").format(self.company),
+				indicator="orange",
+				alert=True,
+			)
+
 	def set_defaults_from_settings(self):
-		# TODO: fill costo_km_variable / costo_dia_fijo from the Tipo de Unidad Flete cost profile
-		# (spec 4.2 resolver_tarifas) once it exists; editable inputs until then.
+		"""Manual rates (or unit without cost profile): fall back to ENFA Settings defaults."""
 		if not self.costo_km_variable:
 			self.costo_km_variable = flt(frappe.db.get_single_value("ENFA Settings", "costo_por_km_default"))
 		if not self.costo_dia_fijo:
@@ -59,8 +87,7 @@ class CotizacionFlete(Document):
 		"""Days default from duration / operating hours; values already set are user overrides."""
 		horas_dia = flt(self.horas_operacion_dia) or 10
 		if not flt(self.duracion_horas) and flt(self.distancia_km):
-			# TODO: velocidad_promedio_kmh from Tipo de Unidad Flete (spec 2.3 Manual mode); 60 km/h until then
-			self.duracion_horas = flt(self.distancia_km) / 60
+			self.duracion_horas = flt(self.distancia_km) / getattr(self, "_velocidad", 60)
 		if not flt(self.dias_ida):
 			self.dias_ida = flt(self.duracion_horas) / horas_dia
 		if not flt(self.dias_regreso):

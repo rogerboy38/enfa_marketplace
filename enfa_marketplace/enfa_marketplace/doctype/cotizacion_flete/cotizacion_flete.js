@@ -40,6 +40,28 @@ function calcular_casetas(frm) {
 	frm.set_value("casetas_ida", flt(frm.doc.casetas_ida_api) * flt(frm.doc.factor_casetas || 1));
 }
 
+// Rates snapshot from the cost profiles (same as CotizacionFlete.set_tarifas on the server)
+function cargar_tarifas(frm) {
+	if (frm.doc.docstatus !== 0 || frm.doc.tarifas_manuales || !frm.doc.tipo_de_unidad || !frm.doc.company) return;
+	frappe
+		.call("enfa_marketplace.rates.get_tarifas", {
+			tipo_de_unidad: frm.doc.tipo_de_unidad,
+			company: frm.doc.company,
+		})
+		.then(({ message: t }) => {
+			if (!t) return;
+			frm.set_value({
+				costo_km_variable: t.costo_km_variable,
+				costo_dia_fijo: t.costo_dia_fijo,
+				precio_diesel_usado: t.precio_diesel,
+				overhead_dia_usado: t.overhead_dia,
+				horas_operacion_dia: t.horas_operacion_dia,
+				dias_maniobra: t.horas_carga_descarga / t.horas_operacion_dia,
+			}).then(() => calcular(frm));
+		})
+		.catch(() => frappe.msgprint(__("No se pudieron cargar las tarifas del perfil de costos.")));
+}
+
 function render_riesgo_slider(frm) {
 	const field = frm.fields_dict.riesgo_slider;
 	if (!field) return;
@@ -110,7 +132,11 @@ const handlers = {
 				frm.set_value({ factor_casetas: r.factor_casetas, margen_objetivo: r.margen_default });
 			})
 			.catch(() => frappe.msgprint(__("No se pudo leer el Tipo de Unidad.")));
+		cargar_tarifas(frm);
 	},
+
+	company: cargar_tarifas,
+	tarifas_manuales: cargar_tarifas,
 };
 CF_INPUTS.forEach((field) => (handlers[field] = calcular));
 // dias_ida drives dias_regreso unless the user then overrides dias_regreso

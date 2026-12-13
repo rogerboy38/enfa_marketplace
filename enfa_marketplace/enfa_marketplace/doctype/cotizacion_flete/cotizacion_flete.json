@@ -10,6 +10,7 @@
   "naming_series",
   "cliente",
   "fecha",
+  "company",
   "vigencia_hasta",
   "column_break_estado",
   "estado",
@@ -36,8 +37,11 @@
   "dias_regreso",
   "dias_maniobra",
   "section_costos",
+  "tarifas_manuales",
   "costo_km_variable",
   "costo_dia_fijo",
+  "precio_diesel_usado",
+  "overhead_dia_usado",
   "column_break_costos",
   "riesgo_regreso_vacio",
   "riesgo_slider",
@@ -81,6 +85,14 @@
    "fieldname": "fecha",
    "fieldtype": "Date",
    "label": "Fecha",
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Compañía",
+   "options": "Company",
+   "remember_last_selected_value": 1,
    "reqd": 1
   },
   {
@@ -253,18 +265,40 @@
    "label": "Costos"
   },
   {
+   "description": "Sin marcar: Costo Km Variable y Costo Día Fijo se calculan del perfil de costos del Tipo de Unidad y del Perfil Costos Negocio",
+   "fieldname": "tarifas_manuales",
+   "fieldtype": "Check",
+   "label": "Capturar Tarifas Manualmente"
+  },
+  {
    "fieldname": "costo_km_variable",
    "fieldtype": "Currency",
    "label": "Costo Km Variable",
    "non_negative": 1,
-   "options": "moneda"
+   "options": "moneda",
+   "read_only_depends_on": "eval:!doc.tarifas_manuales"
   },
   {
    "fieldname": "costo_dia_fijo",
    "fieldtype": "Currency",
    "label": "Costo Día Fijo",
    "non_negative": 1,
-   "options": "moneda"
+   "options": "moneda",
+   "read_only_depends_on": "eval:!doc.tarifas_manuales"
+  },
+  {
+   "fieldname": "precio_diesel_usado",
+   "fieldtype": "Currency",
+   "label": "Precio Diésel Usado",
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "overhead_dia_usado",
+   "fieldtype": "Currency",
+   "label": "Overhead por Día Usado",
+   "non_negative": 1,
+   "read_only": 1
   },
   {
    "fieldname": "column_break_costos",
@@ -380,7 +414,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-13 19:00:00.000000",
+ "modified": "2026-12-13 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Cotizacion Flete",
