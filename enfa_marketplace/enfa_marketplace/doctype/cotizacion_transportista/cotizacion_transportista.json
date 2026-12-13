@@ -1,0 +1,147 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "naming_series:",
+ "creation": "2026-12-13 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "viaje",
+  "status",
+  "column_break_transportista",
+  "transportista",
+  "vehiculo",
+  "section_tarifa",
+  "tarifa",
+  "column_break_moneda",
+  "moneda",
+  "section_observaciones",
+  "observaciones",
+  "enfa_legacy_id"
+ ],
+ "fields": [
+  {
+   "default": "COT-.YYYY.-.#####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Serie",
+   "no_copy": 1,
+   "options": "COT-.YYYY.-.#####",
+   "print_hide": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "viaje",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Viaje",
+   "options": "Viaje",
+   "reqd": 1
+  },
+  {
+   "default": "Enviada",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "no_copy": 1,
+   "options": "Enviada\nAceptada\nRechazada",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_transportista",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "transportista",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Transportista",
+   "options": "Supplier",
+   "reqd": 1
+  },
+  {
+   "fieldname": "vehiculo",
+   "fieldtype": "Link",
+   "label": "Vehículo",
+   "options": "Vehicle",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_tarifa",
+   "fieldtype": "Section Break",
+   "label": "Tarifa"
+  },
+  {
+   "fieldname": "tarifa",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Tarifa",
+   "options": "moneda",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_moneda",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "MXN",
+   "fieldname": "moneda",
+   "fieldtype": "Link",
+   "label": "Moneda",
+   "options": "Currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_observaciones",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "observaciones",
+   "fieldtype": "Small Text",
+   "label": "Observaciones"
+  },
+  {
+   "description": "id en la base Laravel de ENFA (para la migración)",
+   "fieldname": "enfa_legacy_id",
+   "fieldtype": "Data",
+   "label": "ENFA Legacy ID",
+   "no_copy": 1,
+   "read_only": 1,
+   "unique": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-13 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Cotizacion Transportista",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "viaje,transportista",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

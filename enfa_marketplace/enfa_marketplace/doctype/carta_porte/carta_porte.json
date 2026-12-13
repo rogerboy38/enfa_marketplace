@@ -1,0 +1,242 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "naming_series:",
+ "creation": "2026-12-13 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "viaje",
+  "column_break_viaje",
+  "transportista",
+  "vehiculo",
+  "section_carga",
+  "carga_cliente",
+  "carga_domicilio",
+  "carga_ciudad",
+  "column_break_carga",
+  "carga_fecha",
+  "carga_hora",
+  "carga_contacto",
+  "carga_telefono",
+  "section_descarga",
+  "descarga_cliente",
+  "descarga_domicilio",
+  "descarga_ciudad",
+  "column_break_descarga",
+  "descarga_fecha",
+  "descarga_hora",
+  "descarga_contacto",
+  "descarga_telefono",
+  "section_mercancia",
+  "cantidad",
+  "peso_kg",
+  "column_break_mercancia",
+  "valor",
+  "section_descripcion",
+  "descripcion_mercancia",
+  "enfa_legacy_id"
+ ],
+ "fields": [
+  {
+   "default": "CP-.YYYY.-.#####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Serie",
+   "no_copy": 1,
+   "options": "CP-.YYYY.-.#####",
+   "print_hide": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "viaje",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Viaje",
+   "options": "Viaje",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_viaje",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fetch_from": "viaje.transportista",
+   "fieldname": "transportista",
+   "fieldtype": "Link",
+   "label": "Transportista",
+   "options": "Supplier",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "viaje.vehiculo",
+   "fieldname": "vehiculo",
+   "fieldtype": "Link",
+   "label": "Vehículo",
+   "options": "Vehicle",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_carga",
+   "fieldtype": "Section Break",
+   "label": "Carga (origen)"
+  },
+  {
+   "fieldname": "carga_cliente",
+   "fieldtype": "Data",
+   "label": "Cliente"
+  },
+  {
+   "fieldname": "carga_domicilio",
+   "fieldtype": "Small Text",
+   "label": "Domicilio"
+  },
+  {
+   "fieldname": "carga_ciudad",
+   "fieldtype": "Data",
+   "label": "Ciudad"
+  },
+  {
+   "fieldname": "column_break_carga",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "carga_fecha",
+   "fieldtype": "Date",
+   "label": "Fecha"
+  },
+  {
+   "fieldname": "carga_hora",
+   "fieldtype": "Time",
+   "label": "Hora"
+  },
+  {
+   "fieldname": "carga_contacto",
+   "fieldtype": "Data",
+   "label": "Contacto"
+  },
+  {
+   "fieldname": "carga_telefono",
+   "fieldtype": "Data",
+   "label": "Teléfono",
+   "options": "Phone"
+  },
+  {
+   "fieldname": "section_descarga",
+   "fieldtype": "Section Break",
+   "label": "Descarga (destino)"
+  },
+  {
+   "fieldname": "descarga_cliente",
+   "fieldtype": "Data",
+   "label": "Cliente"
+  },
+  {
+   "fieldname": "descarga_domicilio",
+   "fieldtype": "Small Text",
+   "label": "Domicilio"
+  },
+  {
+   "fieldname": "descarga_ciudad",
+   "fieldtype": "Data",
+   "label": "Ciudad"
+  },
+  {
+   "fieldname": "column_break_descarga",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "descarga_fecha",
+   "fieldtype": "Date",
+   "label": "Fecha"
+  },
+  {
+   "fieldname": "descarga_hora",
+   "fieldtype": "Time",
+   "label": "Hora"
+  },
+  {
+   "fieldname": "descarga_contacto",
+   "fieldtype": "Data",
+   "label": "Contacto"
+  },
+  {
+   "fieldname": "descarga_telefono",
+   "fieldtype": "Data",
+   "label": "Teléfono",
+   "options": "Phone"
+  },
+  {
+   "fieldname": "section_mercancia",
+   "fieldtype": "Section Break",
+   "label": "Mercancía"
+  },
+  {
+   "fieldname": "cantidad",
+   "fieldtype": "Float",
+   "label": "Cantidad"
+  },
+  {
+   "fieldname": "peso_kg",
+   "fieldtype": "Float",
+   "label": "Peso (kg)"
+  },
+  {
+   "fieldname": "column_break_mercancia",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "valor",
+   "fieldtype": "Currency",
+   "label": "Valor"
+  },
+  {
+   "fieldname": "section_descripcion",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "descripcion_mercancia",
+   "fieldtype": "Text",
+   "label": "Descripción de la Mercancía"
+  },
+  {
+   "description": "id en la base Laravel de ENFA (para la migración)",
+   "fieldname": "enfa_legacy_id",
+   "fieldtype": "Data",
+   "label": "ENFA Legacy ID",
+   "no_copy": 1,
+   "read_only": 1,
+   "unique": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-13 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Carta Porte",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "viaje",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

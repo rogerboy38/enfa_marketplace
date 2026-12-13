@@ -1,0 +1,238 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "naming_series:",
+ "creation": "2026-12-13 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "cliente",
+  "fecha",
+  "column_break_estado",
+  "status",
+  "tipo_de_unidad",
+  "section_ruta",
+  "origen",
+  "destino",
+  "column_break_ruta",
+  "distancia_km",
+  "carga",
+  "section_asignacion",
+  "cotizacion_aceptada",
+  "tarifa",
+  "moneda",
+  "column_break_asignacion",
+  "transportista",
+  "vehiculo",
+  "section_evaluacion",
+  "rating",
+  "comentario",
+  "enfa_legacy_id"
+ ],
+ "fields": [
+  {
+   "default": "VIA-.YYYY.-.#####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Serie",
+   "no_copy": 1,
+   "options": "VIA-.YYYY.-.#####",
+   "print_hide": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "cliente",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Cliente",
+   "options": "Customer",
+   "reqd": 1
+  },
+  {
+   "fieldname": "fecha",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Fecha del Viaje",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_estado",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Borrador",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "no_copy": 1,
+   "options": "Borrador\nAbierto\nAsignado\nEn Tránsito\nEntregado\nCancelado",
+   "reqd": 1
+  },
+  {
+   "fieldname": "tipo_de_unidad",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Tipo de Unidad",
+   "options": "Tipo de Unidad"
+  },
+  {
+   "fieldname": "section_ruta",
+   "fieldtype": "Section Break",
+   "label": "Ruta"
+  },
+  {
+   "fieldname": "origen",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Origen",
+   "reqd": 1
+  },
+  {
+   "fieldname": "destino",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Destino",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_ruta",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "distancia_km",
+   "fieldtype": "Float",
+   "label": "Distancia (km)"
+  },
+  {
+   "fieldname": "carga",
+   "fieldtype": "Small Text",
+   "label": "Carga"
+  },
+  {
+   "fieldname": "section_asignacion",
+   "fieldtype": "Section Break",
+   "label": "Asignación"
+  },
+  {
+   "fieldname": "cotizacion_aceptada",
+   "fieldtype": "Link",
+   "label": "Cotización Aceptada",
+   "no_copy": 1,
+   "options": "Cotizacion Transportista",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "cotizacion_aceptada.tarifa",
+   "fieldname": "tarifa",
+   "fieldtype": "Currency",
+   "label": "Tarifa",
+   "no_copy": 1,
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "cotizacion_aceptada.moneda",
+   "fieldname": "moneda",
+   "fieldtype": "Link",
+   "label": "Moneda",
+   "no_copy": 1,
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_asignacion",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fetch_from": "cotizacion_aceptada.transportista",
+   "fieldname": "transportista",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Transportista",
+   "no_copy": 1,
+   "options": "Supplier",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "cotizacion_aceptada.vehiculo",
+   "fieldname": "vehiculo",
+   "fieldtype": "Link",
+   "label": "Vehículo",
+   "no_copy": 1,
+   "options": "Vehicle",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_evaluacion",
+   "fieldtype": "Section Break",
+   "label": "Evaluación"
+  },
+  {
+   "fieldname": "rating",
+   "fieldtype": "Rating",
+   "label": "Calificación",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "comentario",
+   "fieldtype": "Small Text",
+   "label": "Comentario",
+   "no_copy": 1
+  },
+  {
+   "description": "id en la base Laravel de ENFA (para la migración)",
+   "fieldname": "enfa_legacy_id",
+   "fieldtype": "Data",
+   "label": "ENFA Legacy ID",
+   "no_copy": 1,
+   "read_only": 1,
+   "unique": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [
+  {
+   "group": "Marketplace",
+   "link_doctype": "Cotizacion Transportista",
+   "link_fieldname": "viaje"
+  },
+  {
+   "group": "Marketplace",
+   "link_doctype": "Carta Porte",
+   "link_fieldname": "viaje"
+  }
+ ],
+ "modified": "2026-12-13 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Viaje",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "cliente,origen,destino",
+ "show_title_field_in_link": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "cliente",
+ "track_changes": 1
+}
