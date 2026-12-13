@@ -9,7 +9,13 @@
  "field_order": [
   "tipo_de_unidad",
   "activo",
-  "descripcion"
+  "descripcion",
+  "section_parametros",
+  "capacidad_ton",
+  "ejes",
+  "column_break_tarifa",
+  "factor_casetas",
+  "margen_default"
  ],
  "fields": [
   {
@@ -31,11 +37,49 @@
    "fieldname": "descripcion",
    "fieldtype": "Small Text",
    "label": "Descripción"
+  },
+  {
+   "fieldname": "section_parametros",
+   "fieldtype": "Section Break",
+   "label": "Parámetros"
+  },
+  {
+   "fieldname": "capacidad_ton",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Capacidad (ton)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "ejes",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Ejes",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_tarifa",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "description": "Multiplicador del costo de casetas para este tipo de unidad",
+   "fieldname": "factor_casetas",
+   "fieldtype": "Float",
+   "label": "Factor Casetas",
+   "non_negative": 1
+  },
+  {
+   "default": "25",
+   "fieldname": "margen_default",
+   "fieldtype": "Percent",
+   "label": "Margen Default",
+   "non_negative": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-13 12:00:00.000000",
+ "modified": "2026-12-13 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Tipo de Unidad",
