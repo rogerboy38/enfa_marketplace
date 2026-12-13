@@ -44,12 +44,19 @@ class CotizacionFlete(Document):
 			self.margen = margen
 
 	def calcular(self):
-		"""Costo = Km x Costo/Km + Casetas + Dias x Costo fijo/dia + Riesgo de retorno; Precio = Costo / (1 - Margen)."""
+		"""Costo = Km x Costo/Km + Casetas + Dias x Costo fijo/dia + Riesgo de retorno; Precio = Costo / (1 - Margen).
+
+		Riesgo de retorno = Riesgo de Regreso Vacio % x (Costo por Distancia + Casetas): the expected cost of
+		driving back empty. Fixed daily cost is not included because Dias already covers the round trip.
+		"""
 		if flt(self.margen) >= 100:
 			frappe.throw(_("El margen debe ser menor a 100%."))
+		if not 0 <= flt(self.riesgo_regreso_vacio) <= 100:
+			frappe.throw(_("El Riesgo de Regreso Vacío debe estar entre 0% y 100%."))
 		self.casetas = flt(self.casetas_base) * flt(self.factor_casetas or 1)
 		self.costo_distancia = flt(self.distancia_km) * flt(self.costo_por_km)
 		self.costo_dias = flt(self.dias) * flt(self.costo_fijo_dia)
+		self.riesgo_retorno = flt(self.riesgo_regreso_vacio) / 100 * (self.costo_distancia + self.casetas)
 		self.costo_total = self.costo_distancia + self.casetas + self.costo_dias + flt(self.riesgo_retorno)
 		self.precio = self.costo_total / (1 - flt(self.margen) / 100)
 		self.utilidad = self.precio - self.costo_total
