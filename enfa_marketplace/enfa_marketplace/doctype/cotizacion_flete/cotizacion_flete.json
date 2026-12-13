@@ -3,7 +3,7 @@
  "allow_rename": 0,
  "autoname": "naming_series:",
  "creation": "2026-12-13 17:00:00.000000",
- "description": "Cotización de flete al cliente: Costo = Km×Costo/Km + Casetas + Días×Costo fijo + Riesgo de retorno; Precio = Costo / (1 − Margen)",
+ "description": "Cotización de flete al cliente: Costo = Km×Costo/Km + Casetas + Días×Costo fijo + Riesgo% × (Km×Costo/Km + Casetas); Precio = Costo / (1 − Margen)",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -36,6 +36,8 @@
   "dias",
   "costo_fijo_dia",
   "costo_dias",
+  "riesgo_regreso_vacio",
+  "riesgo_slider",
   "riesgo_retorno",
   "section_precio",
   "costo_total",
@@ -239,12 +241,26 @@
    "read_only": 1
   },
   {
-   "description": "Costo esperado del regreso vacío",
+   "default": "0",
+   "description": "0% = carga de retorno asegurada · 100% = sin retorno. Se aplica a (Costo por Distancia + Casetas) del regreso.",
+   "fieldname": "riesgo_regreso_vacio",
+   "fieldtype": "Percent",
+   "label": "Riesgo de Regreso Vacío",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "riesgo_slider",
+   "fieldtype": "HTML",
+   "label": "Riesgo Slider"
+  },
+  {
+   "description": "Riesgo de Regreso Vacío % × (Costo por Distancia + Casetas)",
    "fieldname": "riesgo_retorno",
    "fieldtype": "Currency",
    "label": "Riesgo de Retorno",
    "non_negative": 1,
-   "options": "moneda"
+   "options": "moneda",
+   "read_only": 1
   },
   {
    "fieldname": "section_precio",
@@ -296,7 +312,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-13 17:30:00.000000",
+ "modified": "2026-12-13 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Cotizacion Flete",
