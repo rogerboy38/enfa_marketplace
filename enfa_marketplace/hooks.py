@@ -262,9 +262,30 @@ required_apps = ["erpnext"]
 after_install = "enfa_marketplace.install.after_install"
 
 fixtures = [
-	{"dt": "Custom Field", "filters": [["name", "in", ["Vehicle-custom_transportista"]]]},
+	{
+		"dt": "Custom Field",
+		"filters": [
+			[
+				"name",
+				"in",
+				["Vehicle-custom_transportista", "Purchase Order-custom_viaje", "Sales Order-custom_viaje"],
+			]
+		],
+	},
 ]
 
 scheduler_events = {
 	"daily": ["enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.cotizacion_flete.expirar_cotizaciones"],
 }
+
+website_route_rules = [
+	{"from_route": "/mis-viajes", "to_route": "mis_viajes"},
+	{"from_route": "/viajes-abiertos", "to_route": "viajes_abiertos"},
+]
+
+standard_portal_menu_items = [
+	{"title": "Solicitar Viaje", "route": "/solicitar-viaje", "reference_doctype": "Viaje", "role": "Customer"},
+	{"title": "Mis Viajes", "route": "/mis-viajes", "reference_doctype": "Viaje", "role": "Customer"},
+	{"title": "Viajes Abiertos", "route": "/viajes-abiertos", "reference_doctype": "Viaje", "role": "Supplier"},
+	{"title": "Cotizar Viaje", "route": "/cotizar-viaje", "reference_doctype": "Cotizacion Transportista", "role": "Supplier"},
+]

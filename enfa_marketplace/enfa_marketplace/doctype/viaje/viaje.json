@@ -9,6 +9,7 @@
   "naming_series",
   "cliente",
   "fecha",
+  "company",
   "column_break_estado",
   "status",
   "tipo_de_unidad",
@@ -26,10 +27,15 @@
   "column_break_asignacion",
   "transportista",
   "vehiculo",
+  "precio_cliente",
   "section_evaluacion",
   "rating",
   "comentario",
-  "enfa_legacy_id"
+  "enfa_legacy_id",
+  "section_ordenes",
+  "sales_order",
+  "column_break_ordenes",
+  "purchase_order"
  ],
  "fields": [
   {
@@ -57,6 +63,13 @@
    "in_list_view": 1,
    "label": "Fecha del Viaje",
    "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Compañía",
+   "options": "Company",
+   "remember_last_selected_value": 1
   },
   {
    "fieldname": "column_break_estado",
@@ -176,6 +189,15 @@
    "read_only": 1
   },
   {
+   "fetch_from": "cotizacion_aceptada.precio_cliente",
+   "fieldname": "precio_cliente",
+   "fieldtype": "Currency",
+   "label": "Precio al Cliente",
+   "no_copy": 1,
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
    "collapsible": 1,
    "fieldname": "section_evaluacion",
    "fieldtype": "Section Break",
@@ -201,6 +223,32 @@
    "no_copy": 1,
    "read_only": 1,
    "unique": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_ordenes",
+   "fieldtype": "Section Break",
+   "label": "Órdenes"
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Orden de Venta",
+   "no_copy": 1,
+   "options": "Sales Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_ordenes",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "purchase_order",
+   "fieldtype": "Link",
+   "label": "Orden de Compra",
+   "no_copy": 1,
+   "options": "Purchase Order",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
@@ -214,9 +262,19 @@
    "group": "Marketplace",
    "link_doctype": "Carta Porte",
    "link_fieldname": "viaje"
+  },
+  {
+   "group": "Órdenes",
+   "link_doctype": "Sales Order",
+   "link_fieldname": "custom_viaje"
+  },
+  {
+   "group": "Órdenes",
+   "link_doctype": "Purchase Order",
+   "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-13 17:00:00.000000",
+ "modified": "2026-12-14 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

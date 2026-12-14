@@ -6,3 +6,4 @@
 # Patches added in this section will be executed after doctypes are migrated
 enfa_marketplace.patches.v1_0.backfill_riesgo_regreso_vacio
 enfa_marketplace.patches.v1_0.cotizacion_flete_spec_alignment
+enfa_marketplace.patches.v1_0.item_servicio_flete
