@@ -272,7 +272,18 @@ fixtures = [
 					"Vehicle-custom_transportista",
 					"Purchase Order-custom_viaje",
 					"Sales Order-custom_viaje",
+					"Sales Order-custom_orden_de_terceros",
+					"Sales Order-custom_estado_viaje",
 					"Sales Invoice-custom_viaje",
+					"Sales Invoice-custom_tipo_factura",
+					"Supplier-custom_modelo_operacion",
+					"Supplier-custom_regimen_fiscal",
+					"Supplier-custom_curp",
+					"Supplier-custom_clabe",
+					"Supplier-custom_cliente_comision",
+					"Customer-custom_regimen_fiscal",
+					"Company-custom_regimen_fiscal",
+					"Company-custom_tipo_tenant",
 				],
 			]
 		],
@@ -297,9 +308,14 @@ standard_portal_menu_items = [
 
 doc_events = {
 	"Sales Order": {
-		"before_validate": "enfa_marketplace.impuestos.aplicar_plantilla_viaje",
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos",
+		"validate": "enfa_marketplace.ordenes.validar_orden_consolidada",
 	},
 	"Sales Invoice": {
-		"before_validate": "enfa_marketplace.impuestos.aplicar_plantilla_viaje",
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos",
+		"validate": "enfa_marketplace.ordenes.validar_orden_de_terceros",
+	},
+	"Delivery Note": {
+		"validate": "enfa_marketplace.ordenes.validar_orden_de_terceros",
 	},
 }

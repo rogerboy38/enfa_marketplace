@@ -1,22 +1,21 @@
-"""Mexican freight taxes: 'Autotransporte Terrestre MX' sales template, applied to Sales Invoices of a Viaje
-(and to Sales Orders only when ENFA Settings.impuestos_en_orden_de_venta is on; off by default because the
-retentions happen at invoicing).
+"""Taxes on marketplace documents (Spec v5, 4.2 F3, 8.3 and 9).
 
-Rows (all On Net Total): IVA traslado +16 %, Retención IVA autotransporte -4 %, Retención ISR -4 %.
-Total = Subtotal + IVA - Ret. IVA - Ret. ISR. Rates live in the template (data), not in code; the accountant can edit them.
+- Orders of a Viaje are always net, in every company: IVA and retentions exist only on invoices.
+- The platform's commission invoice gets Configuracion Plataforma.plantilla_impuestos_comision.
+- Free-tier freight is never invoiced by the platform (the transporter issues its own CFDI).
+- Tenant freight invoices will use the Tenant's ENFA Tax Matrix (9.3, not built yet).
+
+Rates live in the templates (data), never in code.
 """
 
 import frappe
 from frappe import _
 
-TEMPLATE_TITLE = "Autotransporte Terrestre MX"
-
-# (account_name, parent group suffix, rate, description)
-ROWS = [
-	("IVA", "Duties and Taxes", 16, "IVA Traslado 16%"),
-	("IVA Retenido Autotransporte", "Tax Assets", -4, "Retención IVA 4% (autotransporte)"),
-	("ISR Retenido", "Tax Assets", -4, "Retención ISR 4%"),
-]
+# retired in v5 (Spec 3): disabled by patch retirar_plantilla_autotransporte, never deleted
+TEMPLATE_AUTOTRANSPORTE = "Autotransporte Terrestre MX"
+TEMPLATE_COMISION = "Plataforma - IVA 16"
+# (account_name, parent group, rate, description): the seed row of the commission template, editable afterwards
+FILA_IVA_COMISION = ("IVA", "Duties and Taxes", 16, "IVA Traslado 16%")
 
 
 def _group(company, suffix):
@@ -50,41 +49,35 @@ def _account(company, account_name, group_suffix):
 	)
 
 
-def ensure_template_autotransporte(company):
-	"""Create the tax accounts (if missing) and the sales template for the company; idempotent."""
-	existing = frappe.db.get_value("Sales Taxes and Charges Template", {"title": TEMPLATE_TITLE, "company": company})
+def ensure_plantilla_comision(company):
+	"""Seed template for the commission CFDI: IVA traslado 16 % (8.3; the accountant confirms). Idempotent."""
+	existing = frappe.db.get_value("Sales Taxes and Charges Template", {"title": TEMPLATE_COMISION, "company": company})
 	if existing:
 		return existing
-	doc = frappe.get_doc(
-		{
-			"doctype": "Sales Taxes and Charges Template",
-			"title": TEMPLATE_TITLE,
-			"company": company,
-			"taxes": [
-				{
-					"charge_type": "On Net Total",
-					"account_head": _account(company, account_name, group),
-					"rate": rate,
-					"description": description,
-				}
-				for account_name, group, rate, description in ROWS
-			],
-		}
-	).insert(ignore_permissions=True)
-	return doc.name
-
-
-def ensure_for_default_company():
-	company = frappe.db.get_single_value("Global Defaults", "default_company")
-	if not company:
-		return
-	template = ensure_template_autotransporte(company)
-	if not frappe.db.get_single_value("ENFA Settings", "plantilla_impuestos_factura"):
-		frappe.db.set_single_value("ENFA Settings", "plantilla_impuestos_factura", template)
+	account_name, group, rate, description = FILA_IVA_COMISION
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Sales Taxes and Charges Template",
+				"title": TEMPLATE_COMISION,
+				"company": company,
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"account_head": _account(company, account_name, group),
+						"rate": rate,
+						"description": description,
+					}
+				],
+			}
+		)
+		.insert(ignore_permissions=True)
+		.name
+	)
 
 
 def viaje_de_factura(doc):
-	"""Viaje of a Sales Invoice: its own custom_viaje, else the one on a linked Sales Order."""
+	"""Viaje of a Sales Order / Invoice: its own custom_viaje, else the one on a linked Sales Order."""
 	if doc.get("custom_viaje"):
 		return doc.custom_viaje
 	for item in doc.get("items") or []:
@@ -95,24 +88,24 @@ def viaje_de_factura(doc):
 	return None
 
 
-def aplicar_plantilla_viaje(doc, method=None):
-	"""Sales Order / Sales Invoice before_validate: a draft for a Viaje gets the freight template unless one is chosen."""
+def aplicar_impuestos(doc, method=None):
+	"""Sales Order / Sales Invoice before_validate (drafts only)."""
 	if doc.docstatus != 0 or doc.get("is_return"):
 		return
 	viaje = viaje_de_factura(doc)
-	if not viaje:
+	if viaje:
+		doc.custom_viaje = viaje
+	if doc.doctype == "Sales Order":
+		if viaje:  # net orders (F3), even when the company has a default tax template
+			doc.taxes_and_charges = None
+			doc.set("taxes", [])
 		return
-	doc.custom_viaje = viaje
-	if doc.taxes_and_charges:  # chosen by the user or copied from the Sales Order
-		return
-	if doc.doctype == "Sales Order" and not frappe.db.get_single_value("ENFA Settings", "impuestos_en_orden_de_venta"):
-		return
-	template = frappe.db.get_single_value("ENFA Settings", "plantilla_impuestos_factura")
+	if doc.get("custom_tipo_factura") == "Comision Plataforma" and not doc.taxes_and_charges:
+		aplicar_plantilla(doc, frappe.db.get_single_value("Configuracion Plataforma", "plantilla_impuestos_comision"))
+
+
+def aplicar_plantilla(doc, template):
 	if not template or frappe.db.get_value("Sales Taxes and Charges Template", template, "company") != doc.company:
-		template = frappe.db.get_value(
-			"Sales Taxes and Charges Template", {"title": TEMPLATE_TITLE, "company": doc.company}
-		)
-	if not template:
 		return
 	from erpnext.controllers.accounts_controller import get_taxes_and_charges
 

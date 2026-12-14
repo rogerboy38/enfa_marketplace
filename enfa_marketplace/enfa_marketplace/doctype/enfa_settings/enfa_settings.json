@@ -13,8 +13,7 @@
   "costo_fijo_dia_default",
   "section_ordenes",
   "item_servicio_flete",
-  "plantilla_impuestos_factura",
-  "impuestos_en_orden_de_venta"
+  "umbral_aviso_precio"
  ],
  "fields": [
   {
@@ -53,31 +52,24 @@
    "label": "Órdenes del Marketplace"
   },
   {
-   "description": "Se usa en la Orden de Compra al transportista y la Orden de Venta al cliente",
+   "description": "Se usa en la Orden de Venta de seguimiento (Marketplace) y en la del Tenant.",
    "fieldname": "item_servicio_flete",
    "fieldtype": "Link",
    "label": "Artículo de Servicio de Flete",
    "options": "Item"
   },
   {
-   "description": "Se aplica a las Facturas de Venta de un Viaje (IVA 16% − Ret. IVA 4% − Ret. ISR 4% por defecto)",
-   "fieldname": "plantilla_impuestos_factura",
-   "fieldtype": "Link",
-   "label": "Plantilla de Impuestos para Factura",
-   "options": "Sales Taxes and Charges Template"
-  },
-  {
-   "default": "0",
-   "description": "Desmarcado (recomendado): la Orden de Venta queda sin impuestos y la plantilla (IVA y retenciones) se aplica al crear la Factura de Venta, que es cuando se retiene.",
-   "fieldname": "impuestos_en_orden_de_venta",
-   "fieldtype": "Check",
-   "label": "Aplicar impuestos en Orden de Venta"
+   "default": "25",
+   "fieldname": "umbral_aviso_precio",
+   "fieldtype": "Percent",
+   "label": "Umbral de Aviso de Precio",
+   "description": "Al aceptar, si la tarifa supera el precio estimado en más de este %, el cliente ve un aviso informativo (no bloquea)."
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-14 16:00:00.000000",
+ "modified": "2026-12-14 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

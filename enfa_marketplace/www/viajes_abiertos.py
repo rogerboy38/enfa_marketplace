@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
 
-from enfa_marketplace.portal import get_party, viajes_para_transportista
+from enfa_marketplace.portal import get_party, viajes_asignados, viajes_para_transportista
 
 no_cache = 1
 
@@ -17,3 +17,4 @@ def get_context(context):
 	context.viajes, context.mis_cotizaciones = (
 		viajes_para_transportista(context.transportista) if context.transportista else ([], [])
 	)
+	context.asignados = viajes_asignados(context.transportista) if context.transportista else []

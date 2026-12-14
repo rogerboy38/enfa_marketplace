@@ -1,0 +1,217 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-14 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "issingle": 1,
+ "field_order": [
+  "section_plataforma",
+  "company_plataforma",
+  "grupo_transportistas",
+  "column_break_plataforma",
+  "momento_factura_comision",
+  "cobro_por_plataforma",
+  "section_comision",
+  "porcentaje_comision",
+  "column_break_comision",
+  "transportistas_activos",
+  "porcentaje_comision_vigente",
+  "section_tramos",
+  "tramos_comision",
+  "section_factura",
+  "item_comision",
+  "cuenta_comision",
+  "clave_prod_serv_comision",
+  "column_break_factura",
+  "plantilla_impuestos_comision",
+  "porcentaje_iva_informativo",
+  "section_tenant",
+  "modalidad_cobro_tenant",
+  "column_break_tenant",
+  "suscripcion_mensual",
+  "porcentaje_comision_tenant_default"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_plataforma",
+   "fieldtype": "Section Break",
+   "label": "Plataforma"
+  },
+  {
+   "fieldname": "company_plataforma",
+   "fieldtype": "Link",
+   "label": "Empresa Plataforma",
+   "options": "Company",
+   "reqd": 1,
+   "description": "ENFA/Kordinia: emite las facturas de comisión y suscripción. Sus Viajes son del tier Marketplace (Free); los Viajes de cualquier otra empresa son tier Tenant (Paid)."
+  },
+  {
+   "fieldname": "grupo_transportistas",
+   "fieldtype": "Link",
+   "label": "Grupo de Proveedores Transportistas",
+   "options": "Supplier Group",
+   "default": "Carrier",
+   "description": "Los proveedores activos de este grupo se cuentan para elegir el tramo de comisión."
+  },
+  {
+   "fieldname": "column_break_plataforma",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "momento_factura_comision",
+   "fieldtype": "Select",
+   "label": "Momento de Factura de Comisión",
+   "options": "Al entregar\nAl aceptar",
+   "default": "Al entregar",
+   "reqd": 1,
+   "description": "Cuándo se valida (submit) el borrador de la factura de comisión."
+  },
+  {
+   "fieldname": "cobro_por_plataforma",
+   "fieldtype": "Check",
+   "label": "Cobro por la Plataforma",
+   "default": "0",
+   "read_only": 1,
+   "description": "0 = el cliente paga directo al transportista. Activarlo obliga a retener (LIVA 18-J, LISR 113-A); fuera de alcance en v5."
+  },
+  {
+   "fieldname": "section_comision",
+   "fieldtype": "Section Break",
+   "label": "Comisión Marketplace (Free)"
+  },
+  {
+   "fieldname": "porcentaje_comision",
+   "fieldtype": "Percent",
+   "label": "% Comisión por Defecto",
+   "default": "1.8",
+   "reqd": 1,
+   "description": "Se usa cuando ningún tramo coincide con el número de transportistas activos."
+  },
+  {
+   "fieldname": "column_break_comision",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "transportistas_activos",
+   "fieldtype": "Int",
+   "label": "Transportistas Activos",
+   "read_only": 1,
+   "is_virtual": 1
+  },
+  {
+   "fieldname": "porcentaje_comision_vigente",
+   "fieldtype": "Percent",
+   "label": "% Comisión Vigente",
+   "read_only": 1,
+   "is_virtual": 1,
+   "description": "Tramo que se aplicará a la próxima cotización aceptada."
+  },
+  {
+   "fieldname": "section_tramos",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "tramos_comision",
+   "fieldtype": "Table",
+   "label": "Tramos de Comisión",
+   "options": "Tramos Comision",
+   "description": "El % se elige por el número de proveedores activos del grupo de transportistas."
+  },
+  {
+   "fieldname": "section_factura",
+   "fieldtype": "Section Break",
+   "label": "Factura de Comisión"
+  },
+  {
+   "fieldname": "item_comision",
+   "fieldtype": "Link",
+   "label": "Artículo de Comisión",
+   "options": "Item"
+  },
+  {
+   "fieldname": "cuenta_comision",
+   "fieldtype": "Link",
+   "label": "Cuenta de Ingreso por Comisión",
+   "options": "Account"
+  },
+  {
+   "fieldname": "clave_prod_serv_comision",
+   "fieldtype": "Data",
+   "label": "Clave Prod/Serv SAT (Comisión)",
+   "description": "La elige el contador."
+  },
+  {
+   "fieldname": "column_break_factura",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "plantilla_impuestos_comision",
+   "fieldtype": "Link",
+   "label": "Plantilla de Impuestos de Comisión",
+   "options": "Sales Taxes and Charges Template"
+  },
+  {
+   "fieldname": "porcentaje_iva_informativo",
+   "fieldtype": "Percent",
+   "label": "% IVA Informativo en Portal",
+   "default": "16",
+   "description": "LIVA 18-J fr. I: el portal muestra la tarifa, el IVA y el total por separado (IVA del transportista, informativo)."
+  },
+  {
+   "fieldname": "section_tenant",
+   "fieldtype": "Section Break",
+   "label": "Tenants (Paid)"
+  },
+  {
+   "fieldname": "modalidad_cobro_tenant",
+   "fieldtype": "Select",
+   "label": "Modalidad de Cobro al Tenant",
+   "options": "Suscripcion\nComision\nAmbos",
+   "default": "Suscripcion"
+  },
+  {
+   "fieldname": "column_break_tenant",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "suscripcion_mensual",
+   "fieldtype": "Currency",
+   "label": "Suscripción Mensual",
+   "default": "0",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "porcentaje_comision_tenant_default",
+   "fieldtype": "Percent",
+   "label": "% Comisión Tenant por Defecto"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-14 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Configuracion Plataforma",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Accounts Manager"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

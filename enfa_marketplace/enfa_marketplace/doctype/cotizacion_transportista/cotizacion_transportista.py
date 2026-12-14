@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
+from enfa_marketplace import comisiones
 from enfa_marketplace.ordenes import crear_ordenes
 from enfa_marketplace.portal import require_party
 
@@ -47,34 +48,28 @@ class CotizacionTransportista(Document):
 			frappe.throw(_("Solo se puede cotizar un viaje en estado Abierto."))
 
 	def calcular_precio_cliente(self):
-		"""Customer price: the Viaje's accepted, submitted Cotizacion Flete, else the Viaje's precio_estimado
-		(shown to the customer when requesting), else tarifa / (1 - unit margin)."""
-		viaje = frappe.db.get_value(
-			"Viaje", self.viaje, ["cotizacion_flete", "tipo_de_unidad", "precio_estimado"], as_dict=True
+		"""v5: the platform adds no markup; the customer pays the transporter's tarifa. On a Marketplace trip the
+		transporter also sees the platform fee at the current commission tier."""
+		self.precio_cliente = flt(self.tarifa)
+		tier = frappe.db.get_value("Viaje", self.viaje, "tier")
+		self.comision_estimada = (
+			comisiones.monto_comision(self.tarifa, comisiones.porcentaje_comision_vigente())
+			if tier == comisiones.TIER_MARKETPLACE
+			else 0
 		)
-		precio_flete = None
-		if viaje and viaje.cotizacion_flete:
-			flete = frappe.db.get_value(
-				"Cotizacion Flete", viaje.cotizacion_flete, ["precio_sugerido", "estado", "docstatus"], as_dict=True
+
+	def aviso_precio(self, precio_estimado):
+		"""Price guard (4.4): informational note when the bid is well above the estimate; never blocks."""
+		umbral = flt(frappe.db.get_single_value("ENFA Settings", "umbral_aviso_precio"))
+		if flt(precio_estimado) > 0 and umbral and flt(self.tarifa) > flt(precio_estimado) * (1 + umbral / 100):
+			return _("Esta oferta es {0} % mayor que el precio estimado.").format(
+				round((flt(self.tarifa) / flt(precio_estimado) - 1) * 100)
 			)
-			# drafts, rejected, expired or cancelled freight quotes never set the customer price
-			if flete and flete.docstatus == 1 and flete.estado == "Aceptada":
-				precio_flete = flete.precio_sugerido
-		if precio_flete:
-			self.precio_cliente = flt(precio_flete)
-		elif viaje and flt(viaje.precio_estimado):
-			self.precio_cliente = flt(viaje.precio_estimado)
-		else:
-			margen = flt(frappe.db.get_value("Tipo de Unidad", viaje.tipo_de_unidad, "margen_default")) if (
-				viaje and viaje.tipo_de_unidad
-			) else 0
-			self.precio_cliente = flt(self.tarifa) / (1 - min(margen, 99) / 100)
-		if flt(self.precio_cliente) < flt(self.tarifa):
-			frappe.msgprint(_("El precio al cliente es menor que la tarifa del transportista."), indicator="orange")
 
 	@frappe.whitelist()
 	def aceptar(self):
-		"""Accept this quote: assign the Viaje, reject the other open quotes, create the PO and SO."""
+		"""Accept this bid: assign the Viaje, reject the other open bids, create the platform documents (8.1).
+		Returns the price-guard note, if any."""
 		if not self.flags.ignore_permissions:
 			self.check_permission("write")
 
@@ -97,7 +92,15 @@ class CotizacionTransportista(Document):
 
 		viaje.cotizacion_aceptada = self.name
 		viaje.status = "Asignado"
+		viaje.precio_cliente = flt(self.tarifa)
+		modelo = frappe.db.get_value("Supplier", self.transportista, "custom_modelo_operacion")
+		viaje.modelo_transportista = modelo if modelo in ("Transportista Propio", "Agente de Carga") else None
+		if comisiones.tier_de_company(viaje.company) == comisiones.TIER_MARKETPLACE:
+			# commission snapshot at acceptance (8.1 step 3): later tier changes never touch this trip
+			viaje.comision_porcentaje = comisiones.porcentaje_comision_vigente()
+			viaje.comision_monto = comisiones.monto_comision(self.tarifa, viaje.comision_porcentaje)
 		viaje.flags.ignore_permissions = True
 		viaje.flags.via_aceptar = True
 		viaje.save()
 		crear_ordenes(viaje, self)
+		return self.aviso_precio(viaje.precio_estimado)

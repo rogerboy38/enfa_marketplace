@@ -9,3 +9,8 @@ enfa_marketplace.patches.v1_0.cotizacion_flete_spec_alignment
 enfa_marketplace.patches.v1_0.item_servicio_flete
 enfa_marketplace.patches.v1_0.plantilla_autotransporte
 enfa_marketplace.patches.v1_0.quitar_impuestos_ordenes_venta
+enfa_marketplace.patches.v1_1.seed_configuracion_plataforma
+enfa_marketplace.patches.v1_1.backfill_viaje_tier
+enfa_marketplace.patches.v1_1.retirar_plantilla_autotransporte
+enfa_marketplace.patches.v1_1.v5_desmontar_reventa
+enfa_marketplace.patches.v1_1.default_umbral_aviso_precio

@@ -30,17 +30,63 @@
 </table>
 </div>
 {% endif %}
+<h4 class="mt-5">{{ _("Mis viajes asignados") }}</h4>
+{% if not asignados %}<p class="text-muted">{{ _("No tiene viajes asignados en curso.") }}</p>{% else %}
+<div class="table-responsive">
+<table class="table table-sm">
+	<thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Tarifa") }}</th><th>{{ _("Comisión plataforma") }}</th><th>{{ _("Neto") }}</th><th>{{ _("Estado") }}</th><th></th></tr></thead>
+	<tbody>
+	{% for v in asignados %}
+	<tr>
+		<td>{{ v.name }}</td>
+		<td>{{ v.origen | e }} → {{ v.destino | e }}</td>
+		<td>{{ frappe.format_date(v.fecha) }}</td>
+		<td>{{ frappe.format_value(v.tarifa, {"fieldtype": "Currency"}) }}</td>
+		<td>{{ frappe.format_value(v.comision_monto, {"fieldtype": "Currency"}) }}</td>
+		<td>{{ frappe.format_value(v.neto, {"fieldtype": "Currency"}) }}</td>
+		<td><span class="indicator-pill {{ 'green' if v.status == 'Entregado' else 'blue' }}">{{ _(v.status) }}</span></td>
+		<td class="text-right">
+			{% if v.siguiente %}<button class="btn btn-sm btn-primary enfa-estado" data-viaje="{{ v.name | e }}" data-status="{{ v.siguiente | e }}">{{ _("Marcar {0}").format(_(v.siguiente)) }}</button>{% endif %}
+		</td>
+	</tr>
+	{% endfor %}
+	</tbody>
+</table>
+</div>
+<p class="small text-muted">{{ _("Usted factura el flete directamente al cliente. La plataforma le factura solo su comisión.") }}</p>
+{% endif %}
 <h4 class="mt-5">{{ _("Mis cotizaciones") }}</h4>
 {% if not mis_cotizaciones %}<p class="text-muted">{{ _("Aún no ha enviado cotizaciones.") }}</p>{% else %}
 <table class="table table-sm">
-	<thead><tr><th>{{ _("Cotización") }}</th><th>{{ _("Viaje") }}</th><th>{{ _("Tarifa") }}</th><th>{{ _("Estado") }}</th></tr></thead>
+	<thead><tr><th>{{ _("Cotización") }}</th><th>{{ _("Viaje") }}</th><th>{{ _("Tarifa") }}</th><th>{{ _("Comisión plataforma") }}</th><th>{{ _("Estado") }}</th></tr></thead>
 	<tbody>
 	{% for c in mis_cotizaciones %}
 	<tr><td>{{ c.name }}</td><td>{{ c.viaje }}</td><td>{{ frappe.format_value(c.tarifa, {"fieldtype": "Currency"}) }}</td>
+		<td>{{ frappe.format_value(c.comision_estimada, {"fieldtype": "Currency"}) }}</td>
 		<td><span class="indicator-pill {{ 'green' if c.status == 'Aceptada' else ('red' if c.status == 'Rechazada' else 'blue') }}">{{ _(c.status) }}</span></td></tr>
 	{% endfor %}
 	</tbody>
 </table>
 {% endif %}
 {% endif %}
+<script>
+frappe.ready(() => {
+	document.querySelectorAll(".enfa-estado").forEach((btn) => {
+		btn.addEventListener("click", () => {
+			if (!window.confirm(btn.innerText + "?")) return;
+			btn.disabled = true;
+			frappe
+				.call({
+					method: "enfa_marketplace.portal.actualizar_estado_viaje",
+					args: { viaje: btn.dataset.viaje, status: btn.dataset.status },
+					freeze: true,
+				})
+				.then(() => window.location.reload())
+				.catch(() => {
+					btn.disabled = false;
+				});
+		});
+	});
+});
+</script>
 {% endblock %}

@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import today
 
+from enfa_marketplace import comisiones
 from enfa_marketplace.portal import require_party
 
 
@@ -17,15 +18,34 @@ class Viaje(Document):
 			self.status = "Abierto"
 			self.set_precio_estimado()
 		if not self.company:
-			self.company = frappe.defaults.get_user_default("Company") or frappe.db.get_single_value(
-				"Global Defaults", "default_company"
-			)
+			# portal requests are marketplace trips; desk users get their default company
+			self.company = (
+				None if frappe.flags.in_web_form else frappe.defaults.get_user_default("Company")
+			) or comisiones.company_plataforma()
+		self.tier = comisiones.tier_de_company(self.company)
 
 	def validate(self):
 		self.validate_ruta()
 		self.validate_rating()
 		self.validate_asignacion()
 		self.validate_cierre()
+		if self.status == "Entregado" and not self.fecha_entrega:
+			self.fecha_entrega = today()
+
+	def on_update(self):
+		before = self.get_doc_before_save()
+		if not before or before.status != self.status or before.consolidado != self.consolidado:
+			self.sincronizar_seguimiento()
+		if before:
+			comisiones.al_cambiar_estado(self, before.status)
+
+	def sincronizar_seguimiento(self):
+		"""Shared tracking: the trip's Sales Order (all of them when Consolidado) shows the trip status."""
+		filters = {"custom_viaje": self.name, "docstatus": ["<", 2]}
+		if not self.consolidado:
+			filters["name"] = self.sales_order or ""
+		for so in frappe.get_all("Sales Order", filters=filters, pluck="name"):
+			frappe.db.set_value("Sales Order", so, "custom_estado_viaje", self.status, update_modified=False)
 
 	def validate_ruta(self):
 		if self.origen and self.destino and self.origen.strip().casefold() == self.destino.strip().casefold():
