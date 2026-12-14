@@ -1,6 +1,8 @@
 """WhatsApp (Kapso) channel on the Frappe side (Spec v6 12): identity, the 9 endpoints of 12.1 and the carrier fan-out.
 
-Identity: custom_whatsapp on Customer / Supplier, E.164 with the + (+5215512345678). The caller's phone is read only
+Identity (instructions-26121401): the Customer / Supplier linked to a Contact whose Contact Phone matches the caller,
+digits only on both sides (+, spaces, dashes, dots and parentheses dropped). custom_whatsapp on Customer / Supplier,
+when the field is installed, is the fallback. The caller's phone is read only
 from the request root (`phone`, set by Kapso from the WhatsApp context), never from the agent's tool arguments
 (`input`), so a model cannot act for another number.
 
@@ -83,7 +85,52 @@ def variantes_telefono(telefono):
 	return variantes
 
 
+def variantes_digitos(telefono):
+	"""Digit-only forms of an incoming number, matched against digit-only Contact Phones: as sent, and for Mexico
+	with or without the legacy 1 after 52 and the bare 10-digit national number (stored without country code)."""
+	digitos = re.sub(r"\D", "", str(telefono or ""))
+	if len(digitos) < 10 or len(digitos) > 15:
+		return []
+	variantes = {digitos}
+	if re.fullmatch(r"521\d{10}", digitos):
+		variantes |= {"52" + digitos[3:], digitos[3:]}
+	elif re.fullmatch(r"52\d{10}", digitos):
+		variantes |= {"521" + digitos[2:], digitos[2:]}
+	elif len(digitos) == 10:
+		variantes |= {"52" + digitos, "521" + digitos}
+	return sorted(variantes)
+
+
+# the stored phone with +, spaces, dashes, dots and parentheses dropped (SQL side of the digit-only match)
+_TELEFONO_LIMPIO = "replace(replace(replace(replace(replace(replace(cp.phone, '+', ''), ' ', ''), '-', ''), '.', ''), '(', ''), ')', '')"
+
+
+def _parte_por_contacto(doctype, telefono):
+	"""Enabled Customer / Supplier linked to a Contact with a matching Contact Phone. Several matches: the one whose
+	matching number is the Contact's primary mobile, then the most recently changed Contact."""
+	variantes = variantes_digitos(telefono)
+	if not variantes:
+		return None
+	filas = frappe.db.sql(
+		f"""
+		select dl.link_name
+		from `tabContact Phone` cp
+		join `tabDynamic Link` dl
+			on dl.parent = cp.parent and dl.parenttype = 'Contact' and dl.link_doctype = %(doctype)s
+		join `tab{doctype}` parte on parte.name = dl.link_name and parte.disabled = 0
+		where cp.parenttype = 'Contact' and {_TELEFONO_LIMPIO} in %(variantes)s
+		order by cp.is_primary_mobile_no desc, cp.modified desc, dl.link_name
+		limit 1
+		""",
+		{"doctype": doctype, "variantes": tuple(variantes)},
+	)
+	return filas[0][0] if filas else None
+
+
 def _parte(doctype, telefono):
+	parte = _parte_por_contacto(doctype, telefono)
+	if parte or not frappe.db.has_column(doctype, "custom_whatsapp"):
+		return parte
 	variantes = variantes_telefono(telefono)
 	if not variantes:
 		return None
@@ -241,12 +288,25 @@ def calificacion_transportista(transportista):
 
 @endpoint
 def identify_contact(telefono, args):
-	"""Router (W1): who is calling. role = customer | carrier | both | unknown; only the caller's own records."""
+	"""Router (W1): who is calling. role = customer | carrier | both | unknown; only the caller's own records.
+	Always the same keys; customer / supplier / display_name are null when they do not apply."""
 	cliente, transportista = cliente_de(telefono), transportista_de(telefono)
-	if not (cliente or transportista):
-		return {"role": "unknown"}
-	datos = {"role": "both" if cliente and transportista else ("customer" if cliente else "carrier")}
+	datos = {
+		"role": "unknown",
+		"customer": cliente,
+		"supplier": transportista,
+		"display_name": None,
+		# invitations are not tracked on this side yet: the workflow knows whether a W2 execution is waiting
+		"open_bid_request": None,
+		"open_viajes": [],
+		"locale": None,
+	}
+	if cliente and transportista:
+		datos["role"] = "both"
+	elif cliente or transportista:
+		datos["role"] = "customer" if cliente else "carrier"
 	if cliente:
+		cli = frappe.db.get_value("Customer", cliente, ["customer_name", "language"], as_dict=True)
 		abiertos = frappe.get_all(
 			"Viaje",
 			filters={"cliente": cliente, "status": "Abierto"},
@@ -254,18 +314,15 @@ def identify_contact(telefono, args):
 			order_by="fecha asc",
 		)
 		datos.update(
-			cliente=cliente,
-			display_name=frappe.db.get_value("Customer", cliente, "customer_name"),
-			viajes_abiertos=[f"{v.name} · {v.origen} → {v.destino} · {fmt_fecha(v.fecha)}" for v in abiertos],
+			display_name=cli.customer_name,
+			open_viajes=[f"{v.name} · {v.origen} → {v.destino} · {fmt_fecha(v.fecha)}" for v in abiertos],
+			locale=cli.language,
 		)
 	if transportista:
-		sup = frappe.db.get_value(
-			"Supplier", transportista, ["supplier_name", "custom_whatsapp_opt_out"], as_dict=True
-		)
-		datos.update(transportista=transportista, whatsapp_opt_out=bool(sup.custom_whatsapp_opt_out))
-		datos.setdefault("display_name", sup.supplier_name)
-		# invitations are not tracked on this side yet: the workflow knows whether a W2 execution is waiting
-		datos["open_bid_request"] = None
+		sup = frappe.db.get_value("Supplier", transportista, ["supplier_name", "language"], as_dict=True)
+		datos["display_name"] = datos["display_name"] or sup.supplier_name
+		datos["locale"] = datos["locale"] or sup.language
+	datos["locale"] = datos["locale"] or frappe.db.get_single_value("System Settings", "language") or "es"
 	return datos
 
 

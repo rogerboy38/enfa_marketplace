@@ -731,7 +731,7 @@ Common contract (all nine): `POST /api/method/enfa_marketplace.api.whatsapp.<nam
 
 | Endpoint | Caller | Contract (v6) |
 |---|---|---|
-| `identify_contact(phone)` | router | match `custom_whatsapp` on Customer / Supplier; returns `role` (customer/carrier/both/unknown), `display_name`, `cliente` + `viajes_abiertos`, `transportista` + `whatsapp_opt_out`; `open_bid_request` is always null (invitations are not tracked here); never returns other parties |
+| `identify_contact(phone)` | router | **[26121401]** match the caller against `tabContact Phone` (digits only on both sides: `+`, spaces, dashes, dots, parentheses dropped; Mexico with or without the legacy 1 and the bare 10-digit number), then the Contact's Dynamic Links to an enabled Customer / Supplier; `custom_whatsapp` is the fallback when installed. The same lookup authorises every endpoint. Always returns `{role, customer, supplier, display_name, open_bid_request, open_viajes, locale}` (role customer/carrier/both/unknown; null when not applicable; `locale` = the party's language, else System Settings); `open_bid_request` is always null (invitations are not tracked here); never returns other parties |
 | `cotizar_y_crear_viaje(...)` | customer | creates Cotizacion Flete + Viaje through the existing server code; returns the estimate **labelled as an estimate** |
 | `listar_cotizaciones(viaje)` | customer | returns `precio_cliente` per bid **only**; never `tarifa`, `comision_estimada` or carrier names beyond what the portal shows (Rule 7) |
 | `aceptar_cotizacion(cotizacion)` | customer | **must call `CotizacionTransportista.aceptar()`**, never reimplement it, so the lock, the model branch and the documents are identical to the portal |

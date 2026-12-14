@@ -165,15 +165,27 @@ class TestAuth(BaseWhatsApp):
 
 
 class TestIdentificar(BaseWhatsApp):
+	CLAVES = {"role", "customer", "supplier", "display_name", "open_bid_request", "open_viajes", "locale"}
+
+	def contacto(self, telefono, *links):
+		c = frappe.get_doc({"doctype": "Contact", "first_name": f"{PREFIJO} Contacto",
+		                    "phone_nos": [{"phone": telefono, "is_primary_mobile_no": 1}],
+		                    "links": [{"link_doctype": dt, "link_name": n} for dt, n in links]})
+		return c.insert(ignore_permissions=True)
+
 	def test_roles(self):
-		self.assertEqual(self.llamar("identify_contact", TEL_DESCONOCIDO)[1], {"role": "unknown"})
+		r = self.llamar("identify_contact", TEL_DESCONOCIDO)[1]
+		self.assertEqual(set(r), self.CLAVES)
+		self.assertEqual((r["role"], r["customer"], r["supplier"], r["open_viajes"]), ("unknown", None, None, []))
 		viaje = self.crear_viaje()
 		r = self.llamar("identify_contact", TEL_CLIENTE)[1]
-		self.assertEqual((r["role"], r["cliente"]), ("customer", self.cliente))
-		self.assertTrue(any(v.startswith(viaje.name) for v in r["viajes_abiertos"]))
+		self.assertEqual(set(r), self.CLAVES)
+		self.assertEqual((r["role"], r["customer"], r["supplier"]), ("customer", self.cliente, None))
+		self.assertTrue(any(v.startswith(viaje.name) for v in r["open_viajes"]))
+		self.assertTrue(r["locale"])
 		r = self.llamar("identify_contact", TEL_T1)[1]
-		self.assertEqual((r["role"], r["transportista"], r["whatsapp_opt_out"]), ("carrier", self.t1, False))
-		self.assertNotIn("cliente", r)
+		self.assertEqual((r["role"], r["customer"], r["supplier"]), ("carrier", None, self.t1))
+		self.assertEqual(r["display_name"], frappe.db.get_value("Supplier", self.t1, "supplier_name"))
 		frappe.db.set_value("Customer", self.cliente, "custom_whatsapp", TEL_T1)
 		self.assertEqual(self.llamar("identify_contact", TEL_T1)[1]["role"], "both")
 
@@ -181,7 +193,37 @@ class TestIdentificar(BaseWhatsApp):
 		# WhatsApp wa_id without the +, and Mexican numbers with or without the legacy 1
 		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE[1:])[1]["role"], "customer")
 		self.assertEqual(self.llamar("identify_contact", "+525511110001")[1]["role"], "customer")
-		self.assertEqual(self.llamar("identify_contact", "no es número")[1], {"role": "unknown"})
+		self.assertEqual(self.llamar("identify_contact", "no es número")[1]["role"], "unknown")
+
+	def test_telefono_del_contacto(self):
+		# instructions-26121401: the Contact Phone identifies the caller even without custom_whatsapp
+		frappe.db.set_value("Customer", self.cliente, "custom_whatsapp", None)
+		frappe.db.set_value("Supplier", self.t1, "custom_whatsapp", None)
+		self.contacto("+52 551-111-0077", ("Customer", self.cliente))
+		for llega in ("525511110077", "+525511110077", "5215511110077", "+52 1 551 111 0077"):
+			r = self.llamar("identify_contact", llega)[1]
+			self.assertEqual((r["role"], r["customer"]), ("customer", self.cliente), llega)
+			self.assertEqual(r["display_name"], frappe.db.get_value("Customer", self.cliente, "customer_name"))
+		# stored without country code / with the legacy 1
+		self.contacto("(55) 1111-0099", ("Supplier", self.t1))
+		self.assertEqual(self.llamar("identify_contact", "5215511110099")[1]["supplier"], self.t1)
+		# the same Contact linked to both sides
+		self.contacto("5215511110088", ("Customer", self.cliente), ("Supplier", self.t1))
+		r = self.llamar("identify_contact", "525511110088")[1]
+		self.assertEqual((r["role"], r["customer"], r["supplier"]), ("both", self.cliente, self.t1))
+		# the other endpoints authorise the caller the same way
+		self.assertNotEqual(self.llamar("mis_vehiculos", "525511110099")[1].get("error"), "no_autorizado")
+		# disabled parties and unrelated numbers do not match
+		frappe.db.set_value("Customer", self.cliente, "disabled", 1)
+		self.assertEqual(self.llamar("identify_contact", "525511110077")[1]["role"], "unknown")
+		self.assertEqual(self.llamar("identify_contact", "525511110076")[1]["role"], "unknown")
+
+	def test_rogelio_test(self):
+		# the site's own data, when present (enfa-test): Contact mobile 528701686414 → Customer Rogelio Test
+		if not frappe.db.exists("Customer", {"name": "Rogelio Test", "disabled": 0}):
+			self.skipTest("Customer Rogelio Test not on this site")
+		r = self.llamar("identify_contact", "528701686414")[1]
+		self.assertEqual((r["role"], r["customer"]), ("customer", "Rogelio Test"))
 
 
 class TestCliente(BaseWhatsApp):
