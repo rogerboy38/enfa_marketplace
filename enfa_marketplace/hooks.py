@@ -268,7 +268,12 @@ fixtures = [
 			[
 				"name",
 				"in",
-				["Vehicle-custom_transportista", "Purchase Order-custom_viaje", "Sales Order-custom_viaje"],
+				[
+					"Vehicle-custom_transportista",
+					"Purchase Order-custom_viaje",
+					"Sales Order-custom_viaje",
+					"Sales Invoice-custom_viaje",
+				],
 			]
 		],
 	},
@@ -289,3 +294,9 @@ standard_portal_menu_items = [
 	{"title": "Viajes Abiertos", "route": "/viajes-abiertos", "reference_doctype": "Viaje", "role": "Supplier"},
 	{"title": "Cotizar Viaje", "route": "/cotizar-viaje", "reference_doctype": "Cotizacion Transportista", "role": "Supplier"},
 ]
+
+doc_events = {
+	"Sales Invoice": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_plantilla_viaje",
+	},
+}

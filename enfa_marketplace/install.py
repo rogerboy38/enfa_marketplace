@@ -9,6 +9,9 @@ ITEM_SERVICIO_FLETE = "SERV-FLETE"
 def after_install():
 	ensure_carrier_supplier_group()
 	ensure_item_servicio_flete()
+	from enfa_marketplace.impuestos import ensure_for_default_company
+
+	ensure_for_default_company()
 
 
 def ensure_carrier_supplier_group():

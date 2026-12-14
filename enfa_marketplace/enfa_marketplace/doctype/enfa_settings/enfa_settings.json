@@ -12,7 +12,8 @@
   "column_break_defaults",
   "costo_fijo_dia_default",
   "section_ordenes",
-  "item_servicio_flete"
+  "item_servicio_flete",
+  "plantilla_impuestos_factura"
  ],
  "fields": [
   {
@@ -56,12 +57,19 @@
    "fieldtype": "Link",
    "label": "Artículo de Servicio de Flete",
    "options": "Item"
+  },
+  {
+   "description": "Se aplica a las Facturas de Venta de un Viaje (IVA 16% − Ret. IVA 4% − Ret. ISR 4% por defecto)",
+   "fieldname": "plantilla_impuestos_factura",
+   "fieldtype": "Link",
+   "label": "Plantilla de Impuestos para Factura",
+   "options": "Sales Taxes and Charges Template"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-14 10:00:00.000000",
+ "modified": "2026-12-14 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

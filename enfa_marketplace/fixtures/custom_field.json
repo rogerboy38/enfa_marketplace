@@ -16,6 +16,21 @@
  },
  {
   "doctype": "Custom Field",
+  "dt": "Sales Invoice",
+  "fieldname": "custom_viaje",
+  "fieldtype": "Link",
+  "insert_after": "customer",
+  "label": "Viaje",
+  "modified": "2026-12-14 14:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Sales Invoice-custom_viaje",
+  "options": "Viaje",
+  "read_only": 1,
+  "no_copy": 0,
+  "in_standard_filter": 1
+ },
+ {
+  "doctype": "Custom Field",
   "dt": "Sales Order",
   "fieldname": "custom_viaje",
   "fieldtype": "Link",
