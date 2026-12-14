@@ -1,6 +1,36 @@
 [
  {
   "doctype": "Custom Field",
+  "dt": "Purchase Order",
+  "fieldname": "custom_viaje",
+  "fieldtype": "Link",
+  "insert_after": "supplier",
+  "label": "Viaje",
+  "modified": "2026-12-14 10:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Purchase Order-custom_viaje",
+  "options": "Viaje",
+  "read_only": 1,
+  "no_copy": 1,
+  "in_standard_filter": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Sales Order",
+  "fieldname": "custom_viaje",
+  "fieldtype": "Link",
+  "insert_after": "customer",
+  "label": "Viaje",
+  "modified": "2026-12-14 10:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Sales Order-custom_viaje",
+  "options": "Viaje",
+  "read_only": 1,
+  "no_copy": 1,
+  "in_standard_filter": 1
+ },
+ {
+  "doctype": "Custom Field",
   "dt": "Vehicle",
   "fieldname": "custom_transportista",
   "fieldtype": "Link",

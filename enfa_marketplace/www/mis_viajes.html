@@ -1,0 +1,67 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ _("Mis Viajes") }}{% endblock %}
+
+{% block page_content %}
+<h1>{{ _("Mis Viajes") }}</h1>
+{% if not cliente %}
+<div class="alert alert-warning">{{ _("Su usuario no está vinculado a un cliente de ENFA. Contacte a ENFA.") }}</div>
+{% else %}
+<p><a class="btn btn-primary btn-sm" href="/solicitar-viaje/new">{{ _("Solicitar un viaje") }}</a></p>
+{% if not viajes %}<p class="text-muted">{{ _("Aún no tiene viajes.") }}</p>{% endif %}
+{% for v in viajes %}
+<div class="card mb-4">
+	<div class="card-body">
+		<h5 class="card-title">{{ v.name }} · {{ v.origen | e }} → {{ v.destino | e }}</h5>
+		<p class="text-muted mb-2">{{ frappe.format_date(v.fecha) }} · {{ (v.tipo_de_unidad or "") | e }} ·
+			<span class="indicator-pill {{ 'green' if v.status in ('Asignado', 'En Transito', 'Entregado') else 'blue' }}">{{ _(v.status) }}</span>
+			{% if v.cotizacion_aceptada %} · {{ _("Precio") }}: <b>{{ frappe.format_value(v.precio_cliente, {"fieldtype": "Currency", "options": v.moneda}, currency=v.moneda) }}</b>{% endif %}
+		</p>
+		{% if v.cotizaciones %}
+		<div class="table-responsive">
+		<table class="table table-sm">
+			<thead><tr><th>{{ _("Transportista") }}</th><th>{{ _("Precio") }}</th><th>{{ _("Observaciones") }}</th><th></th></tr></thead>
+			<tbody>
+			{% for c in v.cotizaciones %}
+			<tr>
+				<td>{{ (nombres.get(c.transportista) or c.transportista) | e }}</td>
+				<td>{{ frappe.format_value(c.precio_cliente, {"fieldtype": "Currency", "options": c.moneda}, currency=c.moneda) }}</td>
+				<td>{{ (c.observaciones or "") | e }}</td>
+				<td class="text-right">
+					{% if v.status == "Abierto" and c.status == "Enviada" %}
+					<button class="btn btn-sm btn-primary enfa-aceptar" data-cotizacion="{{ c.name | e }}">{{ _("Aceptar") }}</button>
+					{% elif c.status == "Aceptada" %}<span class="indicator-pill green">{{ _("Aceptada") }}</span>{% endif %}
+				</td>
+			</tr>
+			{% endfor %}
+			</tbody>
+		</table>
+		</div>
+		{% elif v.status == "Abierto" %}
+		<p class="text-muted">{{ _("Esperando cotizaciones de transportistas.") }}</p>
+		{% endif %}
+	</div>
+</div>
+{% endfor %}
+{% endif %}
+<script>
+frappe.ready(() => {
+	document.querySelectorAll(".enfa-aceptar").forEach((btn) => {
+		btn.addEventListener("click", () => {
+			if (!window.confirm("{{ _('¿Aceptar esta cotización? Las demás se rechazarán.') }}")) return;
+			btn.disabled = true;
+			frappe
+				.call({
+					method: "enfa_marketplace.portal.aceptar_cotizacion",
+					args: { cotizacion: btn.dataset.cotizacion },
+					freeze: true,
+				})
+				.then(() => window.location.reload())
+				.catch(() => {
+					btn.disabled = false;
+				});
+		});
+	});
+});
+</script>
+{% endblock %}

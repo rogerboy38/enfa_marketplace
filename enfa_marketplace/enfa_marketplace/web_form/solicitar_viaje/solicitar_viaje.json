@@ -1,0 +1,119 @@
+{
+ "allow_comments": 0,
+ "allow_delete": 0,
+ "allow_edit": 0,
+ "allow_incomplete": 0,
+ "allow_multiple": 1,
+ "allow_print": 0,
+ "anonymous": 0,
+ "apply_document_permissions": 0,
+ "button_label": "Enviar",
+ "client_script": "",
+ "creation": "2026-12-14 10:00:00.000000",
+ "doc_type": "Viaje",
+ "doctype": "Web Form",
+ "idx": 0,
+ "introduction_text": "<p>Solicite un viaje. Los transportistas del marketplace enviarán sus cotizaciones; las verá en <a href='/mis-viajes'>Mis Viajes</a>.</p>",
+ "is_standard": 1,
+ "list_columns": [
+  {
+   "fieldname": "origen",
+   "fieldtype": "Data",
+   "label": "Origen"
+  },
+  {
+   "fieldname": "destino",
+   "fieldtype": "Data",
+   "label": "Destino"
+  },
+  {
+   "fieldname": "fecha",
+   "fieldtype": "Date",
+   "label": "Fecha"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Estado"
+  }
+ ],
+ "login_required": 1,
+ "max_attachment_size": 0,
+ "modified": "2026-12-14 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "solicitar-viaje",
+ "owner": "Administrator",
+ "published": 1,
+ "route": "solicitar-viaje",
+ "show_attachments": 0,
+ "show_list": 1,
+ "show_sidebar": 0,
+ "success_message": "",
+ "success_url": "/mis-viajes",
+ "title": "Solicitar Viaje",
+ "web_form_fields": [
+  {
+   "allow_read_on_all_link_options": 0,
+   "fieldname": "origen",
+   "fieldtype": "Data",
+   "hidden": 0,
+   "label": "Origen",
+   "read_only": 0,
+   "reqd": 1,
+   "show_in_filter": 0
+  },
+  {
+   "allow_read_on_all_link_options": 0,
+   "fieldname": "destino",
+   "fieldtype": "Data",
+   "hidden": 0,
+   "label": "Destino",
+   "read_only": 0,
+   "reqd": 1,
+   "show_in_filter": 0
+  },
+  {
+   "allow_read_on_all_link_options": 0,
+   "fieldname": "fecha",
+   "fieldtype": "Date",
+   "hidden": 0,
+   "label": "Fecha del Viaje",
+   "read_only": 0,
+   "reqd": 1,
+   "show_in_filter": 0
+  },
+  {
+   "allow_read_on_all_link_options": 1,
+   "fieldname": "tipo_de_unidad",
+   "fieldtype": "Link",
+   "hidden": 0,
+   "label": "Tipo de Unidad",
+   "options": "Tipo de Unidad",
+   "read_only": 0,
+   "reqd": 1,
+   "show_in_filter": 0
+  },
+  {
+   "allow_read_on_all_link_options": 0,
+   "fieldname": "distancia_km",
+   "fieldtype": "Float",
+   "hidden": 0,
+   "label": "Distancia aproximada (km)",
+   "read_only": 0,
+   "reqd": 0,
+   "show_in_filter": 0
+  },
+  {
+   "allow_read_on_all_link_options": 0,
+   "description": "Qué se transporta, peso aproximado, empaque",
+   "fieldname": "carga",
+   "fieldtype": "Small Text",
+   "hidden": 0,
+   "label": "Carga",
+   "read_only": 0,
+   "reqd": 1,
+   "show_in_filter": 0
+  }
+ ]
+}

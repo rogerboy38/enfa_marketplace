@@ -16,6 +16,7 @@
   "tarifa",
   "column_break_moneda",
   "moneda",
+  "precio_cliente",
   "section_observaciones",
   "observaciones",
   "enfa_legacy_id"
@@ -98,6 +99,14 @@
    "reqd": 1
   },
   {
+   "description": "Cotización de Flete del viaje si existe; si no, Tarifa / (1 − Margen del Tipo de Unidad)",
+   "fieldname": "precio_cliente",
+   "fieldtype": "Currency",
+   "label": "Precio al Cliente",
+   "options": "moneda",
+   "read_only": 1
+  },
+  {
    "fieldname": "section_observaciones",
    "fieldtype": "Section Break"
   },
@@ -118,7 +127,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-13 12:00:00.000000",
+ "modified": "2026-12-14 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Cotizacion Transportista",

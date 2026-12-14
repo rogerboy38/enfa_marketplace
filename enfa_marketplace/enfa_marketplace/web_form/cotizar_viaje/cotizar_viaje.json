@@ -1,0 +1,95 @@
+{
+ "allow_comments": 0,
+ "allow_delete": 0,
+ "allow_edit": 0,
+ "allow_incomplete": 0,
+ "allow_multiple": 1,
+ "allow_print": 0,
+ "anonymous": 0,
+ "apply_document_permissions": 0,
+ "button_label": "Enviar",
+ "client_script": "",
+ "creation": "2026-12-14 10:00:00.000000",
+ "doc_type": "Cotizacion Transportista",
+ "doctype": "Web Form",
+ "idx": 0,
+ "introduction_text": "<p>Envíe su tarifa para un viaje abierto. Vea todos los viajes en <a href='/viajes-abiertos'>Viajes Abiertos</a>.</p>",
+ "is_standard": 1,
+ "list_columns": [
+  {
+   "fieldname": "viaje",
+   "fieldtype": "Link",
+   "label": "Viaje"
+  },
+  {
+   "fieldname": "tarifa",
+   "fieldtype": "Currency",
+   "label": "Tarifa"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Estado"
+  }
+ ],
+ "login_required": 1,
+ "max_attachment_size": 0,
+ "modified": "2026-12-14 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "cotizar-viaje",
+ "owner": "Administrator",
+ "published": 1,
+ "route": "cotizar-viaje",
+ "show_attachments": 0,
+ "show_list": 1,
+ "show_sidebar": 0,
+ "success_message": "",
+ "success_url": "/viajes-abiertos",
+ "title": "Cotizar Viaje",
+ "web_form_fields": [
+  {
+   "allow_read_on_all_link_options": 0,
+   "fieldname": "viaje",
+   "fieldtype": "Select",
+   "hidden": 0,
+   "label": "Viaje",
+   "options": "",
+   "read_only": 0,
+   "reqd": 1,
+   "show_in_filter": 0
+  },
+  {
+   "allow_read_on_all_link_options": 0,
+   "fieldname": "vehiculo",
+   "fieldtype": "Select",
+   "hidden": 0,
+   "label": "Vehículo",
+   "options": "",
+   "read_only": 0,
+   "reqd": 1,
+   "show_in_filter": 0
+  },
+  {
+   "allow_read_on_all_link_options": 0,
+   "fieldname": "tarifa",
+   "fieldtype": "Currency",
+   "hidden": 0,
+   "label": "Tarifa (MXN, sin IVA)",
+   "options": "moneda",
+   "read_only": 0,
+   "reqd": 1,
+   "show_in_filter": 0
+  },
+  {
+   "allow_read_on_all_link_options": 0,
+   "fieldname": "observaciones",
+   "fieldtype": "Small Text",
+   "hidden": 0,
+   "label": "Observaciones",
+   "read_only": 0,
+   "reqd": 0,
+   "show_in_filter": 0
+  }
+ ]
+}

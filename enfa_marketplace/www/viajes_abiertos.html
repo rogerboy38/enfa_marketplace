@@ -1,0 +1,46 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ _("Viajes Abiertos") }}{% endblock %}
+
+{% block page_content %}
+<h1>{{ _("Viajes Abiertos") }}</h1>
+{% if not transportista %}
+<div class="alert alert-warning">{{ _("Su usuario no está vinculado a un transportista de ENFA. Contacte a ENFA.") }}</div>
+{% else %}
+{% if not viajes %}<p class="text-muted">{{ _("No hay viajes abiertos en este momento.") }}</p>{% else %}
+<div class="table-responsive">
+<table class="table table-sm">
+	<thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Unidad") }}</th><th>{{ _("Km") }}</th><th>{{ _("Carga") }}</th><th></th></tr></thead>
+	<tbody>
+	{% for v in viajes %}
+	<tr>
+		<td>{{ v.name }}</td>
+		<td>{{ v.origen | e }} → {{ v.destino | e }}</td>
+		<td>{{ frappe.format_date(v.fecha) }}</td>
+		<td>{{ (v.tipo_de_unidad or "") | e }}</td>
+		<td>{{ v.distancia_km or "" }}</td>
+		<td>{{ (v.carga or "") | e }}</td>
+		<td class="text-right">
+			{% if v.mi_cotizacion %}<span class="indicator-pill blue">{{ _("Cotizado") }}: {{ frappe.format_value(v.mi_cotizacion.tarifa, {"fieldtype": "Currency"}) }}</span>
+			{% else %}<a class="btn btn-sm btn-primary" href="/cotizar-viaje/new?viaje={{ v.name | urlencode }}">{{ _("Cotizar") }}</a>{% endif %}
+		</td>
+	</tr>
+	{% endfor %}
+	</tbody>
+</table>
+</div>
+{% endif %}
+<h4 class="mt-5">{{ _("Mis cotizaciones") }}</h4>
+{% if not mis_cotizaciones %}<p class="text-muted">{{ _("Aún no ha enviado cotizaciones.") }}</p>{% else %}
+<table class="table table-sm">
+	<thead><tr><th>{{ _("Cotización") }}</th><th>{{ _("Viaje") }}</th><th>{{ _("Tarifa") }}</th><th>{{ _("Estado") }}</th></tr></thead>
+	<tbody>
+	{% for c in mis_cotizaciones %}
+	<tr><td>{{ c.name }}</td><td>{{ c.viaje }}</td><td>{{ frappe.format_value(c.tarifa, {"fieldtype": "Currency"}) }}</td>
+		<td><span class="indicator-pill {{ 'green' if c.status == 'Aceptada' else ('red' if c.status == 'Rechazada' else 'blue') }}">{{ _(c.status) }}</span></td></tr>
+	{% endfor %}
+	</tbody>
+</table>
+{% endif %}
+{% endif %}
+{% endblock %}

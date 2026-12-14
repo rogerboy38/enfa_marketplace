@@ -4,13 +4,36 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import flt
+
+from enfa_marketplace.ordenes import crear_ordenes
+from enfa_marketplace.portal import require_party
+
+CAMPOS_BLOQUEADOS = ("viaje", "transportista", "vehiculo", "tarifa", "moneda", "precio_cliente")
 
 
 class CotizacionTransportista(Document):
+	def before_validate(self):
+		if self.is_new() and frappe.flags.in_web_form:
+			# portal: the carrier is always the logged-in user's Supplier, never a submitted value
+			self.transportista = require_party("Supplier")
+
 	def validate(self):
+		self.validate_bloqueo()
 		self.validate_vehiculo()
 		if self.is_new():
 			self.validate_viaje_abierto()
+		if self.status == "Enviada":
+			self.calcular_precio_cliente()
+
+	def validate_bloqueo(self):
+		"""An accepted quote is the price of record: its commercial fields can no longer change."""
+		before = self.get_doc_before_save()
+		if not before or before.status != "Aceptada":
+			return
+		cambios = [f for f in CAMPOS_BLOQUEADOS if str(before.get(f) or "") != str(self.get(f) or "")]
+		if cambios or self.status != "Aceptada":
+			frappe.throw(_("La cotización aceptada está bloqueada; no se puede modificar."))
 
 	def validate_vehiculo(self):
 		propietario = frappe.db.get_value("Vehicle", self.vehiculo, "custom_transportista")
@@ -23,10 +46,27 @@ class CotizacionTransportista(Document):
 		if frappe.db.get_value("Viaje", self.viaje, "status") != "Abierto":
 			frappe.throw(_("Solo se puede cotizar un viaje en estado Abierto."))
 
+	def calcular_precio_cliente(self):
+		"""Customer price: the Viaje's accepted Cotizacion Flete, else tarifa / (1 - unit margin)."""
+		viaje = frappe.db.get_value("Viaje", self.viaje, ["cotizacion_flete", "tipo_de_unidad"], as_dict=True)
+		precio_flete = viaje and viaje.cotizacion_flete and frappe.db.get_value(
+			"Cotizacion Flete", viaje.cotizacion_flete, "precio_sugerido"
+		)
+		if precio_flete:
+			self.precio_cliente = flt(precio_flete)
+		else:
+			margen = flt(frappe.db.get_value("Tipo de Unidad", viaje.tipo_de_unidad, "margen_default")) if (
+				viaje and viaje.tipo_de_unidad
+			) else 0
+			self.precio_cliente = flt(self.tarifa) / (1 - min(margen, 99) / 100)
+		if flt(self.precio_cliente) < flt(self.tarifa):
+			frappe.msgprint(_("El precio al cliente es menor que la tarifa del transportista."), indicator="orange")
+
 	@frappe.whitelist()
 	def aceptar(self):
-		"""Accept this quote: assign it to the Viaje and reject the other open quotes."""
-		self.check_permission("write")
+		"""Accept this quote: assign the Viaje, reject the other open quotes, create the PO and SO."""
+		if not self.flags.ignore_permissions:
+			self.check_permission("write")
 		if self.status != "Enviada":
 			frappe.throw(_("Solo se puede aceptar una cotización en estado Enviada."))
 
@@ -45,4 +85,7 @@ class CotizacionTransportista(Document):
 
 		viaje.cotizacion_aceptada = self.name
 		viaje.status = "Asignado"
+		viaje.flags.ignore_permissions = True
+		viaje.flags.via_aceptar = True
 		viaje.save()
+		crear_ordenes(viaje, self)
