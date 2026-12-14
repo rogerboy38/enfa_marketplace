@@ -17,14 +17,18 @@
 			<span class="indicator-pill {{ 'green' if v.status in ('Asignado', 'En Transito', 'Entregado') else 'blue' }}">{{ _(v.status) }}</span>
 			{% if v.cotizacion_aceptada %} · {{ _("Precio") }}: <b>{{ frappe.format_value(v.precio_cliente, {"fieldtype": "Currency", "options": v.moneda}, currency=v.moneda) }}</b>{% endif %}
 		</p>
+		{% if v.precio_estimado %}
+		<p class="mb-2">{{ _("Precio estimado") }}: <b>{{ frappe.format_value(v.precio_estimado, {"fieldtype": "Currency"}, currency="MXN") }}</b> <small class="text-muted">+ IVA{% if v.distancia_km %} · ≈ {{ v.distancia_km | round(0) | int }} km{% endif %}{% if v.fuente_estimado %} · {{ v.fuente_estimado | e }}{% endif %}</small></p>
+		{% endif %}
 		{% if v.cotizaciones %}
 		<div class="table-responsive">
 		<table class="table table-sm">
-			<thead><tr><th>{{ _("Transportista") }}</th><th>{{ _("Precio") }}</th><th>{{ _("Observaciones") }}</th><th></th></tr></thead>
+			<thead><tr><th>{{ _("Transportista") }}</th><th>{{ _("Tarifa del transportista") }}</th><th>{{ _("Su precio") }}</th><th>{{ _("Observaciones") }}</th><th></th></tr></thead>
 			<tbody>
 			{% for c in v.cotizaciones %}
 			<tr>
 				<td>{{ (nombres.get(c.transportista) or c.transportista) | e }}</td>
+				<td>{{ frappe.format_value(c.tarifa, {"fieldtype": "Currency", "options": c.moneda}, currency=c.moneda) }}</td>
 				<td>{{ frappe.format_value(c.precio_cliente, {"fieldtype": "Currency", "options": c.moneda}, currency=c.moneda) }}</td>
 				<td>{{ (c.observaciones or "") | e }}</td>
 				<td class="text-right">

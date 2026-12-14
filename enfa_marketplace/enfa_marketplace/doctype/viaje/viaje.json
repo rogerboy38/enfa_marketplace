@@ -20,6 +20,8 @@
   "column_break_ruta",
   "distancia_km",
   "carga",
+  "precio_estimado",
+  "fuente_estimado",
   "section_asignacion",
   "cotizacion_flete",
   "cotizacion_aceptada",
@@ -135,6 +137,21 @@
    "fieldname": "carga",
    "fieldtype": "Small Text",
    "label": "Carga"
+  },
+  {
+   "description": "Calculado al solicitar el viaje (motor de Cotización de Flete); es el precio de la Orden de Venta",
+   "fieldname": "precio_estimado",
+   "fieldtype": "Currency",
+   "label": "Precio Estimado",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "fuente_estimado",
+   "fieldtype": "Data",
+   "label": "Fuente del Estimado",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fieldname": "section_asignacion",
@@ -284,7 +301,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-14 13:00:00.000000",
+ "modified": "2026-12-14 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

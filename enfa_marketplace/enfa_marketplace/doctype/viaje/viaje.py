@@ -15,6 +15,7 @@ class Viaje(Document):
 			# portal request: the customer is always the logged-in user's Customer, open for carrier quotes
 			self.cliente = require_party("Customer")
 			self.status = "Abierto"
+			self.set_precio_estimado()
 		if not self.company:
 			self.company = frappe.defaults.get_user_default("Company") or frappe.db.get_single_value(
 				"Global Defaults", "default_company"
@@ -55,3 +56,15 @@ class Viaje(Document):
 			frappe.throw(_("Solo se puede cerrar un viaje Entregado."))
 		if not self.fecha_cierre:
 			self.fecha_cierre = today()
+
+	def set_precio_estimado(self):
+		"""Server-side estimate (never the value shown in the browser): distance + Cotizacion Flete engine."""
+		from enfa_marketplace.estimacion import calcular_estimado
+
+		estimado = calcular_estimado(self.origen, self.destino, self.tipo_de_unidad, self.cliente)
+		if not estimado:
+			return
+		self.precio_estimado = estimado.precio_estimado
+		self.fuente_estimado = estimado.fuente
+		if not self.distancia_km:
+			self.distancia_km = estimado.distancia_km

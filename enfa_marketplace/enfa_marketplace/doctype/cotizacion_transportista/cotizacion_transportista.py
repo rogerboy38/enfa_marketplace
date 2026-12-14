@@ -47,8 +47,11 @@ class CotizacionTransportista(Document):
 			frappe.throw(_("Solo se puede cotizar un viaje en estado Abierto."))
 
 	def calcular_precio_cliente(self):
-		"""Customer price: the Viaje's accepted, submitted Cotizacion Flete, else tarifa / (1 - unit margin)."""
-		viaje = frappe.db.get_value("Viaje", self.viaje, ["cotizacion_flete", "tipo_de_unidad"], as_dict=True)
+		"""Customer price: the Viaje's accepted, submitted Cotizacion Flete, else the Viaje's precio_estimado
+		(shown to the customer when requesting), else tarifa / (1 - unit margin)."""
+		viaje = frappe.db.get_value(
+			"Viaje", self.viaje, ["cotizacion_flete", "tipo_de_unidad", "precio_estimado"], as_dict=True
+		)
 		precio_flete = None
 		if viaje and viaje.cotizacion_flete:
 			flete = frappe.db.get_value(
@@ -59,6 +62,8 @@ class CotizacionTransportista(Document):
 				precio_flete = flete.precio_sugerido
 		if precio_flete:
 			self.precio_cliente = flt(precio_flete)
+		elif viaje and flt(viaje.precio_estimado):
+			self.precio_cliente = flt(viaje.precio_estimado)
 		else:
 			margen = flt(frappe.db.get_value("Tipo de Unidad", viaje.tipo_de_unidad, "margen_default")) if (
 				viaje and viaje.tipo_de_unidad

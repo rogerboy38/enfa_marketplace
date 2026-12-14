@@ -72,15 +72,15 @@ def viajes_del_cliente(cliente):
 		"Viaje",
 		filters={"cliente": cliente},
 		fields=["name", "origen", "destino", "fecha", "tipo_de_unidad", "status", "precio_cliente", "moneda",
-		        "cotizacion_aceptada"],
+		        "cotizacion_aceptada", "precio_estimado", "distancia_km", "fuente_estimado"],
 		order_by="fecha desc",
 	)
 	for v in viajes:
 		v.cotizaciones = frappe.get_all(
 			"Cotizacion Transportista",
 			filters={"viaje": v.name, "status": ["in", ["Enviada", "Aceptada"]]},
-			fields=["name", "transportista", "vehiculo", "precio_cliente", "moneda", "status", "observaciones"],
-			order_by="precio_cliente asc",
+			fields=["name", "transportista", "vehiculo", "tarifa", "precio_cliente", "moneda", "status", "observaciones"],
+			order_by="tarifa asc",
 		)
 	return viajes
 

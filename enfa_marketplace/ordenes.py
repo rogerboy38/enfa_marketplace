@@ -56,7 +56,8 @@ def crear_ordenes(viaje, cotizacion):
 			"currency": cotizacion.moneda,
 			"custom_viaje": viaje.name,
 			"items": [
-				{"item_code": item, "qty": 1, "rate": cotizacion.precio_cliente, "delivery_date": fecha,
+				# the customer pays the estimate shown when requesting (portal trips), else the quote's customer price
+				{"item_code": item, "qty": 1, "rate": viaje.precio_estimado or cotizacion.precio_cliente, "delivery_date": fecha,
 				 "description": descripcion}
 			],
 		}
