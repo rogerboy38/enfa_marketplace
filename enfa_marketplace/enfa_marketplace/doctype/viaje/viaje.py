@@ -4,6 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import today
 
 from enfa_marketplace.portal import require_party
 
@@ -23,13 +24,14 @@ class Viaje(Document):
 		self.validate_ruta()
 		self.validate_rating()
 		self.validate_asignacion()
+		self.validate_cierre()
 
 	def validate_ruta(self):
 		if self.origen and self.destino and self.origen.strip().casefold() == self.destino.strip().casefold():
 			frappe.throw(_("Origen y destino no pueden ser iguales."))
 
 	def validate_rating(self):
-		if self.rating and self.status != "Entregado":
+		if self.rating and self.status not in ("Entregado", "Cerrado"):
 			frappe.throw(_("Solo se puede calificar un viaje entregado."))
 
 	def validate_asignacion(self):
@@ -42,3 +44,14 @@ class Viaje(Document):
 		if before.status == "Abierto" and self.status in ("Asignado", "En Transito", "Entregado"):
 			if not self.cotizacion_aceptada:
 				frappe.throw(_("Acepte una cotización de transportista antes de asignar el viaje."))
+
+	def validate_cierre(self):
+		"""Cerrado = delivered and costs complete; only from Entregado. fecha_cierre is set on the change."""
+		before = self.get_doc_before_save()
+		if self.status != "Cerrado":
+			self.fecha_cierre = None
+			return
+		if before and before.status not in ("Entregado", "Cerrado"):
+			frappe.throw(_("Solo se puede cerrar un viaje Entregado."))
+		if not self.fecha_cierre:
+			self.fecha_cierre = today()

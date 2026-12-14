@@ -47,11 +47,16 @@ class CotizacionTransportista(Document):
 			frappe.throw(_("Solo se puede cotizar un viaje en estado Abierto."))
 
 	def calcular_precio_cliente(self):
-		"""Customer price: the Viaje's accepted Cotizacion Flete, else tarifa / (1 - unit margin)."""
+		"""Customer price: the Viaje's accepted, submitted Cotizacion Flete, else tarifa / (1 - unit margin)."""
 		viaje = frappe.db.get_value("Viaje", self.viaje, ["cotizacion_flete", "tipo_de_unidad"], as_dict=True)
-		precio_flete = viaje and viaje.cotizacion_flete and frappe.db.get_value(
-			"Cotizacion Flete", viaje.cotizacion_flete, "precio_sugerido"
-		)
+		precio_flete = None
+		if viaje and viaje.cotizacion_flete:
+			flete = frappe.db.get_value(
+				"Cotizacion Flete", viaje.cotizacion_flete, ["precio_sugerido", "estado", "docstatus"], as_dict=True
+			)
+			# drafts, rejected, expired or cancelled freight quotes never set the customer price
+			if flete and flete.docstatus == 1 and flete.estado == "Aceptada":
+				precio_flete = flete.precio_sugerido
 		if precio_flete:
 			self.precio_cliente = flt(precio_flete)
 		else:
@@ -67,12 +72,14 @@ class CotizacionTransportista(Document):
 		"""Accept this quote: assign the Viaje, reject the other open quotes, create the PO and SO."""
 		if not self.flags.ignore_permissions:
 			self.check_permission("write")
-		if self.status != "Enviada":
-			frappe.throw(_("Solo se puede aceptar una cotización en estado Enviada."))
 
-		viaje = frappe.get_doc("Viaje", self.viaje)
+		# lock the trip row (SELECT ... FOR UPDATE) so two simultaneous acceptances serialize;
+		# the second one waits, then sees the trip is no longer Abierto
+		viaje = frappe.get_doc("Viaje", self.viaje, for_update=True)
 		if viaje.status != "Abierto":
 			frappe.throw(_("El viaje {0} ya no está abierto.").format(viaje.name))
+		if frappe.db.get_value(self.doctype, self.name, "status", for_update=True) != "Enviada":
+			frappe.throw(_("Solo se puede aceptar una cotización en estado Enviada."))
 
 		self.db_set("status", "Aceptada")
 		otras = frappe.get_all(

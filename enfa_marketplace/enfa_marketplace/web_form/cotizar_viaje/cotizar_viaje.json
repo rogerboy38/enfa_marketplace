@@ -8,33 +8,17 @@
  "anonymous": 0,
  "apply_document_permissions": 0,
  "button_label": "Enviar",
- "client_script": "",
+ "client_script": "// Runs inside WebForm setup (frappe.init_client_script), after the fields exist.\n// Viaje / Vehículo options come from the carrier's own data (no cross-carrier lookups).\nconst enfa_params = new URLSearchParams(window.location.search);\nconst enfa_fill = (fieldname, method, preset) =>\n\tfrappe\n\t\t.call(method)\n\t\t.then(({ message }) => {\n\t\t\tconst options = (message || []).map((r) => ({ value: r.value, label: r.label }));\n\t\t\tfrappe.web_form.set_df_property(fieldname, \"options\", [{ value: \"\", label: \"\" }, ...options]);\n\t\t\tif (preset && options.some((o) => o.value === preset)) {\n\t\t\t\tfrappe.web_form.set_value(fieldname, preset);\n\t\t\t}\n\t\t\tif (!options.length) {\n\t\t\t\tfrappe.msgprint(\n\t\t\t\t\tfieldname === \"vehiculo\"\n\t\t\t\t\t\t? __(\"No tiene vehículos registrados. Pida a ENFA que los dé de alta.\")\n\t\t\t\t\t\t: __(\"No hay viajes abiertos en este momento.\")\n\t\t\t\t);\n\t\t\t}\n\t\t})\n\t\t.catch(() => frappe.msgprint(__(\"No se pudieron cargar las opciones; recargue la página.\")));\nenfa_fill(\"viaje\", \"enfa_marketplace.portal.viajes_abiertos_options\", enfa_params.get(\"viaje\"));\nenfa_fill(\"vehiculo\", \"enfa_marketplace.portal.mis_vehiculos_options\");\n",
  "creation": "2026-12-14 10:00:00.000000",
  "doc_type": "Cotizacion Transportista",
  "doctype": "Web Form",
  "idx": 0,
  "introduction_text": "<p>Envíe su tarifa para un viaje abierto. Vea todos los viajes en <a href='/viajes-abiertos'>Viajes Abiertos</a>.</p>",
  "is_standard": 1,
- "list_columns": [
-  {
-   "fieldname": "viaje",
-   "fieldtype": "Link",
-   "label": "Viaje"
-  },
-  {
-   "fieldname": "tarifa",
-   "fieldtype": "Currency",
-   "label": "Tarifa"
-  },
-  {
-   "fieldname": "status",
-   "fieldtype": "Select",
-   "label": "Estado"
-  }
- ],
+ "list_columns": [],
  "login_required": 1,
  "max_attachment_size": 0,
- "modified": "2026-12-14 10:00:00.000000",
+ "modified": "2026-12-14 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "cotizar-viaje",
@@ -42,7 +26,7 @@
  "published": 1,
  "route": "cotizar-viaje",
  "show_attachments": 0,
- "show_list": 1,
+ "show_list": 0,
  "show_sidebar": 0,
  "success_message": "",
  "success_url": "/viajes-abiertos",

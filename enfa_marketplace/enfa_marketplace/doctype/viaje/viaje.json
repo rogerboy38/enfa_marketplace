@@ -12,6 +12,7 @@
   "company",
   "column_break_estado",
   "status",
+  "fecha_cierre",
   "tipo_de_unidad",
   "section_ruta",
   "origen",
@@ -83,8 +84,17 @@
    "in_standard_filter": 1,
    "label": "Estado",
    "no_copy": 1,
-   "options": "Borrador\nAbierto\nAsignado\nEn Transito\nEntregado\nCancelado",
+   "options": "Borrador\nAbierto\nAsignado\nEn Transito\nEntregado\nCerrado\nCancelado",
    "reqd": 1
+  },
+  {
+   "depends_on": "eval:doc.status=='Cerrado'",
+   "description": "Se fija al cerrar el viaje (costos completos)",
+   "fieldname": "fecha_cierre",
+   "fieldtype": "Date",
+   "label": "Fecha de Cierre",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fieldname": "tipo_de_unidad",
@@ -274,7 +284,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-14 10:00:00.000000",
+ "modified": "2026-12-14 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

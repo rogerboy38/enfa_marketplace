@@ -15,31 +15,10 @@
  "idx": 0,
  "introduction_text": "<p>Solicite un viaje. Los transportistas del marketplace enviarán sus cotizaciones; las verá en <a href='/mis-viajes'>Mis Viajes</a>.</p>",
  "is_standard": 1,
- "list_columns": [
-  {
-   "fieldname": "origen",
-   "fieldtype": "Data",
-   "label": "Origen"
-  },
-  {
-   "fieldname": "destino",
-   "fieldtype": "Data",
-   "label": "Destino"
-  },
-  {
-   "fieldname": "fecha",
-   "fieldtype": "Date",
-   "label": "Fecha"
-  },
-  {
-   "fieldname": "status",
-   "fieldtype": "Select",
-   "label": "Estado"
-  }
- ],
+ "list_columns": [],
  "login_required": 1,
  "max_attachment_size": 0,
- "modified": "2026-12-14 10:00:00.000000",
+ "modified": "2026-12-14 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "solicitar-viaje",
@@ -47,7 +26,7 @@
  "published": 1,
  "route": "solicitar-viaje",
  "show_attachments": 0,
- "show_list": 1,
+ "show_list": 0,
  "show_sidebar": 0,
  "success_message": "",
  "success_url": "/mis-viajes",

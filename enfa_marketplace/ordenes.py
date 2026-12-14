@@ -15,18 +15,9 @@ def item_servicio_flete():
 def crear_ordenes(viaje, cotizacion):
 	"""Draft PO (carrier tarifa) + draft SO (precio al cliente), linked both ways with the Viaje.
 
-	Runs as Administrator: acceptance can come from a customer's portal user, and ERPNext's
-	set_missing_values checks the current user's read permission on the Supplier / Customer.
+	Acceptance can come from a customer's portal user, so both orders skip permission checks:
+	flags.ignore_permissions also reaches ERPNext's party lookup in set_missing_values.
 	"""
-	usuario = frappe.session.user
-	frappe.set_user("Administrator")
-	try:
-		return _crear_ordenes(viaje, cotizacion)
-	finally:
-		frappe.set_user(usuario)
-
-
-def _crear_ordenes(viaje, cotizacion):
 	item = item_servicio_flete()
 	company = viaje.company or frappe.defaults.get_user_default("Company") or frappe.db.get_single_value(
 		"Global Defaults", "default_company"
@@ -51,6 +42,7 @@ def _crear_ordenes(viaje, cotizacion):
 			],
 		}
 	)
+	po.flags.ignore_permissions = True
 	po.set_missing_values()
 	po.insert(ignore_permissions=True)
 
@@ -69,6 +61,7 @@ def _crear_ordenes(viaje, cotizacion):
 			],
 		}
 	)
+	so.flags.ignore_permissions = True
 	so.set_missing_values()
 	so.insert(ignore_permissions=True)
 
