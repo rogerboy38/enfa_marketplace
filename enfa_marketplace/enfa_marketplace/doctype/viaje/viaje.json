@@ -23,6 +23,7 @@
   "column_break_ruta",
   "distancia_km",
   "carga",
+  "peso_kg",
   "precio_estimado",
   "fuente_estimado",
   "section_asignacion",
@@ -173,6 +174,13 @@
    "fieldname": "carga",
    "fieldtype": "Small Text",
    "label": "Carga"
+  },
+  {
+   "fieldname": "peso_kg",
+   "fieldtype": "Float",
+   "label": "Peso (kg)",
+   "non_negative": 1,
+   "description": "D-016: el peso se captura en kilogramos (el agente de WhatsApp convierte toneladas a kg)."
   },
   {
    "description": "Precio de referencia calculado por el servidor; nunca fija el importe de una orden.",

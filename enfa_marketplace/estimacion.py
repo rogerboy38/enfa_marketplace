@@ -19,6 +19,8 @@ NOMINATIM = "https://nominatim.openstreetmap.org/search"
 OSRM = "https://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}"
 USER_AGENT = "enfa-marketplace/0.3 (freight quote estimator)"
 CACHE_SECONDS = 3600
+# short: the browser preview must stay responsive; a trip's own estimate runs in a background job
+HTTP_TIMEOUT = 8
 
 
 def _ruta_google(origen, destino, api_key):
@@ -36,7 +38,7 @@ def _ruta_google(origen, destino, api_key):
 			"languageCode": "es-MX",
 			"regionCode": "MX",
 		},
-		timeout=20,
+		timeout=HTTP_TIMEOUT,
 	)
 	response.raise_for_status()
 	route = (response.json().get("routes") or [None])[0]
@@ -58,7 +60,7 @@ def _geocodificar(lugar):
 		NOMINATIM,
 		params={"q": lugar, "format": "json", "limit": 1, "countrycodes": "mx"},
 		headers={"User-Agent": USER_AGENT},
-		timeout=15,
+		timeout=HTTP_TIMEOUT,
 	)
 	response.raise_for_status()
 	data = response.json()
@@ -73,7 +75,7 @@ def _ruta_osm(origen, destino):
 		OSRM.format(lat1=a[0], lon1=a[1], lat2=b[0], lon2=b[1]),
 		params={"overview": "false"},
 		headers={"User-Agent": USER_AGENT},
-		timeout=15,
+		timeout=HTTP_TIMEOUT,
 	)
 	response.raise_for_status()
 	route = (response.json().get("routes") or [None])[0]
@@ -97,8 +99,9 @@ def estimar_ruta(origen, destino):
 		return None
 
 
-def calcular_estimado(origen, destino, tipo_de_unidad, cliente=None):
-	"""Route + Cotizacion Flete engine on an unsaved quote. Cached per (origen, destino, unidad) for an hour."""
+def calcular_estimado(origen, destino, tipo_de_unidad, cliente=None, solo_cache=False):
+	"""Route + Cotizacion Flete engine on an unsaved quote. Cached per (origen, destino, unidad) for an hour.
+	solo_cache=True never calls the routing services (used inside a save transaction)."""
 	origen, destino = (origen or "").strip(), (destino or "").strip()
 	if not (origen and destino and tipo_de_unidad):
 		return None
@@ -108,6 +111,8 @@ def calcular_estimado(origen, destino, tipo_de_unidad, cliente=None):
 	cached = frappe.cache.get_value(llave)
 	if cached:
 		return frappe._dict(cached)
+	if solo_cache:
+		return None
 
 	ruta = estimar_ruta(origen, destino)
 	if not ruta or not ruta.distancia_km:
@@ -162,3 +167,18 @@ def estimar_precio(origen, destino, tipo_de_unidad):
 	estimado = dict(estimado)
 	estimado.pop("costo_total", None)  # internal cost stays internal
 	return {"ok": True, **estimado}
+
+
+def estimar_viaje(viaje):
+	"""Background job: estimate for a portal trip saved before its route was cached. Never inside the save
+	transaction, so slow routing services cannot hold the naming-series lock or fail the customer's request."""
+	doc = frappe.get_doc("Viaje", viaje)
+	if doc.precio_estimado:
+		return
+	estimado = calcular_estimado(doc.origen, doc.destino, doc.tipo_de_unidad, doc.cliente)
+	if not estimado:
+		return
+	valores = {"precio_estimado": estimado.precio_estimado, "fuente_estimado": estimado.fuente}
+	if not doc.distancia_km:
+		valores["distancia_km"] = estimado.distancia_km
+	doc.db_set(valores)

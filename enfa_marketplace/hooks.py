@@ -260,6 +260,7 @@ app_license = "mit"
 required_apps = ["erpnext"]
 
 after_install = "enfa_marketplace.install.after_install"
+setup_wizard_complete = "enfa_marketplace.install.setup_wizard_complete"
 
 fixtures = [
 	{
@@ -290,6 +291,8 @@ fixtures = [
 					"Sales Invoice-custom_revision_fiscal",
 					"Purchase Invoice-custom_regla_fiscal",
 					"Purchase Invoice-custom_revision_fiscal",
+					"Customer-custom_whatsapp",
+					"Supplier-custom_whatsapp",
 				],
 			]
 		],
@@ -329,5 +332,14 @@ doc_events = {
 	},
 	"Purchase Invoice": {
 		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos_compra",
+	},
+	"Viaje": {
+		"on_update": "enfa_marketplace.api.whatsapp.on_viaje_abierto",
+	},
+	"Customer": {
+		"validate": "enfa_marketplace.api.whatsapp.validar_whatsapp",
+	},
+	"Supplier": {
+		"validate": "enfa_marketplace.api.whatsapp.validar_whatsapp",
 	},
 }

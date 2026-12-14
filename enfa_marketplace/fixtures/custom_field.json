@@ -56,6 +56,21 @@
  },
  {
   "doctype": "Custom Field",
+  "dt": "Customer",
+  "fieldname": "custom_whatsapp",
+  "fieldtype": "Data",
+  "insert_after": "custom_regimen_fiscal",
+  "label": "WhatsApp",
+  "unique": 1,
+  "no_copy": 1,
+  "in_standard_filter": 1,
+  "modified": "2026-12-14 21:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Customer-custom_whatsapp",
+  "description": "E.164 con + (ej. +5215512345678). Clave de identify_contact (coincidencia exacta)."
+ },
+ {
+  "doctype": "Custom Field",
   "dt": "Purchase Invoice",
   "fieldname": "custom_regla_fiscal",
   "fieldtype": "Link",
@@ -283,6 +298,21 @@
   "name": "Supplier-custom_regimen_fiscal",
   "options": "\n601\n603\n605\n606\n607\n608\n610\n611\n612\n614\n615\n616\n620\n621\n622\n623\n624\n625\n626",
   "description": "SAT c_RegimenFiscal (CFDI 4.0): 601 General de Ley Personas Morales; 603 Personas Morales con Fines no Lucrativos; 605 Sueldos y Salarios e Ingresos Asimilados a Salarios; 606 Arrendamiento; 607 Régimen de Enajenación o Adquisición de Bienes; 608 Demás ingresos; 610 Residentes en el Extranjero sin Establecimiento Permanente en México; 611 Ingresos por Dividendos (socios y accionistas); 612 Personas Físicas con Actividades Empresariales y Profesionales; 614 Ingresos por intereses; 615 Régimen de los ingresos por obtención de premios; 616 Sin obligaciones fiscales; 620 Sociedades Cooperativas de Producción que optan por diferir sus ingresos; 621 Incorporación Fiscal; 622 Actividades Agrícolas, Ganaderas, Silvícolas y Pesqueras; 623 Opcional para Grupos de Sociedades; 624 Coordinados; 625 Actividades Empresariales con ingresos a través de Plataformas Tecnológicas; 626 Régimen Simplificado de Confianza (RESICO)"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_whatsapp",
+  "fieldtype": "Data",
+  "insert_after": "custom_regimen_fiscal",
+  "label": "WhatsApp",
+  "unique": 1,
+  "no_copy": 1,
+  "in_standard_filter": 1,
+  "modified": "2026-12-14 21:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_whatsapp",
+  "description": "E.164 con + (ej. +5215512345678). Clave de identify_contact (coincidencia exacta)."
  },
  {
   "doctype": "Custom Field",

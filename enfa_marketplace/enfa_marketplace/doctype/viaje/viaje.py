@@ -34,6 +34,12 @@ class Viaje(Document):
 		if self.status == "Entregado" and not self.fecha_entrega:
 			self.fecha_entrega = today()
 
+	def after_insert(self):
+		if self.flags.estimar_despues:
+			frappe.enqueue(
+				"enfa_marketplace.estimacion.estimar_viaje", queue="short", viaje=self.name, enqueue_after_commit=True
+			)
+
 	def on_update(self):
 		before = self.get_doc_before_save()
 		if not before or before.status != self.status or before.consolidado != self.consolidado:
@@ -64,7 +70,8 @@ class Viaje(Document):
 			return
 		if (before.cotizacion_aceptada or "") != (self.cotizacion_aceptada or ""):
 			frappe.throw(_("La cotización aceptada solo se asigna con «Aceptar cotización»."))
-		if before.status == "Abierto" and self.status in ("Asignado", "En Transito", "Entregado"):
+		# also from Cerrado: a closed trip can never become assigned without an accepted quote
+		if before.status in ("Abierto", "Cerrado") and self.status in ("Asignado", "En Transito", "Entregado"):
 			if not self.cotizacion_aceptada:
 				frappe.throw(_("Acepte una cotización de transportista antes de asignar el viaje."))
 
@@ -86,11 +93,14 @@ class Viaje(Document):
 		return crear_orden_compra(self)
 
 	def set_precio_estimado(self):
-		"""Server-side estimate (never the value shown in the browser): distance + Cotizacion Flete engine."""
+		"""Server-side estimate (never the value shown in the browser): distance + Cotizacion Flete engine.
+		Inside the save only the cached route is used (the browser preview has normally cached it); on a miss the
+		estimate is computed by a background job after commit (estimacion.estimar_viaje)."""
 		from enfa_marketplace.estimacion import calcular_estimado
 
-		estimado = calcular_estimado(self.origen, self.destino, self.tipo_de_unidad, self.cliente)
+		estimado = calcular_estimado(self.origen, self.destino, self.tipo_de_unidad, self.cliente, solo_cache=True)
 		if not estimado:
+			self.flags.estimar_despues = True
 			return
 		self.precio_estimado = estimado.precio_estimado
 		self.fuente_estimado = estimado.fuente

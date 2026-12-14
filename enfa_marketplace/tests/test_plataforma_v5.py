@@ -330,10 +330,109 @@ class TestRevisionBunny(BaseV5):
 	def test_crear_viaje_copia_precio_y_costo(self):
 		from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.test_cotizacion_flete import _doc
 
+		unidad = frappe.get_doc({"doctype": "Tipo de Unidad", "tipo_de_unidad": f"{PREFIJO} Unidad", "activo": 1}).insert()
 		cf = _doc(cliente=self.cliente, origen="Saltillo, Coah.", destino="Monterrey, NL",
-		          tipo_de_unidad=frappe.db.get_value("Tipo de Unidad", {"activo": 1}), tarifas_manuales=1).insert()
+		          tipo_de_unidad=unidad.name, tarifas_manuales=1).insert()
 		cf.crear_viaje()
 		viaje = frappe.get_doc("Viaje", cf.viaje)
 		self.assertTrue(flt(cf.precio_sugerido) > 0)
 		self.assertEqual(flt(viaje.precio_cotizado), flt(cf.precio_sugerido))
 		self.assertEqual(flt(viaje.costo_cotizado), flt(cf.costo_total))
+
+
+class TestAuditoria(BaseV5):
+	"""Repo audit 2026-12-14 (instructions-26121325): items 3, 4, 5 and 7."""
+
+	def test_cerrado_a_asignado_sin_cotizacion_rechazado(self):
+		viaje = self.crear_viaje()
+		frappe.db.set_value("Viaje", viaje.name, "status", "Cerrado")
+		doc = frappe.get_doc("Viaje", viaje.name)
+		doc.status = "Asignado"
+		self.assertRaises(frappe.ValidationError, doc.save)
+
+	def test_peso_kg(self):
+		self.assertEqual(flt(self.crear_viaje(peso_kg=18500).peso_kg), 18500)
+
+	def test_whatsapp_e164(self):
+		sup = frappe.get_doc("Supplier", self.t1)
+		sup.custom_whatsapp = "+52 1 55-1234-5678"
+		sup.save()
+		self.assertEqual(sup.custom_whatsapp, "+5215512345678")
+		for malo in ("5215512345678", "+0123456789", "+52 55 abc"):
+			sup.custom_whatsapp = malo
+			self.assertRaises(frappe.ValidationError, sup.save)
+		otro = frappe.get_doc("Supplier", self.t2)
+		otro.custom_whatsapp = "+5215512345678"
+		self.assertRaises(frappe.ValidationError, otro.save)  # unique per DocType
+		vacio = frappe.get_doc("Supplier", self.t2)
+		vacio.custom_whatsapp = "  "
+		vacio.save()
+		self.assertIsNone(vacio.custom_whatsapp)
+
+	def test_fanout_solo_al_entrar_a_abierto(self):
+		from unittest.mock import patch
+
+		with patch("frappe.enqueue") as enqueue:
+			viaje = self.crear_viaje()  # new trip saved as Abierto
+			self.assertEqual(enqueue.call_count, 1)
+			self.assertEqual(enqueue.call_args.kwargs["viaje"], viaje.name)
+			viaje.carga = "cambio"
+			viaje.save()  # still Abierto: no second fan-out
+			self.assertEqual(enqueue.call_count, 1)
+			borrador = self.crear_viaje(status="Borrador")
+			self.assertEqual(enqueue.call_count, 1)
+			borrador.status = "Abierto"
+			borrador.save()
+			self.assertEqual(enqueue.call_count, 2)
+
+	def test_fanout_destinatarios_y_sin_sender(self):
+		from enfa_marketplace.api import whatsapp
+
+		frappe.db.set_value("Supplier", self.t1, "custom_whatsapp", "+5215500000001")
+		viaje = self.crear_viaje()
+		nombres = [d.name for d in whatsapp.destinatarios_nueva_carga(viaje)]
+		self.assertIn(self.t1, nombres)
+		self.assertNotIn(self.t2, nombres)  # no WhatsApp number
+		whatsapp.fanout_nueva_carga(viaje.name)  # no sender hook registered: logs only, never raises
+
+	# estimate outside the save transaction (cold route cache)
+
+	def test_guardar_desde_portal_no_llama_servicios_de_ruta(self):
+		from unittest.mock import patch
+
+		frappe.cache.delete_keys("enfa_estimado:")
+		ruta = "enfa_marketplace.estimacion.estimar_ruta"
+		with patch(ruta, side_effect=AssertionError("routing service called inside the save")), patch(
+			"enfa_marketplace.enfa_marketplace.doctype.viaje.viaje.require_party", return_value=self.cliente
+		), patch("frappe.enqueue") as enqueue:
+			frappe.flags.in_web_form = True
+			try:
+				viaje = self.crear_viaje(origen="Origen Sin Cache", destino="Destino Sin Cache",
+				                         tipo_de_unidad=self.unidad(), status=None)
+			finally:
+				frappe.flags.in_web_form = False
+		metodos = [c.args[0] for c in enqueue.call_args_list]
+		self.assertIn("enfa_marketplace.estimacion.estimar_viaje", metodos)
+		self.assertFalse(viaje.precio_estimado)
+		self.assertEqual(viaje.status, "Abierto")
+
+	def test_estimar_viaje_en_segundo_plano(self):
+		from unittest.mock import patch
+
+		from enfa_marketplace import estimacion
+
+		frappe.cache.delete_keys("enfa_estimado:")
+		viaje = self.crear_viaje(origen="Origen Job", destino="Destino Job", tipo_de_unidad=self.unidad())
+		ruta = frappe._dict(distancia_km=300, duracion_horas=5, casetas_api=0, incluye_casetas=False, fuente="Prueba")
+		with patch("enfa_marketplace.estimacion.estimar_ruta", return_value=ruta):
+			estimacion.estimar_viaje(viaje.name)
+		doc = frappe.get_doc("Viaje", viaje.name)
+		self.assertTrue(flt(doc.precio_estimado) > 0)
+		self.assertEqual((flt(doc.distancia_km), doc.fuente_estimado), (300, "Prueba"))
+
+	def unidad(self):
+		nombre = f"{PREFIJO} Unidad"
+		if not frappe.db.exists("Tipo de Unidad", nombre):
+			frappe.get_doc({"doctype": "Tipo de Unidad", "tipo_de_unidad": nombre, "activo": 1,
+			                "precio_diesel": 25, "rendimiento_km_l": 2.5, "operador_dia": 800}).insert()
+		return nombre

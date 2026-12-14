@@ -51,8 +51,7 @@
    "fieldtype": "Link",
    "label": "Grupo de Proveedores Transportistas",
    "options": "Supplier Group",
-   "default": "Carrier",
-   "description": "Los proveedores activos de este grupo se cuentan para elegir el tramo de comisión."
+   "description": "Los proveedores activos de este grupo se cuentan para elegir el tramo de comisión. (install sets it to Carrier; no JSON default: Singles are saved before after_install creates the group)"
   },
   {
    "fieldname": "column_break_plataforma",

@@ -14,8 +14,6 @@ TRAMOS_DEFAULT = [(1, 100, 1.8), (101, 500, 2.5), (501, 0, 3.5)]
 
 def after_install():
 	ensure_carrier_supplier_group()
-	ensure_item_servicio_flete()
-	ensure_configuracion_plataforma()
 	from enfa_marketplace.patches.v1_1 import rol_operaciones
 
 	rol_operaciones.execute()
@@ -23,6 +21,23 @@ def after_install():
 
 	# patches are marked done on a fresh install without running: seed the Single default here too
 	default_umbral_aviso_precio.execute()
+	ensure_datos_maestros()
+
+
+def setup_wizard_complete(args=None):
+	"""ERPNext's setup wizard creates the company, UOMs and item groups; seed what depends on them."""
+	ensure_datos_maestros()
+
+
+def ensure_datos_maestros():
+	"""Freight item and platform settings need ERPNext master data (a UOM, an item group, a company). On a fresh
+	site the app is installed before the setup wizard runs: skip here, setup_wizard_complete seeds them later."""
+	if not frappe.db.get_single_value("Global Defaults", "default_company"):
+		return
+	if not (frappe.db.exists("UOM", "Nos") or frappe.db.exists("UOM", "Unit")):
+		return
+	ensure_item_servicio_flete()
+	ensure_configuracion_plataforma()
 
 
 def ensure_carrier_supplier_group():
