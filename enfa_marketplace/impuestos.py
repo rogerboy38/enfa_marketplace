@@ -1,4 +1,6 @@
-"""Mexican freight taxes: 'Autotransporte Terrestre MX' sales template, applied to Sales Orders and Sales Invoices of a Viaje.
+"""Mexican freight taxes: 'Autotransporte Terrestre MX' sales template, applied to Sales Invoices of a Viaje
+(and to Sales Orders only when ENFA Settings.impuestos_en_orden_de_venta is on; off by default because the
+retentions happen at invoicing).
 
 Rows (all On Net Total): IVA traslado +16 %, Retención IVA autotransporte -4 %, Retención ISR -4 %.
 Total = Subtotal + IVA - Ret. IVA - Ret. ISR. Rates live in the template (data), not in code; the accountant can edit them.
@@ -102,6 +104,8 @@ def aplicar_plantilla_viaje(doc, method=None):
 		return
 	doc.custom_viaje = viaje
 	if doc.taxes_and_charges:  # chosen by the user or copied from the Sales Order
+		return
+	if doc.doctype == "Sales Order" and not frappe.db.get_single_value("ENFA Settings", "impuestos_en_orden_de_venta"):
 		return
 	template = frappe.db.get_single_value("ENFA Settings", "plantilla_impuestos_factura")
 	if not template or frappe.db.get_value("Sales Taxes and Charges Template", template, "company") != doc.company:
