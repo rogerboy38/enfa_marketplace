@@ -1,0 +1,794 @@
+# Kordinia / ENFA Marketplace → enfa_marketplace: Technical Spec v6.0 (Business Model per Company)
+
+| | |
+|---|---|
+| Audience | VM3 agent (claude-sandbox), Bunny, cowork-1, QA Manager, accountant, enfa-kapso maintainers |
+| Status | **DRAFT for team review.** Sections 2.1–2.3, 4.1–4.3, 5 and 7 carry over the v3.1 contract approved on 2026-12-13. Everything marked **[v6]** is new. Code for 0.4 is on branch `feat/v5-marketplace` (see 6.4); it is not merged. |
+| Date | 2026-12-14 |
+| Baseline | `main` = `27d29a8`. Branch `feat/v5-marketplace`: Bunny's v5 commits `010334f`, `3f29903`, plus the v6 commit described in 6.4. WhatsApp project: `rogerboy38/enfa-kapso` @ `ee4f038` (Section 12). |
+| Replaces | Spec v5.0 draft (2026-12-13). v5 fixed the model by Company identity (the platform company is Free, any other company is a Tenant). **v6 makes the business model a setting on each Company:** Marketplace or Reseller. |
+| Gate | **No merge until the team approves this draft and the accountant signs off Section 13.** |
+
+## 0. What changed in v6.0
+
+### 0.1 Business model per Company
+
+| `Company.custom_modelo_negocio` | Who is the merchant of the freight | Documents when a bid is accepted | Who invoices whom |
+|---|---|---|---|
+| **Marketplace** (default) | the transporter | submitted **tracking** Sales Order (third-party, never invoiced) + draft **commission** Sales Invoice to the transporter | the transporter invoices the customer (its own CFDI, outside the platform); the platform invoices the transporter for the fee |
+| **Reseller** | the Company | draft **Purchase Order** to the transporter (rate = `tarifa`) + draft **Sales Order** to the customer (rate = `precio_cliente`, the Company's price) | the transporter invoices the Company (Purchase Invoice); the Company invoices the customer (Sales Invoice); no platform commission on the trip |
+
+`Viaje.tier` now holds the model of the trip's Company: `Marketplace` or `Reseller`. The v5 value `Tenant` is retired.
+
+### 0.2 Names: do not call these "Model A / Model B"
+
+The owner's note calls Marketplace "Model A" and Reseller "Model B". Since v4.1 those labels already mean the **transporter's operating model** (`custom_modelo_operacion`): A = Transportista Propio, B = Agente de Carga. The two settings are independent; a Reseller can buy from an Agente de Carga, and a Marketplace trip can be won by a Transportista Propio. In code, data and documents:
+
+| Concept | Field | Values | Never call it |
+|---|---|---|---|
+| Business model of a Company | `Company.custom_modelo_negocio`, `Viaje.tier` | Marketplace · Reseller | Model A / Model B |
+| Transporter operating model on a trip | `Supplier.custom_modelo_operacion`, `Cotizacion Transportista.modelo_operacion`, `Viaje.modelo_transportista` | Transportista Propio (Model A) · Agente de Carga (Model B) | Marketplace / Reseller |
+
+### 0.3 Legal notes on the owner's rationale (for the accountant)
+
+- **SICT permit.** The Marketplace model needs no SICT permit **for the platform**, because it does not move goods. The transporter that moves the goods needs its own permit and Carta Porte in **both** models. A Reseller that resells a third party's truck does not move goods either. Under the SAT guidance an intermediary that subcontracts the whole move invoices without Carta Porte, and the transporter it hires issues the Carta Porte ([SAT Carta Porte FAQ](http://omawww.sat.gob.mx/tramitesyservicios/Paginas/documentos/Preguntas_frecuentes_CartaPorte.pdf)). A Reseller needs a permit only for trips run with its own vehicles.
+- **Liability.** In Reseller mode the Company is the seller of record for the freight: it carries the customer claim, the CFDI to the customer and the withholding on both invoices. This is the trade-off for the margin.
+- **Platform duties.** The monthly 18-J information return (10.1) covers trips where the platform **intermediates**, i.e. Marketplace trips. On Reseller trips the Company is a party to the sale, so it does not report them as intermediation.
+
+### 0.4 Changes requested on 2026-12-14 (built on `feat/v5-marketplace`, pending review)
+
+| # | Request | Status in the v6 commit |
+|---|---|---|
+| 1 | `Company.custom_modelo_negocio` (Select Marketplace/Reseller, default Marketplace) in `fixtures/custom_field.json` | built |
+| 2 | `CotizacionTransportista.aceptar()` branches on the Company's model: Marketplace → tracking SO + commission invoice; Reseller → real PO + real SO | built |
+| 3 | `Viaje.tier` = Company's model (`Marketplace` / `Reseller`) | built; fixed once a bid is accepted (2.5) |
+| 4 | Portal never shows the carrier's `tarifa` to the customer; it shows `precio_cliente` (Marketplace = the bid, Reseller = the Company's price) | built in `3f29903`; v6 adds the Reseller price and a test that covers both models |
+| 5 | ENFA Tax Matrix resolved by the Company's model: Marketplace → commission invoice rules; Reseller → Sales Invoice and Purchase Invoice rules | built: new DocType ENFA Tax Matrix and resolver (9) |
+
+### 0.5 Changed from v5 (carried decisions)
+
+| Item | v5 | v6 |
+|---|---|---|
+| Tier source | `company == company_plataforma` → Free; else Tenant | `Company.custom_modelo_negocio` |
+| Purchase Order on acceptance | never; staff-only button (Bunny review `3f29903`) | **Reseller: created on acceptance** (owner instruction 2026-12-14). The staff button stays only to re-create a cancelled PO. |
+| `precio_cliente` | always = `tarifa` | Marketplace = `tarifa`; Reseller = the Company's price (4.4) |
+| Margin guard | removed | Reseller only, as a staff-only timeline comment (4.4) |
+| Commission | Free tier only | Marketplace trips only; the commission invoice is always issued by `company_plataforma` |
+| Tax Matrix | proposed, Tenant rows with `tipo_tenant` | built; keyed by `modelo_negocio` + `aplica_a` + party keys; `comision_enfa` only on commission rows (9) |
+| WhatsApp | not covered | Section 12 |
+
+Unchanged from v5: net orders (F3); server-side `precio_estimado`; transporter operating model and Carta Porte rules (11); Configuracion Plataforma; 18-J report; test rules (14).
+
+### 0.6 Business decisions (2026-12-13, carried from v3.1)
+
+| Item | Decision |
+|---|---|
+| P1-1, P1-2, P1-3 | **Built** on `feat/v5-marketplace`: `company` required (`010334f`), `precio_cotizado` / `costo_cotizado` (`3f29903`), `Cerrado` + `fecha_cierre`. |
+| D1–D5 | Unchanged (Section 5). |
+| Naming | Keep `estado` on Cotizacion Flete and `status` on Viaje. |
+
+## 1. Rules and labels
+
+Rule 1: **this document is the contract.** Any name not in Sections 2–3, 8–12 does not exist.
+
+Rule 2: new fields use Spanish `snake_case` with no accents. ERPNext standard names stay as they are. Custom fields on standard DocTypes start with `custom_`.
+
+Rule 3: stored Select values have no accents (`En Transito`). Labels may have accents.
+
+Rule 4: a rename after data exists needs a patch that copies the old column.
+
+Rule 5: tax rates live in Taxes and Charges Templates; matrix rows and commission rates are DATA. Code never hard-codes a percentage.
+
+Rule 6 **[CHANGE v6]**: on a **Marketplace** trip, no document records freight revenue or freight cost for the trip's Company. Only the commission is platform revenue. On a **Reseller** trip the Company records both (PO/PI cost, SO/SI revenue).
+
+Rule 7 **[v6]**: the customer never receives the carrier's `tarifa` or the platform commission, in any channel (web portal, WhatsApp, email).
+
+| Label | Meaning |
+|---|---|
+| BUILT | On `main` `27d29a8`, or on `feat/v5-marketplace` (Bunny's commits or the v6 commit). |
+| CHANGE | Built, and v6 changes its behaviour. |
+| PROPOSED | Not built. |
+| DATA | A value loaded on the site, not shipped as logic. |
+
+---
+
+## 2. DocTypes and fields
+
+### 2.0 DocType list
+
+| DocType | Role | Naming | Type | Label |
+|---|---|---|---|---|
+| Cotizacion Flete | Quote engine: `precio_estimado` and the Reseller's own quotes | `CPQ-.YYYY.-.#####` | Submittable | BUILT |
+| Tipo de Unidad | Unit class + cost profile | `field:tipo_de_unidad` | Master | BUILT |
+| Perfil Costos Negocio / Costo Negocio Linea | Monthly overhead per Company | `field:company` | Master / child | BUILT |
+| ENFA Settings | API key, fallback rates, freight item, price-guard threshold | Single | Settings | BUILT |
+| Configuracion Plataforma + Tramos Comision | Platform fee: company, tiers by active carriers, item, account, template | Single + child | Settings | BUILT (`010334f`) |
+| Viaje | Trip of record | `VIA-.YYYY.-.#####` | Not submittable | CHANGE |
+| Cotizacion Transportista | Transporter's bid | `COT-.YYYY.-.#####` | Not submittable | CHANGE |
+| Carta Porte | Transporter's freight CFDI and Carta Porte evidence | `CP-.YYYY.-.#####` | Not submittable | PROPOSED changes (11) |
+| **ENFA Tax Matrix** | Per Company: tax template of the commission invoice (Marketplace) or of the sales and purchase invoices (Reseller) | `ETM-.#####` | Master | **BUILT [v6]** |
+| Script Report "Informativa Plataformas 18-J" | Monthly return on intermediated (Marketplace) trips | — | Report | BUILT (`010334f`) |
+
+Code outside DocTypes: `comisiones.py` (model, tier, fee), `ordenes.py` (orders per model), `impuestos.py` (net orders, matrix resolver, invoice templates), `portal.py`, `estimacion.py`, `rates.py`. PROPOSED: `api/whatsapp.py` (12).
+
+### 2.1 Cotizacion Flete
+
+| Fieldname | Type | Req / RO | Default | Notes |
+|---|---|---|---|---|
+| `naming_series` | Select | R | `CPQ-.YYYY.-.#####` | |
+| `cliente` | Link Customer | R | | |
+| `fecha` | Date | R | Today | |
+| `company` | Link Company | R | user default → Global Defaults | set in `before_validate` |
+| `vigencia_hasta` | Date | | | daily job expires `Enviada` quotes past this date |
+| `estado` | Select `Borrador/Enviada/Aceptada/Rechazada/Expirada` | R | Borrador | draft must be `Borrador`; submit → `Enviada`; `Aceptada` after submit creates a Viaje; locked once the Viaje exists |
+| `viaje` | Link Viaje | RO | | |
+| `origen`, `destino` | Data | R | | |
+| `fecha_viaje` | Date | | | |
+| `tipo_de_unidad` | Link Tipo de Unidad | R | | filter `activo = 1` |
+| `carga` | Small Text | | | |
+| `fuente_ruta` | Select `Manual/Google Maps` | R | Manual | |
+| `distancia_km` | Float | R | | one way |
+| `duracion_horas` | Float | | | one way; if empty, `distancia_km / velocidad_promedio_kmh` |
+| `casetas_ida_api` | Currency | | | toll price from Google (car price) |
+| `factor_casetas` | Float | | from unit | multiplies the API price only |
+| `casetas_ida` | Currency | | `casetas_ida_api × factor_casetas` | one-way tolls actually used; type the truck price here (SCT) |
+| `horas_operacion_dia` | Float | | 10 | snapshot from unit |
+| `dias_ida` | Float | | `duracion_horas / horas_operacion_dia` | typed value = override |
+| `dias_regreso` | Float | | `= dias_ida` | typed value = override |
+| `dias_maniobra` | Float | | `horas_carga_descarga / horas_operacion_dia` | typed value = override |
+| `tarifas_manuales` | Check | | 0 | 1 = type Cv/Cf yourself |
+| `costo_km_variable` | Currency | RO unless manual | from unit profile | **Cv** |
+| `costo_dia_fijo` | Currency | RO unless manual | from unit + overhead | **Cf** |
+| `precio_diesel_usado` | Currency | RO | | snapshot |
+| `overhead_dia_usado` | Currency | RO | | snapshot |
+| `riesgo_regreso_vacio` | Percent 0–100 | | **60** | slider `riesgo_slider` (HTML) |
+| `costo_ida` | Currency | RO | | km × Cv + casetas |
+| `costo_fijo_ida` | Currency | RO | | |
+| `costo_regreso_completo` | Currency | RO | | |
+| `costo_regreso_esperado` | Currency | RO | | |
+| `costo_total` | Currency | RO | | |
+| `margen_objetivo` | Percent | | from unit `margen_default` | < 100 |
+| `moneda` | Link Currency | R | MXN | |
+| `precio_sugerido` | Currency | RO | | |
+| `utilidad_estimada` | Currency | RO | | |
+| `amended_from` | Link Cotizacion Flete | RO | | |
+
+### 2.2 Tipo de Unidad
+
+| Fieldname | Type | Default | Used in |
+|---|---|---|---|
+| `tipo_de_unidad` | Data (name) | | |
+| `activo` | Check | 1 | quote filter |
+| `descripcion` | Small Text | | |
+| `capacidad_ton` | Float | | |
+| `ejes` | Int | | |
+| `factor_casetas` | Float | 1 | quote default |
+| `margen_default` | Percent | 25 | quote default |
+| `precio_diesel` | Currency (MXN/L) | | Cv |
+| `rendimiento_km_l` | Float | | Cv; **empty = unit has no profile** (quote falls back to ENFA Settings). Required when `precio_diesel` is set. |
+| `llantas_km`, `mantenimiento_km`, `operador_km`, `otros_variables_km` | Currency (MXN/km) | | Cv |
+| `costo_km_variable` | Currency RO | | computed on save, same as `rates.costo_km_variable()` |
+| `operador_dia` | Currency (MXN/día) | | Cf |
+| `costo_fijo_unidad_dia` | Currency (MXN/día) | | Cf |
+| `dias_operativos_mes` | Int | 24 | overhead per day |
+| `horas_operacion_dia` | Float | 10 | días ida, maniobra |
+| `horas_carga_descarga` | Float | | días maniobra |
+| `velocidad_promedio_kmh` | Float | 60 | duration fallback |
+
+### 2.3 Perfil Costos Negocio / Costo Negocio Linea
+
+| DocType | Fieldname | Type | Notes |
+|---|---|---|---|
+| Perfil Costos Negocio | `company` | Link Company, R | also the name |
+| | `unidades_activas` | Int, R | typed; not counted from Vehicle |
+| | `overhead_mensual_total` | Currency RO | Σ `lineas.importe_mensual` |
+| | `overhead_unidad_mes` | Currency RO | total / max(units, 1) |
+| | `lineas` | Table Costo Negocio Linea | |
+| Costo Negocio Linea | `concepto` | Data, R | |
+| | `importe_mensual` | Currency, R | |
+| | `cuenta` | Link Account | optional; can feed a GL-based overhead later |
+
+### 2.4 ENFA Settings
+
+| Fieldname | Type | Default | Notes | Label |
+|---|---|---|---|---|
+| `google_maps_api_key` | Password | | | BUILT |
+| `costo_por_km_default`, `costo_fijo_dia_default` | Currency | | quote fallbacks | BUILT |
+| `item_servicio_flete` | Link Item | | item on the tracking SO (Marketplace) and on the Reseller's SO and PO | BUILT |
+| `umbral_aviso_precio` | Percent | 25 | Marketplace price note (4.4) | BUILT |
+| ~~`impuestos_en_orden_de_venta`~~, ~~`plantilla_impuestos_factura`~~ | — | — | retired (net orders; matrix) | retired |
+| ~~`tipo_operacion`~~ | — | — | **never add**: the business model is per Company and the operating model per bid | — |
+
+### 2.5 Viaje **[CHANGE v6]**
+
+BUILT: `naming_series`, `cliente` (R), `fecha` (R), `status` (`Borrador/Abierto/Asignado/En Transito/Entregado/Cerrado/Cancelado`), `fecha_cierre`, `fecha_entrega`, `company` (R), `consolidado`, `tipo_de_unidad`, `origen`, `destino`, `distancia_km`, `carga`, `precio_estimado`, `fuente_estimado`, `cotizacion_flete`, `cotizacion_aceptada`, `tarifa` / `moneda` / `transportista` / `vehiculo` (RO, fetched from the accepted bid), `precio_cliente` (RO), `precio_cotizado`, `costo_cotizado`, `modelo_transportista`, `comision_porcentaje`, `comision_monto`, `factura_comision`, `cfdi_transportista_uuid`, `sales_order`, `purchase_order`, `rating`, `comentario`, `enfa_legacy_id`.
+
+| Fieldname | Change in v6 |
+|---|---|
+| `tier` | Select **`Marketplace/Reseller`**, RO. Set in `before_validate` from `Company.custom_modelo_negocio` while the trip has no accepted bid. `aceptar()` re-reads it under the row lock. After acceptance it **never changes**, even if the Company switches model; the trip finishes under the model it was accepted with. |
+| `precio_cliente` | Marketplace = `tarifa`; Reseller = the Company's price (4.4) |
+| `purchase_order` | Reseller only; created on acceptance. Always empty on Marketplace trips. |
+| `comision_porcentaje`, `comision_monto`, `factura_comision` | Marketplace only; empty on Reseller trips |
+
+### 2.6 Cotizacion Transportista **[CHANGE v6]**
+
+BUILT: `viaje` (R), `status`, `transportista` (R), `vehiculo` (R, must belong to the transporter), `tarifa` (R; the transporter's net price), `moneda`, `precio_cliente` (RO), `comision_estimada` (RO), `observaciones`, `enfa_legacy_id`. Fields locked after acceptance: `viaje`, `transportista`, `vehiculo`, `tarifa`, `moneda`, `precio_cliente`.
+
+`calcular_precio_cliente()` (on save while `Enviada`, and again under the lock in `aceptar()`):
+
+| Trip tier | `precio_cliente` | `comision_estimada` |
+|---|---|---|
+| Marketplace | `tarifa` | `tarifa × porcentaje / 100` (8.4); shown only to the transporter |
+| Reseller | `precio_reseller()` (4.4) | 0 |
+
+PROPOSED (unchanged from v4.1/v5): `modelo_operacion`, `subcontratista_nombre`, `subcontratista_rfc` (11.2). The v6 commit still snapshots `Viaje.modelo_transportista` from `Supplier.custom_modelo_operacion`.
+
+### 2.7 Custom fields on standard DocTypes
+
+| DocType | Fieldname | Type | Notes | Label |
+|---|---|---|---|---|
+| Company | **`custom_modelo_negocio`** | Select `Marketplace/Reseller`, reqd, default Marketplace | **[v6]** the business model; decides `Viaje.tier`, the acceptance documents and which matrix rules apply | BUILT (v6) |
+| Company | `custom_regimen_fiscal`, `custom_tipo_tenant` | Select | `custom_tipo_tenant` is now descriptive only; the matrix keys on `modelo_negocio` and `modelo_transportista` instead | BUILT |
+| Customer, Supplier | `custom_regimen_fiscal` | Select (2.8) | matrix keys | BUILT |
+| Supplier | `custom_modelo_operacion`, `custom_curp`, `custom_clabe`, `custom_cliente_comision` | | (11, 10.1, 8.3) | BUILT |
+| Supplier, Customer | `custom_whatsapp`, Supplier `custom_whatsapp_opt_out` | Data (unique), Check | **[v6]** WhatsApp identity and opt-out (12) | PROPOSED |
+| Sales Order | `custom_viaje`, `custom_orden_de_terceros`, `custom_estado_viaje` | | | BUILT |
+| Sales Invoice | `custom_viaje`, `custom_tipo_factura` | | | BUILT |
+| Purchase Order | `custom_viaje` | Link Viaje | | BUILT |
+| Purchase Invoice | **`custom_viaje`** | Link Viaje, RO | **[v6]** copied from the PO by the standard mapper | BUILT (v6) |
+| Sales Invoice, Purchase Invoice | **`custom_regla_fiscal`**, **`custom_revision_fiscal`** | Link ENFA Tax Matrix (RO), Check (RO) | **[v6]** the rule applied at creation; 1 = no rule, accountant to review | BUILT (v6) |
+| Vehicle | `custom_transportista` | Link Supplier | owner | BUILT |
+
+### 2.8 SAT regime catalog (Select options, stored as the code only)
+
+Source: SAT catalog `c_RegimenFiscal` (CFDI 4.0). The stored value is the 3-digit code, and the field description shows this table.
+
+| Code | Regime | Class |
+|---|---|---|
+| 601 | General de Ley Personas Morales | Moral |
+| 603 | Personas Morales con Fines no Lucrativos | Moral |
+| 605 | Sueldos y Salarios e Ingresos Asimilados a Salarios | Física |
+| 606 | Arrendamiento | Física |
+| 607 | Régimen de Enajenación o Adquisición de Bienes | Física |
+| 608 | Demás ingresos | Física |
+| 610 | Residentes en el Extranjero sin Establecimiento Permanente en México | Moral or Física |
+| 611 | Ingresos por Dividendos (socios y accionistas) | Física |
+| 612 | Personas Físicas con Actividades Empresariales y Profesionales | Física |
+| 614 | Ingresos por intereses | Física |
+| 615 | Régimen de los ingresos por obtención de premios | Física |
+| 616 | Sin obligaciones fiscales | Física |
+| 620 | Sociedades Cooperativas de Producción que optan por diferir sus ingresos | Moral |
+| 621 | Incorporación Fiscal | Física |
+| 622 | Actividades Agrícolas, Ganaderas, Silvícolas y Pesqueras | Moral or Física |
+| 623 | Opcional para Grupos de Sociedades | Moral |
+| 624 | Coordinados | Moral |
+| 625 | Actividades Empresariales con ingresos a través de Plataformas Tecnológicas | Física |
+| 626 | Régimen Simplificado de Confianza (RESICO) | Moral or Física (use `customer_type` / `supplier_type`) |
+
+The accountant can extend the list, because the options live in the custom field, not in code.
+
+### 2.9 ENFA Tax Matrix **[BUILT v6]**: per Company
+
+The matrix answers one question: **which tax template goes on an invoice of this Company for this trip**. Rows are filtered by the Company's **current** `custom_modelo_negocio`, so a Company that switches model stops using its old rows without any data change.
+
+| Fieldname | Type | Req | Default | Notes |
+|---|---|---|---|---|
+| `activo` | Check | | 1 | |
+| `company` | Link Company | R | | the Company whose invoices the row taxes; every lookup filters on it |
+| `regla` | Data | R | | short name |
+| `modelo_negocio` | Select `Marketplace/Reseller` | R | | must match the Company's model for the row to be read |
+| `aplica_a` | Select `Factura de Comision/Factura de Venta/Factura de Compra` | R | | Marketplace → `Factura de Comision` only; Reseller → `Factura de Venta` or `Factura de Compra` (validated) |
+| `prioridad` | Int | | 10 | lower wins at equal specificity |
+| `customer_regimen` | Select (2.8 + `*`) | R | `*` | forced to `*` unless `aplica_a = Factura de Venta` (only the Reseller's Sales Invoice is addressed to the end customer) |
+| `customer_persona` | Select `Cualquiera/Fisica/Moral` | R | Cualquiera | same rule |
+| `carrier_regimen` | Select (2.8 + `*`) | R | `*` | the transporter's regime |
+| `carrier_persona` | Select `Cualquiera/Fisica/Moral` | R | Cualquiera | from `supplier_type` |
+| `modelo_transportista` | Select `*/Transportista Propio/Agente de Carga` | R | `*` | the operating model on the trip (11) |
+| `tax_template` | Link Sales Taxes and Charges Template | R for Comision / Venta | | must belong to `company` |
+| `purchase_tax_template` | Link Purchase Taxes and Charges Template | R for Compra | | must belong to `company` |
+| `comision_enfa` | Percent | | empty | empty or 0 = the current tier rate (8.4); only on `Factura de Comision` rows (cleared elsewhere); 0–100; **only System Manager may change it** |
+| `clave_prod_serv` | Data | | | SAT code expected on that CFDI |
+| `fundamento` | Small Text | | | legal basis |
+| `aprobado_por`, `fecha_aprobacion` | Link User, Date | | | accountant sign-off |
+
+Naming `ETM-.#####`. Permissions: System Manager (all), Accounts Manager (create/write, not `comision_enfa`), Accounts User (read). Validation also refuses a second active row with the same company, model, document type, keys and `prioridad`.
+
+Changed from v5: `tipo_tenant` → `modelo_transportista`; `modelo_negocio` and the value `Factura de Comision` added; the fee permission is System Manager (the v5 "Kordinia Admin" role was never created).
+
+### 2.10 Configuracion Plataforma **[BUILT `010334f`]**: Single
+
+| Fieldname | Type | Default | Notes |
+|---|---|---|---|
+| `company_plataforma` | Link Company | | the ENFA/Kordinia company: it issues every commission invoice. **[CHANGE v6]** it no longer decides the tier; it is normally a Marketplace Company. |
+| `grupo_transportistas` | Link Supplier Group | Carrier | active Suppliers of this group count for the fee tier |
+| `momento_factura_comision` | Select `Al entregar/Al aceptar` | Al entregar | when the draft commission invoice is submitted |
+| `cobro_por_plataforma` | Check, RO | 0 | out of scope (10.2) |
+| `porcentaje_comision` | Percent | 1.8 | fallback when no tier matches |
+| `transportistas_activos`, `porcentaje_comision_vigente` | Int, Percent (RO) | | current count and current rate |
+| `tramos_comision` | Table Tramos Comision | 1–100 → 1.8 %; 101–500 → 2.5 %; 501+ → 3.5 % | DATA seeded by `after_install`; overlaps refused |
+| `item_comision`, `cuenta_comision`, `clave_prod_serv_comision` | Link Item, Link Account, Data | | commission item and income account in `company_plataforma` |
+| `plantilla_impuestos_comision` | Link Sales Taxes and Charges Template | "Plataforma - IVA 16" | **[CHANGE v6]** fallback when no `Factura de Comision` matrix row matches |
+| `porcentaje_iva_informativo` | Percent | 16 | IVA shown separately on bids (10.1) |
+| `modalidad_cobro_tenant`, `suscripcion_mensual`, `porcentaje_comision_tenant_default` | Select, Currency, Percent | Suscripcion, 0, — | **[v6]** how a **Reseller** Company pays the platform (subscription billing is PROPOSED, Question 4) |
+
+---
+
+## 3. Retired names
+
+All v3.1 and v5 retired names still apply (v5 Section 3). Added in v6:
+
+| Retired | Current |
+|---|---|
+| `Viaje.tier` value `Tenant` | `Reseller`; patch `v1_2.modelo_negocio_por_empresa` (14) |
+| `comisiones.TIER_TENANT`; "tier = Marketplace if company = company_plataforma" | `comisiones.modelo_negocio(company)` / `tier_de_company(company)` |
+| "Free tier" / "Paid tier" (v5 wording) | Marketplace / Reseller |
+| Matrix `tipo_tenant` (v5 proposal) | `modelo_transportista` + `modelo_negocio` |
+| v5 rule "PO is staff-only, never on acceptance" (`3f29903`) | Reseller: PO on acceptance; staff button only re-creates it |
+| `Company.custom_tipo_tenant` as a matrix key | descriptive only |
+| `Sales Invoice.custom_tipo_factura` value `Flete Tenant` | still an option; the Reseller's Sales Invoice is recognised by `custom_viaje` + the Company's model. Rename to `Flete Reseller` in a later patch (Question 6). |
+
+---
+
+## 4. Calculation contract
+
+4.1–4.3 are unchanged from v3.1/v5 (below). 4.4 is new.
+
+### 4.1 Rates (when `tarifas_manuales = 0` and the unit has `rendimiento_km_l`)
+
+```
+Cv = precio_diesel / rendimiento_km_l + llantas_km + mantenimiento_km + operador_km + otros_variables_km
+overhead_dia = overhead_mensual_total / (max(unidades_activas, 1) × dias_operativos_mes)   # 0 if no Perfil for the company (orange alert)
+Cf = operador_dia + costo_fijo_unidad_dia + overhead_dia
+```
+
+The rates are snapshotted on every draft save. After submit they are frozen.
+
+### 4.2 Quote
+
+```
+casetas_ida      = casetas_ida_api × factor_casetas      # only if casetas_ida is empty or zero while an API price exists
+dias_ida         = duracion_horas / horas_operacion_dia   # if empty
+dias_regreso     = dias_ida                               # if empty
+dias_maniobra    = horas_carga_descarga / horas_operacion_dia  # if empty
+
+costo_ida              = distancia_km × Cv + casetas_ida
+costo_fijo_ida         = (dias_ida + dias_maniobra) × Cf
+costo_regreso_completo = distancia_km × Cv + casetas_ida + dias_regreso × Cf
+costo_regreso_esperado = riesgo_regreso_vacio / 100 × costo_regreso_completo
+costo_total            = costo_ida + costo_fijo_ida + costo_regreso_esperado
+precio_sugerido        = costo_total / (1 − margen_objetivo / 100)
+utilidad_estimada      = precio_sugerido − costo_total
+```
+
+Validation: `margen_objetivo < 100`; `0 ≤ riesgo_regreso_vacio ≤ 100`; a draft must be `Borrador`; `Aceptada` needs `precio_sugerido > 0`.
+
+**[v4] Taxes are not part of the quote.** Every amount in 4.1 and 4.2 (`costo_total`, `precio_sugerido`, `utilidad_estimada`) is **net of IVA and of any retention**. Cotizacion Flete, Viaje (`precio_estimado`, `precio_cotizado`, `precio_cliente`), Cotizacion Transportista (`tarifa`, `precio_cliente`), Sales Order and Purchase Order all carry net amounts. IVA and retentions are calculated only on the invoices, with the templates chosen in Section 9. Diesel at 26.98 MXN/L gross (D2) is a **cost input** that includes the IVA paid at the pump. It is not a tax line on the quote.
+
+### 4.3 Reference test vector (reference quote CF-2026-00001, Tortón · 3 ejes, Torreón → Cancún)
+
+| Input | Value | Output | Value |
+|---|---|---|---|
+| `distancia_km` | 2,586.8 | Cv | 13.30 |
+| `casetas_ida` (SCT Camión 3 ejes) | 7,025.00 | Cf | 2,883.33 |
+| `dias_ida` / `dias_regreso` (typed) | 2 / 2 | `costo_ida` | 41,429.44 |
+| `dias_maniobra` | 0.4 | `costo_fijo_ida` | 6,920.00 |
+| `riesgo_regreso_vacio` | 60 % | `costo_regreso_completo` | 47,196.11 |
+| `margen_objetivo` | 25 % | `costo_regreso_esperado` | 28,317.66 |
+| Tortón profile (DATA) | diesel 24.50, 2.5 km/L, 1.50 / 1.00 / 0.50 / 0.50 per km, 800 + 1,500 per day | `costo_total` | 76,667.10 |
+| Perfil Enfa (DATA) | 140,000 / month, 10 units, 24 days | `precio_sugerido` | 102,222.81 |
+
+I recomputed every value independently, and each one matches to the cent. These are the values **before** decision D2.
+
+Expected values **after D2** (diesel 26.98, everything else unchanged). Use them as the acceptance check once the Tortón profile is updated:
+
+| Output | Value |
+|---|---|
+| Cv | 14.2920 (26.98 / 2.5 + 3.50) |
+| Cf | 2,883.33 (unchanged) |
+| `costo_ida` | 43,995.55 |
+| `costo_fijo_ida` | 6,920.00 |
+| `costo_regreso_completo` | 49,762.21 |
+| `costo_regreso_esperado` | 29,857.33 |
+| `costo_total` | 80,772.87 |
+| `precio_sugerido` | 107,697.16 |
+| `utilidad_estimada` | 26,924.29 |
+| Price per km | 41.63 |
+
+Note: a draft quote re-snapshots the rates on its next save, so it picks up D2 automatically. A submitted quote keeps its old rates; cancel and amend it, or create a new quote, to see the D2 values.
+
+---
+
+### 4.4 Amounts per business model **[v6]**
+
+**Marketplace** (unchanged from the v5 Free tier):
+
+```
+precio_cliente   = tarifa                                   # accepted bid, net; the customer pays it to the transporter
+comision_monto   = round(tarifa × comision_porcentaje / 100, 2)
+neto_transporter = tarifa − comision_monto                  # shown only to the transporter
+```
+
+Example (tier rate 1.8 %, tarifa 20,000.00): commission 360.00 + IVA 57.60 = 417.60 invoiced by `company_plataforma` to the transporter; the transporter's own CFDI to the customer is 20,000.00 + its taxes.
+
+**Reseller** (`cotizacion_transportista.precio_reseller()`; v4 F1 priority, with no platform fee):
+
+```
+precio_cliente = Cotizacion Flete.precio_sugerido     # Viaje.cotizacion_flete, docstatus = 1 and estado = Aceptada
+              or Viaje.precio_estimado                 # server-side estimate (v3.1)
+              or round(tarifa / (1 − Tipo de Unidad.margen_default / 100), 2)
+comision_estimada = 0
+margen = precio_cliente − tarifa                      # Company's gross margin, never shown to the customer
+```
+
+Example (accepted CF 25,000.00, tarifa 20,000.00): PO 20,000.00 net to the transporter; SO 25,000.00 net to the customer; margin 5,000.00. Taxes come only on the invoices (9).
+
+**Guards**
+
+| Guard | Model | Behaviour |
+|---|---|---|
+| Price note | Marketplace | when `precio_estimado > 0` and `tarifa > precio_estimado × (1 + umbral_aviso_precio / 100)`, the customer sees "Esta oferta es N % mayor que el precio estimado"; does not block. `umbral_aviso_precio` default 25, now also seeded by `after_install` (fresh sites never ran the v1_1 patch). |
+| Margin alert | Reseller | when `tarifa ≥ precio_cliente`, a Comment "Alerta de margen…" is added to the Viaje timeline (staff only); does not block; the customer gets no note. |
+
+## 5. Data decisions (resolved, see 0.6)
+
+| # | Item | Decision | Action | Owner |
+|---|---|---|---|---|
+| D1 | Days | Keep typed 2 + 2 on the reference quote; default `duracion_horas / 10` | none (code already does this) | — |
+| D2 | Diesel | 26.98 MXN/L gross | set `Tipo de Unidad · Tortón · 3 ejes · precio_diesel = 26.98` on TEST | VM3 |
+| D3 | Fuel economy | 2.5 km/L for now | revisit with fleet fuel logs | business |
+| D4 | Operating days | 24 | none | — |
+| D5 | Driver cost | base 800/day + 0.50/km bonus, both kept | none | — |
+| D6 | Other 10 unit types | still open: load profiles or accept the ENFA Settings fallback | — | business |
+
+---
+
+## 6. Proposed changes
+
+### 6.1 P1 status
+
+| # | Change | Status |
+|---|---|---|
+| P1-1 | `Viaje.company` required | BUILT (`010334f`) |
+| P1-2 | `precio_cotizado`, `costo_cotizado` | BUILT (`3f29903`) |
+| P1-3 | `Cerrado` + `fecha_cierre` | BUILT |
+| P1-4 | Viaje vs VSD Fleet MS as trip of record | Open |
+
+### 6.2 P2
+
+| # | Change |
+|---|---|
+| P2-1 | Viaje: `km_reales` (Float), `regreso_cargado` (Check). |
+| P2-2 | Cotizacion Flete: `precio_por_km` (RO) = `precio_sugerido / distancia_km`. |
+| P2-3 | Perfil Costos Negocio: optional auto-count of `unidades_activas` from Vehicle. |
+| P2-4 | Typed 0 is overwritten: `dias_maniobra`, `factor_casetas`, `costo_km_variable` / `costo_dia_fijo` (manual) treat 0 as "empty". Add a way to keep an explicit 0. |
+| P2-5 | Indexes: `Cotizacion Flete (company, fecha)`, `(estado)`; `Viaje (status)`, `(fecha_cierre)`; `GL Entry (viaje_flete)`. |
+
+### 6.3 P3 (Carga Precisa parity, not scheduled)
+
+Spot / Proyecto toggle with multi-route table; Places autocomplete; monthly fixed-cost table per unit (insurance, depreciation, GPS); minimum fare and rounding; positioning km; conversion to Quotation / Sales Order.
+
+---
+
+### 6.4 The v6 commit (`5073cd2` on `feat/v5-marketplace`)
+
+| File | Change |
+|---|---|
+| `fixtures/custom_field.json` | `Company.custom_modelo_negocio` (reqd, default Marketplace); `Purchase Invoice.custom_viaje`; `custom_regla_fiscal` / `custom_revision_fiscal` on Sales Invoice and Purchase Invoice |
+| `comisiones.py` | `MODELO_*`, `TIER_MARKETPLACE` / `TIER_RESELLER`, `modelo_negocio(company)` (empty = Marketplace), `tier_de_company`, `porcentaje_comision_viaje()` (matrix `comision_enfa` > current tier) |
+| `ordenes.py` | Marketplace: tracking SO + commission invoice. Reseller: draft SO (`precio_cliente`) + draft PO (`tarifa`) on acceptance. Documents are built as Administrator after the permission check in `aceptar()` (ERPNext v16 checks Item read inside `get_item_details` even with `ignore_permissions`); the accepting user is logged on the Viaje. `crear_orden_compra` (staff) is Reseller-only and only re-creates a missing PO. |
+| `cotizacion_transportista.py` | `calcular_precio_cliente()` per model; `precio_reseller()`; `aceptar()` re-reads the model under the lock, snapshots the price, returns the price note (Marketplace) or none (Reseller); `alerta_margen()` |
+| `viaje.py`, `viaje.json`, `viaje.js` | `tier` options `Marketplace/Reseller`, fixed after acceptance; PO button only on Reseller trips |
+| `enfa_tax_matrix/` (new DocType) | 2.9 |
+| `impuestos.py` | net SO and PO for Viaje orders; `resolver_regla(company, aplica_a, llaves)`; `llaves_de_viaje()`; commission SI → `Factura de Comision`; Reseller SI → `Factura de Venta`; Reseller PI → `Factura de Compra` (new `aplicar_impuestos_compra`) |
+| `hooks.py` | fixtures; `before_validate` on Purchase Order and Purchase Invoice |
+| `portal.py`, `web_form/cotizar_viaje` | `comision_para_tarifa(tarifa, viaje)` returns `modelo`; Reseller bids show no platform fee |
+| `install.py` | seeds `umbral_aviso_precio` |
+| `patches/v1_2/modelo_negocio_por_empresa.py` | 14 |
+| `tests/test_modelo_negocio_v6.py` (new), `tests/test_plataforma_v5.py`, `test_cotizacion_flete.py` | 14 |
+
+---
+
+## 7. Dashboard / report SQL: names to use
+
+| Concept | Use |
+|---|---|
+| Quote status | `` `tabCotizacion Flete`.estado `` |
+| Decided quotes | `estado IN ('Aceptada','Rechazada','Expirada')` |
+| Quote price / cost | `precio_sugerido`, `costo_total` |
+| Valid quotes | `docstatus < 2` |
+| Trip status | `` `tabViaje`.status `` |
+| Trips in progress | `status IN ('Asignado','En Transito')` |
+| Closed trips | `status = 'Cerrado'` (needs P1-3) |
+| Trip baseline | `precio_cotizado`, `costo_cotizado`, `fecha_cierre` (need P1-2, P1-3) |
+| Trip km | `distancia_km` |
+| Trip carrier / vehicle | `transportista`, `vehiculo` |
+| Trip company | `company` (needs P1-1) |
+
+```sql
+-- NC3 Precio promedio por km (mes)
+SELECT SUM(precio_sugerido) / NULLIF(SUM(distancia_km), 0) AS value
+FROM `tabCotizacion Flete`
+WHERE company = %(company)s AND docstatus = 1 AND estado = 'Aceptada'
+  AND distancia_km > 0 AND fecha BETWEEN %(d1)s AND %(d2)s;
+
+-- NC2 Tasa de aceptación (90 días)
+SELECT 100.0 * SUM(estado = 'Aceptada')
+       / NULLIF(SUM(estado IN ('Aceptada','Rechazada','Expirada')), 0) AS value
+FROM `tabCotizacion Flete`
+WHERE company = %(company)s AND docstatus = 1 AND fecha BETWEEN %(d1)s AND %(d2)s;
+
+-- NC4 Viajes en curso (company filter after P1-1)
+SELECT COUNT(*) AS value FROM `tabViaje` WHERE status IN ('Asignado','En Transito');
+```
+
+Accounting dimension: unchanged design, `label = "Viaje Flete"`, `document_type = "Viaje"`, `fieldname = viaje_flete`, created by an idempotent patch after P1-4.
+
+---
+
+---
+
+## 8. Order and invoice flows **[CHANGE v6]**
+
+### 8.1 Common steps
+
+| # | Actor | Action | Result |
+|---|---|---|---|
+| 1 | Customer (portal or WhatsApp) | Requests a trip | Viaje `Abierto`, `tier` = its Company's model, server-side `precio_estimado` |
+| 2 | Transporter | Bids `tarifa` (net) | Cotizacion Transportista; Marketplace bids show the fee and the net; Reseller bids show no fee |
+| 3 | Customer | Sees each bid's `precio_cliente` only, never `tarifa` (Rule 7) | — |
+| 4 | Customer or staff | Accepts one bid | row lock; model re-read; price snapshot; other bids `Rechazada`; Viaje `Asignado` |
+| 5 | System | Creates the model's documents | 8.2 or 8.3 |
+| 6 | Transporter | `En Transito` → `Entregado` | carried to the SO (`custom_estado_viaje`) |
+| 7 | Staff | `Cerrado` | SO closed |
+
+### 8.2 Marketplace
+
+Unchanged from v5 8.1–8.3: a submitted tracking SO in the trip's Company (`custom_orden_de_terceros = 1`, rate = `tarifa`, net) that can never be invoiced, and a draft commission Sales Invoice from `company_plataforma` to the transporter's Customer record (`custom_cliente_comision`, Party Link), submitted by `momento_factura_comision`. No PO. The transporter invoices the customer outside the platform. On cancellation the draft commission invoice is deleted and the SO closed.
+
+### 8.3 Reseller
+
+| Document | Company | Party | Rate | Status at acceptance | Taxes |
+|---|---|---|---|---|---|
+| Purchase Order | the trip's Company | the transporter | `tarifa` | draft | none (net) |
+| Sales Order | the trip's Company | the customer | `precio_cliente` | draft | none (net) |
+| Purchase Invoice (from the PO, by staff) | same | transporter | | draft | matrix `Factura de Compra` (9) |
+| Sales Invoice (from the SO, by staff) | same | customer | | draft | matrix `Factura de Venta` (9) |
+
+No commission invoice is created per trip. How the Reseller pays the platform (subscription or monthly commission) is PROPOSED (Question 4). The Reseller's Carta Porte duties follow 11.
+
+### 8.4 Commission rate (Marketplace)
+
+```
+comision_porcentaje = matched "Factura de Comision" row of the trip's Company .comision_enfa   # if > 0
+                   or Configuracion Plataforma.porcentaje_comision_vigente                     # tier by active carriers
+```
+
+Snapshot on the Viaje at acceptance; later tier or matrix changes do not touch accepted trips.
+
+---
+
+## 9. ENFA Tax Matrix: logic **[BUILT v6]**
+
+### 9.1 Which invoices use the matrix
+
+| Model | Invoice | `aplica_a` | Company of the rows | Fallback when no row matches |
+|---|---|---|---|---|
+| Marketplace | commission Sales Invoice (platform → transporter) | Factura de Comision | `company_plataforma` (the invoice's company) | `Configuracion Plataforma.plantilla_impuestos_comision`, if it belongs to that company |
+| Reseller | Sales Invoice to the customer | Factura de Venta | the Reseller Company | none; `custom_revision_fiscal = 1` |
+| Reseller | Purchase Invoice from the transporter | Factura de Compra | the Reseller Company | none; `custom_revision_fiscal = 1` |
+
+Orders (SO, PO) linked to a Viaje are always net (F3). The freight CFDI of a Marketplace trip is the transporter's, outside the platform, so the matrix never taxes it.
+
+Note: the commission **rate** is read from the trip Company's rows (8.4), while the commission **tax template** is read from `company_plataforma`'s rows, because the invoice belongs to that company. When the trip's Company is `company_plataforma` (the normal case) both are the same row set.
+
+### 9.2 Keys
+
+| Key | Source |
+|---|---|
+| `customer_regimen`, `customer_persona` | the invoice's customer (`custom_regimen_fiscal`, `customer_type`); only on Factura de Venta |
+| `carrier_regimen`, `carrier_persona` | the trip's transporter (`custom_regimen_fiscal`, `supplier_type`) |
+| `modelo_transportista` | `Viaje.modelo_transportista` (or the bidder's Supplier before acceptance) |
+
+### 9.3 Resolution (`impuestos.resolver_regla(company, aplica_a, llaves)`)
+
+```
+rows = ENFA Tax Matrix where activo = 1 and company = company and aplica_a = aplica_a
+       and modelo_negocio = Company(company).custom_modelo_negocio
+keep rows whose every key is a wildcard ('*' / 'Cualquiera') or equals the trip's key   # an empty trip key matches only a wildcard
+order by number of non-wildcard keys DESC, prioridad ASC, name ASC
+return first or None
+```
+
+Applied once, when the invoice is created (`before_validate`, new drafts only); the accountant's later edits stand. The invoice stores `custom_regla_fiscal` and `custom_revision_fiscal` (1 = nothing applied).
+
+### 9.4 Example seed (DATA; TEST only; to be signed by each accountant)
+
+Marketplace, `company_plataforma` (persona moral, 601):
+
+| Rule | aplica_a | Keys | Template | `comision_enfa` |
+|---|---|---|---|---|
+| P-C1 | Factura de Comision | all `*` | Plataforma - IVA 16 | empty (tier rate) |
+| P-C2 | Factura de Comision | carrier 626 + Fisica | Plataforma - IVA 16 | e.g. 1.5 (promotional, System Manager only) |
+
+Reseller "Yarco Logistic" (601, persona moral): the v5 rows Y-V1…Y-C2 apply unchanged, with `modelo_negocio = Reseller` and `tipo_tenant` read as `modelo_transportista` (Transportista → Transportista Propio). Worked totals on 20,000.00 net, all rows On Net Total:
+
+| Template | Total |
+|---|---|
+| Venta - IVA 16 Ret IVA 4 | 20,000 + 3,200 − 800 = 22,400.00 |
+| Venta - IVA 16 | 23,200.00 |
+| Compra - IVA 16 Ret IVA 4 Ret ISR 1.25 | 20,000 + 3,200 − 800 − 250 = 22,150.00 |
+| Compra - IVA 16 Ret IVA 4 | 22,400.00 |
+
+SAT facts the rows encode (unchanged from v5 9.1): 4 % IVA retention by a persona moral on ground freight ([LIVA art. 1o-A](https://www.sat.gob.mx/articulo/18243/articulo-1-a); [RLIVA art. 3](https://www.hacienda.gob.mx/LASHCP/MarcoJuridico/MarcoJuridicoGlobal/Reglamentos/26_reg_liva.pdf)); 1.25 % ISR retention from a RESICO persona física ([LISR art. 113-J](https://www.sat.gob.mx/articulo/59511/articulo-113-j); [CROL](https://ayuda.crol.mx/portal/es/kb/articles/retenci%C3%B3n-del-1-25-de-isr-en-el-r%C3%A9gimen-simplificado-de-confianza-resico-6-12-2023)).
+
+### 9.5 Isolation
+
+Unchanged from v5 9.5: rows, templates, invoices and Viajes are filtered by `company`; Customer, Supplier and Item are not company-scoped, so a shared site needs User Permissions on Company, Customer and Supplier (Question 1).
+
+---
+
+## 10. Platform obligations (Marketplace) **[v5, CHANGE v6]**
+
+Being "only a software platform" does not mean no tax duties. A Mexican digital intermediation platform has its own obligations.
+
+### 10.1 Always (even without collecting payment)
+
+- **Monthly information return on the transporters.** The platform reports to the SAT the transporters in whose operations it acted as intermediary, **even when it did not collect** the price or the IVA. The deadline is the 10th of the following month ([SAT, declaración informativa por plataformas tecnológicas](https://www.sat.gob.mx/declaracion/41038/presenta-tu-declaracion-informativa); [LIVA art. 18-J fr. III](http://omawww.sat.gob.mx/plataformastecnologicas/Paginas/PlataformasTecnologicas_Intermediacion/documentos/DisposicionesFiscales_intermediacion.pdf)). Built: Script Report **"Informativa Plataformas 18-J"** (`010334f`); **[v6]** it counts only `tier = Marketplace` trips (Reseller trips are the Company's own sales, not intermediation, see 0.3). It lists, per transporter and month: name, RFC, CURP (personas físicas), fiscal address, the number of trips (`status` in `Entregado/Cerrado`) and their total `tarifa`, and the bank account (CLABE) if known. It is exported in the SAT's layout. Data source: Viaje + Supplier + Address (+ PROPOSED `Supplier.custom_curp`, `custom_clabe`).
+- **Show the IVA separately on the offered price.** 18-J fr. I requires the platform to publish the IVA "en forma expresa y por separado" on the offered price ([LIVA 18-J](http://omawww.sat.gob.mx/plataformastecnologicas/Paginas/PlataformasTecnologicas_Intermediacion/documentos/DisposicionesFiscales_intermediacion.pdf)). The accountant should confirm this applies to a Mexican resident. Portal **[CHANGE v6]**: every bid shows `precio_cliente` (on Marketplace equal to the transporter's net price), "IVA 16 %" (`porcentaje_iva_informativo`) and the total as three separate amounts. The label is never "tarifa" (Rule 7).
+
+### 10.2 Only if the platform collects payment (out of scope; `cobro_por_plataforma` stays 0)
+
+If the platform ever collects the freight price on behalf of transporters (an escrow or payment link, as Mercado Libre does), it must withhold:
+- From personas físicas: 50 % of the IVA, and ISR at the art. 113-A rate. The rate is 2.1 % for ground transport of passengers and delivery of goods, if freight is classified that way. Without an RFC it is 20 % ISR and 100 % of the IVA ([Siempre al Día, plataformas 2026](https://siemprealdia.co/mexico/fiscal/regimen-fiscal-de-plataformas-digitales/); [LISR 113-A](https://wwwmat.sat.gob.mx/articulo/05058/articulo-113-a)).
+- From personas morales: retentions under the 2026 Ley de Ingresos ([RSM, Paquete Económico 2026](https://rsmmx.mx/docs/RSM-Mexico-Paquete-Economico-2026.pdf)).
+
+It would also need to issue retention CFDIs. That is a separate design (payments, retention engine, CFDI de retenciones), and it changes the platform's legal role. v6 keeps `cobro_por_plataforma` read-only at 0.
+
+---
+
+## 11. Transporter operating model and Carta Porte **[v4.1, kept; v6 wording]**
+
+### 11.1 Terms
+
+| Model | Meaning on a trip | The transporter's CFDI (to the customer on Marketplace, to the Reseller on Reseller) | Who issues the Carta Porte |
+|---|---|---|---|
+| **A · Transportista Propio** | moves the goods with its own vehicle and SICT permit | income CFDI **with** Carta Porte | the transporter |
+| **B · Agente de Carga** | hires a subcontractor | income CFDI **without** Carta Porte (`78141501`) | the subcontractor, to the transporter |
+
+### 11.2 Validation when a bid is saved and accepted (unchanged from v4.1)
+
+| Supplier `custom_modelo_operacion` | Allowed on the bid | Checks |
+|---|---|---|
+| Transportista Propio | fixed to A | A1 permit on the Supplier or Vehicle; A2 `Vehicle.custom_transportista` = the bid's transporter |
+| Agente de Carga | fixed to B | B1 registration, only if `exigir_registro_agente_carga = 1` (the Secretaría de Economía registry is still a bill: [Cámara de Diputados initiative](http://sil.gobernacion.gob.mx/Archivos/Documentos/2026/11/asun_5190871_20261109_1794418474.pdf)) |
+| Ambos | the transporter chooses per bid | A1 + A2, or B1 |
+| empty | bid refused | — |
+
+B2: before `En Transito`, a Model B bid has `subcontratista_nombre` and `subcontratista_rfc`. On Reseller trips the same checks run on the transporter that sells to the Reseller. A Reseller that runs a trip with its own vehicles is outside this app's bid flow (Question 7).
+
+### 11.3 Carta Porte record **[CHANGE v5]**
+
+The Carta Porte record is **evidence the platform keeps**; the platform never stamps anything.
+
+| Fieldname | Type | Notes |
+|---|---|---|
+| `modalidad` | Select `Generada/Subcontratista`, RO | from `Viaje.modelo_transportista` |
+| `rfc_emisor` | Data, RO | Model A: the transporter's RFC; Model B: `subcontratista_rfc` |
+| `permiso_sict_tipo`, `permiso_sict_numero` | Data, RO | Model A |
+| `cfdi_flete_xml`, `cfdi_flete_uuid` | Attach, Data | **Marketplace, required**: the transporter's freight CFDI to the customer (with Carta Porte in Model A, without in Model B). Its receiver RFC must equal the customer's `tax_id`. |
+| `cp_xml`, `cp_pdf`, `uuid_cfdi` | Attach, Attach, Data | Model B: the subcontractor's CFDI with Carta Porte (XML required) |
+| `estado_cp` | Select `Pendiente/Completa`, RO | `Completa` = the required uploads present and their RFCs match |
+
+Rules:
+- **Model A:** the app may pre-fill the Carta Porte data under the transporter's RFC to help it, but does not stamp it.
+- **Model B:** pre-filling under the transporter's RFC is refused ("El transportista opera como Agente de Carga: cargue la Carta Porte del subcontratista").
+- **Marketplace, from the customer's side:** the customer downloads the transporter's CFDI from Mis Viajes.
+- **Reseller:** the transporter's CFDI is addressed to the Reseller (receiver RFC = the Reseller Company's RFC) and matches the Purchase Invoice; the Reseller's own Sales Invoice is its CFDI to the customer, stamped by its PAC outside this app. When the Reseller subcontracts the whole move it invoices without Carta Porte.
+- **Gate:** Viaje → `En Transito` requires `estado_cp = Completa`.
+
+### 11.4 Example: Yarco Logistic
+
+| Trip | `tier` | Operating model | Yarco's CFDI | Carta Porte | Platform documents |
+|---|---|---|---|---|---|
+| VIA-…-001 | Marketplace | A (own Tortón) | income with Carta Porte, Yarco → customer | Yarco's | tracking SO; commission invoice to Yarco (tier rate on the tarifa + IVA) |
+| VIA-…-002 | Marketplace | B (subcontracted) | income without Carta Porte (`78141501`), Yarco → customer | the subcontractor's, uploaded by Yarco | same |
+| VIA-…-003 | Reseller = Yarco's Company | B (Yarco hires a carrier) | Yarco's Sales Invoice to the customer, row Y-V3; carrier's invoice to Yarco = Purchase Invoice, row Y-C2 | the carrier's | PO + SO on acceptance; no per-trip commission |
+
+---
+
+---
+
+## 12. WhatsApp channel (enfa-kapso) **[v6, PROPOSED in this app]**
+
+Project: [`rogerboy38/enfa-kapso`](https://github.com/rogerboy38/enfa-kapso) @ `ee4f038` (three Kapso workflows: `enfa-inbound-router`, `enfa-carrier-bid`, `enfa-carrier-award`; Meta templates `enfa_nueva_carga`, `enfa_adjudicacion`, `enfa_cotizacion_no_adjudicada`). It was read against `main` `27d29a8`; this section aligns it with v6.
+
+### 12.1 API this app must expose (`enfa_marketplace/api/whatsapp.py`, PROPOSED; none exists yet)
+
+| Endpoint | Caller | Contract (v6) |
+|---|---|---|
+| `identify_contact(telefono)` | router | match `custom_whatsapp` on Customer / Supplier; returns role and party; never returns other parties |
+| `cotizar_y_crear_viaje(...)` | customer | creates Cotizacion Flete + Viaje through the existing server code; returns the estimate **labelled as an estimate** |
+| `listar_cotizaciones(viaje)` | customer | returns `precio_cliente` per bid **only**; never `tarifa`, `comision_estimada` or carrier names beyond what the portal shows (Rule 7) |
+| `aceptar_cotizacion(cotizacion)` | customer | **must call `CotizacionTransportista.aceptar()`**, never reimplement it, so the lock, the model branch and the documents are identical to the portal |
+| `estado_viaje(viaje)` | customer, carrier | status + dates |
+| `registrar_cotizacion(viaje, tarifa, vehiculo, tarifa_incluye_iva)` | carrier | stores `tarifa` **net**: if `tarifa_incluye_iva = 1`, divide by 1.16 (from `porcentaje_iva_informativo`) before saving; validates the vehicle owner |
+| `datos_carga(viaje)` | carrier (awarded only) | server-formatted pickup data |
+| `mis_vehiculos()` | carrier | vehicles where `custom_transportista` = the carrier |
+| `baja_notificaciones()` | carrier | sets `custom_whatsapp_opt_out = 1` |
+
+Fields needed (2.7): `custom_whatsapp` (Data, unique) on Customer and Supplier; `custom_whatsapp_opt_out` (Check) on Supplier; plus a bid deadline on Viaje (12.2).
+
+### 12.2 Corrections for enfa-kapso
+
+| # | Item in enfa-kapso | Correction |
+|---|---|---|
+| K1 | README: "`precio_estimado` does not exist — the number is `precio_sugerido`" | true on `main` `27d29a8`, **not** on `feat/v5-marketplace`: `Viaje.precio_estimado` exists (server-side). Quote `precio_sugerido` / `precio_estimado` to the customer only as an **estimate**. On Marketplace the final price is the accepted bid's `precio_cliente` (= `tarifa`); on Reseller it is the Reseller's price (4.4). |
+| K2 | Template `enfa_nueva_carga` {{7}} "Cotizaciones cierran" filled from `Viaje.fecha_cierre` | **Wrong field.** `fecha_cierre` is read-only and set when the trip reaches `Cerrado` (P1-3). The bid deadline needs a new field, e.g. `Viaje.fecha_limite_cotizacion` (Datetime, PROPOSED). Do not submit the template until it exists. |
+| K3 | Auth: one shared `X-API-Key` | use a dedicated API user with a role limited to these endpoints, plus a request signature (HMAC of the body with a timestamp) checked server-side; rotate the key |
+| K4 | Customer messages | must never include the carrier's `tarifa` or the commission (Rule 7), in either model |
+| K5 | `aceptar_cotizacion` | 12.1: call `aceptar()`; reply with its return value (the Marketplace price note) or nothing |
+| K6 | Reseller bids | carrier messages must not mention a platform fee when `comision_para_tarifa` returns `modelo = Reseller` |
+
+Checklist status from the owner (2026-12-14): workflows v2 "built, needs 3 checks"; Meta templates "ready to submit after `fecha_cierre`". With K2, the second item waits for `fecha_limite_cotizacion`, not `fecha_cierre`.
+
+---
+
+## 13. Accountant and legal sign-off (gate for PROD)
+
+- [ ] The model per Company: who is Marketplace and who is Reseller; existing non-platform Companies (v5 "Tenant") are set to Reseller by an admin after the patch (the patch defaults every Company to Marketplace, as requested).
+- [ ] Marketplace: commission CFDI template, SAT code, invoicing moment; the tracking SO is acceptable (v5 Question 3).
+- [ ] Reseller: each Company's Factura de Venta / Factura de Compra rows, templates and accounts, signed by its accountant; Reseller Carta Porte and SICT duties (0.3, 11).
+- [ ] 18-J return covers Marketplace trips only (10.1).
+- [ ] `cobro_por_plataforma` stays 0 (10.2).
+- [ ] Agent (Model B) invoice classification for the 4 % retention (v5 Question 5).
+- [ ] Data loaded: regimes, person types, operating models, permits, CURP/CLABE, WhatsApp numbers.
+
+## 14. Patches and tests
+
+### 14.1 Patches (post_model_sync, idempotent)
+
+Carried from v5: `v1_1.rol_operaciones`, `v1_1.default_umbral_aviso_precio` and the v5 patches. New in v6:
+
+`v1_2.modelo_negocio_por_empresa`:
+1. syncs the fixtures first (fixtures normally sync after patches), so `Company.custom_modelo_negocio` exists;
+2. sets every Company with no valid model to Marketplace;
+3. trips without an accepted bid take their Company's model;
+4. accepted trips with `tier = Tenant` become Reseller (they already have the Company's own SO); when their Company is Marketplace they are listed in one Error Log entry for review.
+
+### 14.2 Tests (F8)
+
+Run on a clean Frappe/ERPNext **v16** bench (Python 3.14), `bench --site test.local run-tests --app enfa_marketplace`, 2026-12-14: **36 tests, all pass** (4 in `test_cotizacion_flete.py`, 32 in `tests/`).
+
+| Module | Cases |
+|---|---|
+| `test_cotizacion_flete.py` | 4.3 reference vector; risk bounds; day override. Now declares `IGNORE_TEST_RECORD_DEPENDENCIES` so it does not need ERPNext auto test records (they fail without the payments app). |
+| `tests/test_plataforma_v5.py` | fee tiers; tier per Company; Marketplace acceptance (tracking SO + commission invoice, totals); Party Link once; third-party SO cannot be invoiced; price note; tracking, delivery, invoice submit and close; cancellation; consolidated trips; 18-J report; customer portal without `tarifa`; portal acceptance (no PO on Marketplace; PO + SO on Reseller); PO re-creation staff-only and Reseller-only; CF → Viaje copies price and cost. Now creates a Tipo de Unidad when the site has none. |
+| `tests/test_modelo_negocio_v6.py` | field and default; tier follows the Company and is fixed at acceptance; Reseller PO + SO net with the right rates; Reseller price without estimate uses the unit margin; margin alert only on the timeline; portal never shows `tarifa` in either model; carrier sees no fee on Reseller; matrix validations; resolver specificity, priority and model filter; Reseller SI and PI take the matrix; no rule → `custom_revision_fiscal = 1`; Marketplace commission uses its rule and `comision_enfa`; fallback to the Configuracion Plataforma template; only System Manager changes `comision_enfa` |
+
+Still PROPOSED from v5 14: Carta Porte tests (11 is not built), patch idempotence tests, CI workflow on PRs to `main`.
+
+## 15. Questions for the team (v6 review)
+
+1. Tenancy: one site per Reseller Company, or a shared site (9.5)?
+2. Existing non-platform Companies: confirm they move to Reseller after the patch (13).
+3. Marketplace tracking SO in the trip's Company, or Viaje-only tracking (v5 Question 3)?
+4. How does a Reseller pay the platform: subscription, monthly commission, or both (`modalidad_cobro_tenant`)? The monthly billing job is not built.
+5. Reseller documents on acceptance are drafts. Should the SO / PO be submitted on acceptance, or by staff?
+6. Rename `custom_tipo_factura` value `Flete Tenant` → `Flete Reseller`?
+7. A Reseller running a trip with its own trucks: in scope of this app, or outside the bid flow?
+8. enfa-kapso: approve K1–K6 and the new `fecha_limite_cotizacion` field (12.2).
+9. Still open from v3.1: P1-4, D6.
+
+---
+
+## Appendix: sources consulted (2026-12-13/14)
+
+- [SAT, declaración informativa por plataformas tecnológicas](https://www.sat.gob.mx/declaracion/41038/presenta-tu-declaracion-informativa) and [LIVA 18-J provisions](http://omawww.sat.gob.mx/plataformastecnologicas/Paginas/PlataformasTecnologicas_Intermediacion/documentos/DisposicionesFiscales_intermediacion.pdf): reporting and IVA display duties of an intermediation platform.
+- [LISR art. 113-A](https://wwwmat.sat.gob.mx/articulo/05058/articulo-113-a), [Siempre al Día, plataformas 2026](https://siemprealdia.co/mexico/fiscal/regimen-fiscal-de-plataformas-digitales/), [RSM, Paquete Económico 2026](https://rsmmx.mx/docs/RSM-Mexico-Paquete-Economico-2026.pdf): retentions if the platform collects payment.
+- [LIVA art. 1o-A](https://www.sat.gob.mx/articulo/18243/articulo-1-a), [RLIVA art. 3](https://www.hacienda.gob.mx/LASHCP/MarcoJuridico/MarcoJuridicoGlobal/Reglamentos/26_reg_liva.pdf), [LISR art. 113-J](https://www.sat.gob.mx/articulo/59511/articulo-113-j), [CROL on RESICO PM](https://ayuda.crol.mx/portal/es/kb/articles/retenci%C3%B3n-del-1-25-de-isr-en-el-r%C3%A9gimen-simplificado-de-confianza-resico-6-12-2023): freight retentions in the Reseller matrix.
+- [SAT Carta Porte FAQ](http://omawww.sat.gob.mx/tramitesyservicios/Paginas/documentos/Preguntas_frecuentes_CartaPorte.pdf) and [SAT autotransporte instructions 3.0](http://omawww.sat.gob.mx/tramitesyservicios/Paginas/documentos/Instructivo_ComplementoCartaPorte_Autotransporte_3.0.pdf): Carta Porte by operating model; code 78141501.
+- [OCL Cargo on intermediaries](https://oclcargo.com/blog/intermediario-3pl-cfdi-carta-porte-retencion): industry view (not official).
+- [Cámara de Diputados initiative, November 2026](http://sil.gobernacion.gob.mx/Archivos/Documentos/2026/11/asun_5190871_20261109_1794418474.pdf): proposed freight-agent registry (a bill).
+- [enfa-kapso repository](https://github.com/rogerboy38/enfa-kapso) @ `ee4f038`.
+
+These are references for the review, not tax or legal advice. The accountant's sign-off (13) decides.
