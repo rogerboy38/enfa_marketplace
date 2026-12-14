@@ -16,6 +16,9 @@ def after_install():
 	ensure_carrier_supplier_group()
 	ensure_item_servicio_flete()
 	ensure_configuracion_plataforma()
+	from enfa_marketplace.patches.v1_1 import rol_operaciones
+
+	rol_operaciones.execute()
 
 
 def ensure_carrier_supplier_group():

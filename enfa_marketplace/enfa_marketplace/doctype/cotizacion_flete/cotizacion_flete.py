@@ -135,6 +135,8 @@ class CotizacionFlete(Document):
 				"tipo_de_unidad": self.tipo_de_unidad,
 				"carga": self.carga,
 				"cotizacion_flete": self.name,
+				"precio_cotizado": self.precio_sugerido,
+				"costo_cotizado": self.costo_total,
 			}
 		).insert()
 		self.db_set("viaje", viaje.name)

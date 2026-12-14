@@ -18,7 +18,9 @@ from enfa_marketplace.enfa_marketplace.report.informativa_plataformas_18_j impor
 PREFIJO = "_Test ENFA v5"
 
 
-class TestPlataformaV5(unittest.TestCase):
+class BaseV5(unittest.TestCase):
+	"""Shared records and helpers; no tests of its own."""
+
 	def setUp(self):
 		frappe.set_user("Administrator")
 		frappe.db.savepoint("test_v5")
@@ -79,6 +81,8 @@ class TestPlataformaV5(unittest.TestCase):
 		doc.save()
 		return doc
 
+
+class TestPlataformaV5(BaseV5):
 	# commission tiers
 
 	def test_tramo_por_numero_de_transportistas(self):
@@ -226,3 +230,91 @@ class TestPlataformaV5(unittest.TestCase):
 		self.assertEqual(len(filas), 1)
 		self.assertEqual((filas[0].viajes, flt(filas[0].total_tarifa), filas[0].rfc), (1, 15000, "TST010110AAA"))
 		self.assertIn("Domicilio", filas[0].faltantes)
+
+
+class TestRevisionBunny(BaseV5):
+	"""Bunny review 2026-12-14: no carrier tarifa on the customer portal, no Purchase Order from a customer click,
+	precio_cotizado / costo_cotizado on the Viaje."""
+
+	def usuario(self, email, roles, cliente=None):
+		user = frappe.get_doc(
+			{"doctype": "User", "email": email, "first_name": "Test v5", "send_welcome_email": 0,
+			 "user_type": "Website User" if cliente else "System User", "roles": [{"role": r} for r in roles]}
+		).insert(ignore_permissions=True)
+		if cliente:
+			customer = frappe.get_doc("Customer", cliente)
+			customer.append("portal_users", {"user": user.name})
+			customer.save()
+		return user.name
+
+	def como_tenant(self):
+		"""Make the test site's company a Tenant by pointing the platform at another (fake) company."""
+		frappe.db.set_single_value("Configuracion Plataforma", "company_plataforma", "_Test Otra Plataforma")
+		frappe.clear_cache(doctype="Configuracion Plataforma")
+
+	def test_portal_cliente_sin_tarifa(self):
+		from enfa_marketplace.portal import viajes_del_cliente
+
+		viaje = self.crear_viaje()
+		self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		self.ofertar(viaje.name, self.t2, self.v2, 21000)
+		datos = viajes_del_cliente(self.cliente)
+		ofertas = [c for v in datos for c in v.cotizaciones]
+		self.assertEqual(len(ofertas), 2)
+		for row in datos + ofertas:
+			self.assertNotIn("tarifa", row)
+			self.assertNotIn("comision_estimada", row)
+			self.assertNotIn("comision_monto", row)
+		self.assertEqual(sorted(flt(c.precio_cliente) for c in ofertas), [20000, 21000])
+
+	def aceptar_desde_portal(self):
+		from enfa_marketplace.portal import aceptar_cotizacion
+
+		usuario = self.usuario("test.v5.cliente@enfa.test", ["Customer"], cliente=self.cliente)
+		viaje = self.crear_viaje()
+		cot = self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		frappe.set_user(usuario)
+		try:
+			aceptar_cotizacion(cot.name)
+		finally:
+			frappe.set_user("Administrator")
+		return frappe.get_doc("Viaje", viaje.name), usuario
+
+	def test_aceptar_desde_portal_no_crea_po_marketplace(self):
+		viaje, _ = self.aceptar_desde_portal()
+		self.assertEqual(viaje.status, "Asignado")
+		self.assertFalse(frappe.db.exists("Purchase Order", {"custom_viaje": viaje.name}))
+
+	def test_aceptar_desde_portal_no_crea_po_tenant(self):
+		self.como_tenant()
+		viaje, _ = self.aceptar_desde_portal()
+		self.assertEqual(viaje.tier, "Tenant")
+		self.assertFalse(frappe.db.exists("Purchase Order", {"custom_viaje": viaje.name}))
+		self.assertFalse(viaje.factura_comision)
+
+	def test_orden_compra_solo_staff(self):
+		self.como_tenant()
+		viaje, cliente_usuario = self.aceptar_desde_portal()
+		frappe.set_user(cliente_usuario)
+		self.assertRaises(frappe.PermissionError, viaje.crear_orden_compra)
+		frappe.set_user(self.usuario("test.v5.ops@enfa.test", ["Operaciones"]))
+		po = frappe.get_doc("Purchase Order", viaje.crear_orden_compra())
+		frappe.set_user("Administrator")
+		self.assertEqual((po.docstatus, po.supplier, flt(po.grand_total)), (0, self.t1, 20000))
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "purchase_order"), po.name)
+		self.assertRaises(frappe.ValidationError, frappe.get_doc("Viaje", viaje.name).crear_orden_compra)
+
+	def test_orden_compra_nunca_en_marketplace(self):
+		viaje, _, _ = self.viaje_aceptado()
+		self.assertRaises(frappe.ValidationError, viaje.crear_orden_compra)
+
+	def test_crear_viaje_copia_precio_y_costo(self):
+		from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.test_cotizacion_flete import _doc
+
+		cf = _doc(cliente=self.cliente, origen="Saltillo, Coah.", destino="Monterrey, NL",
+		          tipo_de_unidad=frappe.db.get_value("Tipo de Unidad", {"activo": 1}), tarifas_manuales=1).insert()
+		cf.crear_viaje()
+		viaje = frappe.get_doc("Viaje", cf.viaje)
+		self.assertTrue(flt(cf.precio_sugerido) > 0)
+		self.assertEqual(flt(viaje.precio_cotizado), flt(cf.precio_sugerido))
+		self.assertEqual(flt(viaje.costo_cotizado), flt(cf.costo_total))

@@ -2,7 +2,8 @@
 
 Free tier (Marketplace): a submitted tracking Sales Order (third-party, never invoiced by the platform, net) and
 a draft commission Sales Invoice to the transporter. No Purchase Order: the platform never buys freight (Rule 6).
-Tenant tier (Paid): the Tenant's own net Sales Order (8.5); the Model B Purchase Order comes with the Tenant matrix.
+Tenant tier (Paid): the Tenant's own net Sales Order (8.5). The Purchase Order (Model B, subcontracted freight) is
+never created by an acceptance: only a staff user with the Operaciones role creates it (crear_orden_compra).
 """
 
 import frappe
@@ -10,6 +11,8 @@ from frappe import _
 from frappe.utils import getdate, today
 
 from enfa_marketplace import comisiones
+
+ROL_OPERACIONES = "Operaciones"
 
 
 def item_servicio_flete():
@@ -63,6 +66,41 @@ def crear_orden_venta(viaje, cotizacion, terceros):
 	if terceros:
 		so.submit()
 	return so.name
+
+
+def crear_orden_compra(viaje):
+	"""Staff only (Operaciones / System Manager): draft net Purchase Order to the carrier of a Tenant-tier trip.
+	Free-tier trips never get one (Rule 6: the platform does not buy freight)."""
+	frappe.only_for([ROL_OPERACIONES, "System Manager"])
+	if viaje.tier != comisiones.TIER_TENANT:
+		frappe.throw(_("Viaje Marketplace: la plataforma no compra flete; no se crea Orden de Compra."))
+	if not viaje.cotizacion_aceptada or viaje.status in ("Abierto", "Cancelado"):
+		frappe.throw(_("El viaje necesita una cotización aceptada y no estar cancelado."))
+	if viaje.purchase_order and frappe.db.get_value("Purchase Order", viaje.purchase_order, "docstatus") != 2:
+		frappe.throw(_("El viaje ya tiene la Orden de Compra {0}.").format(viaje.purchase_order))
+	fecha = max(getdate(viaje.fecha), getdate(today()))
+	po = frappe.get_doc(
+		{
+			"doctype": "Purchase Order",
+			"supplier": viaje.transportista,
+			"company": viaje.company,
+			"transaction_date": today(),
+			"schedule_date": fecha,
+			"currency": viaje.moneda,
+			"custom_viaje": viaje.name,
+			"items": [
+				{
+					"item_code": item_servicio_flete(),
+					"qty": 1,
+					"rate": viaje.tarifa,
+					"schedule_date": fecha,
+					"description": _("Flete subcontratado {0}: {1} → {2}").format(viaje.name, viaje.origen, viaje.destino),
+				}
+			],
+		}
+	).insert()  # the staff user's own permissions apply
+	viaje.db_set("purchase_order", po.name)
+	return po.name
 
 
 def validar_orden_de_terceros(doc, method=None):

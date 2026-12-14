@@ -30,7 +30,7 @@
 		{% endif %}
 
 		{% if v.cotizacion_aceptada and v.es_propio %}
-		<p class="mb-2">{{ _("Precio del transportista") }}: <b>{{ dinero(v.precio_cliente, v.moneda) }}</b>
+		<p class="mb-2">{{ _("Precio") }}: <b>{{ dinero(v.precio_cliente, v.moneda) }}</b>
 			· {{ _("IVA") }} {{ v.tasa_iva | round(2) }} %: {{ dinero(v.precio_iva, v.moneda) }}
 			· {{ _("Total") }}: <b>{{ dinero(v.precio_total, v.moneda) }}</b>
 			<br><small class="text-muted">{{ _("El transportista le factura el flete directamente y usted le paga a él.") }}
@@ -43,12 +43,12 @@
 		{% if v.cotizaciones %}
 		<div class="table-responsive">
 		<table class="table table-sm">
-			<thead><tr><th>{{ _("Transportista") }}</th><th>{{ _("Tarifa") }}</th><th>{{ _("IVA") }}</th><th>{{ _("Total") }}</th><th>{{ _("Observaciones") }}</th><th></th></tr></thead>
+			<thead><tr><th>{{ _("Transportista") }}</th><th>{{ _("Precio") }}</th><th>{{ _("IVA") }}</th><th>{{ _("Total") }}</th><th>{{ _("Observaciones") }}</th><th></th></tr></thead>
 			<tbody>
 			{% for c in v.cotizaciones %}
 			<tr>
 				<td>{{ (nombres.get(c.transportista) or c.transportista) | e }}</td>
-				<td>{{ dinero(c.tarifa, c.moneda) }}</td>
+				<td>{{ dinero(c.precio_cliente, c.moneda) }}</td>
 				<td>{{ dinero(c.iva, c.moneda) }}</td>
 				<td><b>{{ dinero(c.total, c.moneda) }}</b></td>
 				<td>{{ (c.observaciones or "") | e }}</td>

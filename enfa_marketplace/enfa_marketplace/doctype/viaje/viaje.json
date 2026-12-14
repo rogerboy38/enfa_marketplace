@@ -27,6 +27,8 @@
   "fuente_estimado",
   "section_asignacion",
   "cotizacion_flete",
+  "precio_cotizado",
+  "costo_cotizado",
   "cotizacion_aceptada",
   "tarifa",
   "moneda",
@@ -199,6 +201,22 @@
    "no_copy": 1,
    "options": "Cotizacion Flete",
    "read_only": 1
+  },
+  {
+   "fieldname": "precio_cotizado",
+   "fieldtype": "Currency",
+   "label": "Precio Cotizado",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "precio_sugerido de la Cotizacion Flete que creó el viaje (línea base de rentabilidad)."
+  },
+  {
+   "fieldname": "costo_cotizado",
+   "fieldtype": "Currency",
+   "label": "Costo Cotizado",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "costo_total de la Cotizacion Flete que creó el viaje."
   },
   {
    "fieldname": "cotizacion_aceptada",
@@ -386,7 +404,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-14 18:00:00.000000",
+ "modified": "2026-12-14 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

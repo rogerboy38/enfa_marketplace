@@ -131,15 +131,16 @@ def viajes_del_cliente(cliente):
 		v.update({f"precio_{k}": val for k, val in con_iva(v.precio_cliente, tasa).items()})
 		v.cotizaciones = []
 		if v.es_propio:
-			# the customer sees each bid's tarifa, IVA and total; never the platform commission
+			# the customer sees each offer's final price (precio_cliente), its IVA and total; never the carrier's
+			# tarifa field or the platform commission (Bunny review 2026-12-14)
 			v.cotizaciones = frappe.get_all(
 				"Cotizacion Transportista",
 				filters={"viaje": v.name, "status": ["in", ["Enviada", "Aceptada"]]},
-				fields=["name", "transportista", "vehiculo", "tarifa", "moneda", "status", "observaciones"],
-				order_by="tarifa asc",
+				fields=["name", "transportista", "precio_cliente", "moneda", "status", "observaciones"],
+				order_by="precio_cliente asc",
 			)
 			for c in v.cotizaciones:
-				c.update(con_iva(c.tarifa, tasa))
+				c.update(con_iva(c.precio_cliente, tasa))
 	return viajes
 
 

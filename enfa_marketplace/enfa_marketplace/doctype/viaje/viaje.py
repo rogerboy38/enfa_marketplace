@@ -77,6 +77,12 @@ class Viaje(Document):
 		if not self.fecha_cierre:
 			self.fecha_cierre = today()
 
+	@frappe.whitelist()
+	def crear_orden_compra(self):
+		from enfa_marketplace.ordenes import crear_orden_compra
+
+		return crear_orden_compra(self)
+
 	def set_precio_estimado(self):
 		"""Server-side estimate (never the value shown in the browser): distance + Cotizacion Flete engine."""
 		from enfa_marketplace.estimacion import calcular_estimado
