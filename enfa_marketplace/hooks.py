@@ -296,6 +296,9 @@ standard_portal_menu_items = [
 ]
 
 doc_events = {
+	"Sales Order": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_plantilla_viaje",
+	},
 	"Sales Invoice": {
 		"before_validate": "enfa_marketplace.impuestos.aplicar_plantilla_viaje",
 	},
