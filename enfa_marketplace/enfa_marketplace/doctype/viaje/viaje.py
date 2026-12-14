@@ -22,7 +22,9 @@ class Viaje(Document):
 			self.company = (
 				None if frappe.flags.in_web_form else frappe.defaults.get_user_default("Company")
 			) or comisiones.company_plataforma()
-		self.tier = comisiones.tier_de_company(self.company)
+		# tier = the business model of the trip's Company (Spec v6 2.5); fixed once a bid is accepted
+		if self.is_new() or not self.cotizacion_aceptada:
+			self.tier = comisiones.tier_de_company(self.company)
 
 	def validate(self):
 		self.validate_ruta()

@@ -284,6 +284,12 @@ fixtures = [
 					"Customer-custom_regimen_fiscal",
 					"Company-custom_regimen_fiscal",
 					"Company-custom_tipo_tenant",
+					"Company-custom_modelo_negocio",
+					"Purchase Invoice-custom_viaje",
+					"Sales Invoice-custom_regla_fiscal",
+					"Sales Invoice-custom_revision_fiscal",
+					"Purchase Invoice-custom_regla_fiscal",
+					"Purchase Invoice-custom_revision_fiscal",
 				],
 			]
 		],
@@ -317,5 +323,11 @@ doc_events = {
 	},
 	"Delivery Note": {
 		"validate": "enfa_marketplace.ordenes.validar_orden_de_terceros",
+	},
+	"Purchase Order": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos_compra",
+	},
+	"Purchase Invoice": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos_compra",
 	},
 }

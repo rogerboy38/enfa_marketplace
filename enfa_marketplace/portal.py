@@ -70,12 +70,15 @@ def aceptar_cotizacion(cotizacion):
 
 
 @frappe.whitelist()
-def comision_para_tarifa(tarifa):
-	"""Carrier portal: the platform fee on a bid at the current commission tier (shown before bidding)."""
-	require_party("Supplier")
-	porcentaje = comisiones.porcentaje_comision_vigente()
+def comision_para_tarifa(tarifa, viaje=None):
+	"""Carrier portal: the platform fee on a bid (shown before bidding). Reseller trips carry no platform fee: the
+	carrier sells the freight to the trip's Company and invoices it the tarifa."""
+	transportista = require_party("Supplier")
+	if viaje and frappe.db.get_value("Viaje", viaje, "tier") == comisiones.TIER_RESELLER:
+		return {"modelo": comisiones.MODELO_RESELLER, "porcentaje": 0, "comision": 0, "neto": flt(tarifa)}
+	porcentaje = comisiones.porcentaje_comision_viaje(viaje, transportista) if viaje else comisiones.porcentaje_comision_vigente()
 	comision = comisiones.monto_comision(tarifa, porcentaje)
-	return {"porcentaje": porcentaje, "comision": comision, "neto": flt(tarifa) - comision}
+	return {"modelo": comisiones.MODELO_MARKETPLACE, "porcentaje": porcentaje, "comision": comision, "neto": flt(tarifa) - comision}
 
 
 # carrier-driven tracking steps; Cerrado and Cancelado stay with ENFA / the desk

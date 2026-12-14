@@ -48,15 +48,21 @@ class CotizacionTransportista(Document):
 			frappe.throw(_("Solo se puede cotizar un viaje en estado Abierto."))
 
 	def calcular_precio_cliente(self):
-		"""v5: the platform adds no markup; the customer pays the transporter's tarifa. On a Marketplace trip the
-		transporter also sees the platform fee at the current commission tier."""
+		"""precio_cliente by the business model of the trip's Company (Spec v6 4.4):
+		Marketplace: no markup, the customer pays the transporter's tarifa; the transporter also sees the
+		platform fee at the current commission tier.
+		Reseller: the Company's own price: the trip's accepted, submitted Cotizacion Flete, else the trip's
+		precio_estimado, else tarifa / (1 - unit margin). No platform fee on the trip."""
+		viaje = frappe.db.get_value(
+			"Viaje", self.viaje, ["tier", "cotizacion_flete", "precio_estimado", "tipo_de_unidad"], as_dict=True
+		) or frappe._dict()
+		if viaje.tier == comisiones.TIER_RESELLER:
+			self.precio_cliente = precio_reseller(viaje, self.tarifa)
+			self.comision_estimada = 0
+			return
 		self.precio_cliente = flt(self.tarifa)
-		tier = frappe.db.get_value("Viaje", self.viaje, "tier")
-		self.comision_estimada = (
-			comisiones.monto_comision(self.tarifa, comisiones.porcentaje_comision_vigente())
-			if tier == comisiones.TIER_MARKETPLACE
-			else 0
-		)
+		porcentaje = comisiones.porcentaje_comision_viaje(self.viaje, self.transportista)
+		self.comision_estimada = comisiones.monto_comision(self.tarifa, porcentaje)
 
 	def aviso_precio(self, precio_estimado):
 		"""Price guard (4.4): informational note when the bid is well above the estimate; never blocks."""
@@ -81,7 +87,14 @@ class CotizacionTransportista(Document):
 		if frappe.db.get_value(self.doctype, self.name, "status", for_update=True) != "Enviada":
 			frappe.throw(_("Solo se puede aceptar una cotización en estado Enviada."))
 
-		self.db_set("status", "Aceptada")
+		# the trip's business model is fixed here: re-read it from the Company (it may have changed since the trip
+		# was opened), then recompute the price of record under the lock
+		tier = comisiones.tier_de_company(viaje.company)
+		if viaje.tier != tier:
+			viaje.tier = tier
+			viaje.db_set("tier", tier)
+		self.calcular_precio_cliente()
+		self.db_set({"status": "Aceptada", "precio_cliente": self.precio_cliente, "comision_estimada": self.comision_estimada})
 		otras = frappe.get_all(
 			"Cotizacion Transportista",
 			filters={"viaje": self.viaje, "status": "Enviada", "name": ["!=", self.name]},
@@ -92,15 +105,47 @@ class CotizacionTransportista(Document):
 
 		viaje.cotizacion_aceptada = self.name
 		viaje.status = "Asignado"
-		viaje.precio_cliente = flt(self.tarifa)
+		viaje.precio_cliente = flt(self.precio_cliente)
 		modelo = frappe.db.get_value("Supplier", self.transportista, "custom_modelo_operacion")
 		viaje.modelo_transportista = modelo if modelo in ("Transportista Propio", "Agente de Carga") else None
-		if comisiones.tier_de_company(viaje.company) == comisiones.TIER_MARKETPLACE:
+		if viaje.tier == comisiones.TIER_MARKETPLACE:
 			# commission snapshot at acceptance (8.1 step 3): later tier changes never touch this trip
-			viaje.comision_porcentaje = comisiones.porcentaje_comision_vigente()
+			viaje.comision_porcentaje = comisiones.porcentaje_comision_viaje(viaje.name, self.transportista)
 			viaje.comision_monto = comisiones.monto_comision(self.tarifa, viaje.comision_porcentaje)
 		viaje.flags.ignore_permissions = True
 		viaje.flags.via_aceptar = True
 		viaje.save()
 		crear_ordenes(viaje, self)
+		if viaje.tier == comisiones.TIER_RESELLER:
+			self.alerta_margen(viaje)
+			return None  # the customer never sees how the carrier's tarifa compares (Spec v6 6.4)
 		return self.aviso_precio(viaje.precio_estimado)
+
+	def alerta_margen(self, viaje):
+		"""Reseller margin guard (Spec v6 4.4): zero or negative margin is recorded on the Viaje timeline for staff;
+		never shown to the customer and never blocks."""
+		margen = flt(self.precio_cliente) - flt(self.tarifa)
+		if margen <= 0:
+			viaje.add_comment(
+				"Comment",
+				_("Alerta de margen: la tarifa del transportista ({0}) es mayor o igual al precio al cliente ({1}).").format(
+					frappe.format_value(self.tarifa, {"fieldtype": "Currency"}),
+					frappe.format_value(self.precio_cliente, {"fieldtype": "Currency"}),
+				),
+			)
+		return margen
+
+
+def precio_reseller(viaje, tarifa):
+	"""Reseller price priority (Spec v6 4.4): accepted Cotizacion Flete > precio_estimado > tarifa / (1 - margin)."""
+	if viaje.cotizacion_flete:
+		flete = frappe.db.get_value(
+			"Cotizacion Flete", viaje.cotizacion_flete, ["precio_sugerido", "estado", "docstatus"], as_dict=True
+		)
+		if flete and flete.docstatus == 1 and flete.estado == "Aceptada" and flt(flete.precio_sugerido) > 0:
+			return flt(flete.precio_sugerido)
+	if flt(viaje.precio_estimado) > 0:
+		return flt(viaje.precio_estimado)
+	margen = flt(frappe.db.get_value("Tipo de Unidad", viaje.tipo_de_unidad, "margen_default")) if viaje.tipo_de_unidad else 0
+	margen = margen if 0 <= margen < 100 else 0
+	return round(flt(tarifa) / (1 - margen / 100), 2)

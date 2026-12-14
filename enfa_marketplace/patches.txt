@@ -15,3 +15,4 @@ enfa_marketplace.patches.v1_1.retirar_plantilla_autotransporte
 enfa_marketplace.patches.v1_1.v5_desmontar_reventa
 enfa_marketplace.patches.v1_1.default_umbral_aviso_precio
 enfa_marketplace.patches.v1_1.rol_operaciones
+enfa_marketplace.patches.v1_2.modelo_negocio_por_empresa

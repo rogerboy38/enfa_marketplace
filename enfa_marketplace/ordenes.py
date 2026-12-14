@@ -1,9 +1,11 @@
-"""ERPNext documents created when a carrier's bid is accepted (Spec v5, 8).
+"""ERPNext documents created when a carrier's bid is accepted (Spec v6, 8). The branch is the business model of the
+trip's Company (Company.custom_modelo_negocio, mirrored in Viaje.tier):
 
-Free tier (Marketplace): a submitted tracking Sales Order (third-party, never invoiced by the platform, net) and
-a draft commission Sales Invoice to the transporter. No Purchase Order: the platform never buys freight (Rule 6).
-Tenant tier (Paid): the Tenant's own net Sales Order (8.5). The Purchase Order (Model B, subcontracted freight) is
-never created by an acceptance: only a staff user with the Operaciones role creates it (crear_orden_compra).
+Marketplace: a submitted tracking Sales Order (third-party, never invoiced by the platform, net) and a draft
+commission Sales Invoice to the transporter. No Purchase Order: the platform never buys freight (Rule 6).
+Reseller: the Company buys and resells the freight: a draft net Purchase Order to the transporter (rate = tarifa)
+and a draft net Sales Order to the customer (rate = precio_cliente, the reseller's price). No commission invoice.
+Taxes go on the invoices only, from the Company's ENFA Tax Matrix (9).
 """
 
 import frappe
@@ -24,18 +26,38 @@ def item_servicio_flete():
 
 def crear_ordenes(viaje, cotizacion):
 	"""Acceptance can come from a customer's portal user, so every document skips permission checks:
-	flags.ignore_permissions also reaches ERPNext's party lookup in set_missing_values."""
+	flags.ignore_permissions also reaches ERPNext's party lookup in set_missing_values. ERPNext v16 additionally
+	checks Item read permission inside get_item_details regardless of flags, so the documents are built as
+	Administrator (the permission check already happened in aceptar()); the accepting user is recorded on the
+	Viaje timeline."""
+	usuario = frappe.session.user
+	if usuario == "Administrator":
+		return _crear_ordenes(viaje, cotizacion)
+	frappe.set_user("Administrator")
+	try:
+		return _crear_ordenes(viaje, cotizacion)
+	finally:
+		frappe.set_user(usuario)
+		viaje.add_comment("Info", _("Cotización {0} aceptada por {1}.").format(cotizacion.name, usuario))
+
+
+def _crear_ordenes(viaje, cotizacion):
 	if viaje.tier == comisiones.TIER_MARKETPLACE:
 		so = crear_orden_venta(viaje, cotizacion, terceros=True)
 		viaje.db_set({"sales_order": so, "factura_comision": comisiones.crear_factura_comision(viaje)})
 	else:
-		viaje.db_set("sales_order", crear_orden_venta(viaje, cotizacion, terceros=False))
+		viaje.db_set(
+			{
+				"sales_order": crear_orden_venta(viaje, cotizacion, terceros=False),
+				"purchase_order": _insertar_orden_compra(viaje, ignore_permissions=True),
+			}
+		)
 	return viaje.sales_order
 
 
 def crear_orden_venta(viaje, cotizacion, terceros):
-	"""Net Sales Order for the trip at the accepted tarifa (= precio_cliente). terceros=1: Free-tier tracking
-	order, submitted at once and closed with the trip; terceros=0: the Tenant's draft order."""
+	"""Net Sales Order for the trip. terceros=1 (Marketplace): tracking order at the accepted tarifa, submitted at
+	once and closed with the trip. terceros=0 (Reseller): the Company's draft order at precio_cliente."""
 	fecha = max(getdate(viaje.fecha), getdate(today()))
 	so = frappe.get_doc(
 		{
@@ -69,15 +91,22 @@ def crear_orden_venta(viaje, cotizacion, terceros):
 
 
 def crear_orden_compra(viaje):
-	"""Staff only (Operaciones / System Manager): draft net Purchase Order to the carrier of a Tenant-tier trip.
-	Free-tier trips never get one (Rule 6: the platform does not buy freight)."""
+	"""Staff only (Operaciones / System Manager): re-create the draft net Purchase Order of a Reseller trip, e.g.
+	after the one made at acceptance was cancelled. Marketplace trips never get one (Rule 6)."""
 	frappe.only_for([ROL_OPERACIONES, "System Manager"])
-	if viaje.tier != comisiones.TIER_TENANT:
+	if viaje.tier != comisiones.TIER_RESELLER:
 		frappe.throw(_("Viaje Marketplace: la plataforma no compra flete; no se crea Orden de Compra."))
 	if not viaje.cotizacion_aceptada or viaje.status in ("Abierto", "Cancelado"):
 		frappe.throw(_("El viaje necesita una cotización aceptada y no estar cancelado."))
 	if viaje.purchase_order and frappe.db.get_value("Purchase Order", viaje.purchase_order, "docstatus") != 2:
 		frappe.throw(_("El viaje ya tiene la Orden de Compra {0}.").format(viaje.purchase_order))
+	po = _insertar_orden_compra(viaje, ignore_permissions=False)  # the staff user's own permissions apply
+	viaje.db_set("purchase_order", po)
+	return po
+
+
+def _insertar_orden_compra(viaje, ignore_permissions):
+	"""Draft net Purchase Order, the trip's Company → the transporter, at the accepted tarifa."""
 	fecha = max(getdate(viaje.fecha), getdate(today()))
 	po = frappe.get_doc(
 		{
@@ -94,12 +123,19 @@ def crear_orden_compra(viaje):
 					"qty": 1,
 					"rate": viaje.tarifa,
 					"schedule_date": fecha,
-					"description": _("Flete subcontratado {0}: {1} → {2}").format(viaje.name, viaje.origen, viaje.destino),
+					"description": _("Flete {0}: {1} → {2} ({3}) · {4}").format(
+						viaje.name, viaje.origen, viaje.destino, viaje.fecha, viaje.tipo_de_unidad or ""
+					),
 				}
 			],
 		}
-	).insert()  # the staff user's own permissions apply
-	viaje.db_set("purchase_order", po.name)
+	)
+	if ignore_permissions:
+		# acceptance can come from the customer's portal user; flags.ignore_permissions also reaches the
+		# supplier lookup in set_missing_values
+		po.flags.ignore_permissions = True
+		po.set_missing_values()
+	po.insert(ignore_permissions=ignore_permissions)
 	return po.name
 
 

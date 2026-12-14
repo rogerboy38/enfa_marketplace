@@ -3,12 +3,13 @@
 
 frappe.ui.form.on("Viaje", {
 	refresh(frm) {
-		// Purchase Orders are staff-only and Tenant-tier only (the platform never buys Marketplace freight)
+		// Reseller trips get their Purchase Order at acceptance; staff can re-create it if it was cancelled.
+		// Marketplace trips never get one (the platform never buys Marketplace freight).
 		const staff = frappe.user.has_role("Operaciones") || frappe.user.has_role("System Manager");
 		if (
 			staff &&
 			!frm.is_new() &&
-			frm.doc.tier === "Tenant" &&
+			frm.doc.tier === "Reseller" &&
 			frm.doc.cotizacion_aceptada &&
 			!frm.doc.purchase_order &&
 			!["Abierto", "Cancelado"].includes(frm.doc.status)

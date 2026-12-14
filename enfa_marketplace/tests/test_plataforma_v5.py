@@ -29,6 +29,7 @@ class BaseV5(unittest.TestCase):
 		self.cliente = self.crear_cliente(f"{PREFIJO} Cliente")
 		self.t1, self.v1 = self.crear_transportista("1", "Company")
 		self.t2, self.v2 = self.crear_transportista("2", "Individual")
+		self.unidad = self.asegurar_unidad()
 
 	def tearDown(self):
 		frappe.db.rollback(save_point="test_v5")
@@ -36,6 +37,15 @@ class BaseV5(unittest.TestCase):
 		frappe.clear_cache(doctype="Configuracion Plataforma")
 
 	# helpers
+
+	def asegurar_unidad(self):
+		"""A fresh site has no Tipo de Unidad: create one (rolled back with the savepoint)."""
+		existente = frappe.db.get_value("Tipo de Unidad", {"activo": 1})
+		if existente:
+			return existente
+		return frappe.get_doc(
+			{"doctype": "Tipo de Unidad", "tipo_de_unidad": f"{PREFIJO} Unidad", "activo": 1, "margen_default": 25}
+		).insert().name
 
 	def crear_cliente(self, nombre):
 		return frappe.get_doc(
@@ -108,8 +118,11 @@ class TestPlataformaV5(BaseV5):
 	# tier
 
 	def test_tier_por_empresa(self):
+		# v6: the tier is the Company's business model (default Marketplace)
 		self.assertEqual(self.crear_viaje().tier, comisiones.TIER_MARKETPLACE)
-		self.assertEqual(comisiones.tier_de_company("Otra Empresa Tenant"), comisiones.TIER_TENANT)
+		self.assertEqual(comisiones.tier_de_company("Empresa que no existe"), comisiones.TIER_MARKETPLACE)
+		frappe.db.set_value("Company", self.company, "custom_modelo_negocio", comisiones.MODELO_RESELLER)
+		self.assertEqual(self.crear_viaje().tier, comisiones.TIER_RESELLER)
 
 	# Free-tier acceptance
 
@@ -247,10 +260,9 @@ class TestRevisionBunny(BaseV5):
 			customer.save()
 		return user.name
 
-	def como_tenant(self):
-		"""Make the test site's company a Tenant by pointing the platform at another (fake) company."""
-		frappe.db.set_single_value("Configuracion Plataforma", "company_plataforma", "_Test Otra Plataforma")
-		frappe.clear_cache(doctype="Configuracion Plataforma")
+	def como_reseller(self):
+		"""v6: make the test site's company a Reseller (Company.custom_modelo_negocio)."""
+		frappe.db.set_value("Company", self.company, "custom_modelo_negocio", comisiones.MODELO_RESELLER)
 
 	def test_portal_cliente_sin_tarifa(self):
 		from enfa_marketplace.portal import viajes_del_cliente
@@ -285,16 +297,23 @@ class TestRevisionBunny(BaseV5):
 		self.assertEqual(viaje.status, "Asignado")
 		self.assertFalse(frappe.db.exists("Purchase Order", {"custom_viaje": viaje.name}))
 
-	def test_aceptar_desde_portal_no_crea_po_tenant(self):
-		self.como_tenant()
+	def test_aceptar_desde_portal_reseller_crea_po_y_so(self):
+		# v6 (owner instruction 2026-12-14): a Reseller acceptance creates the real PO + SO, even from the portal
+		self.como_reseller()
 		viaje, _ = self.aceptar_desde_portal()
-		self.assertEqual(viaje.tier, "Tenant")
-		self.assertFalse(frappe.db.exists("Purchase Order", {"custom_viaje": viaje.name}))
+		self.assertEqual(viaje.tier, comisiones.TIER_RESELLER)
+		self.assertTrue(viaje.purchase_order)
+		self.assertEqual(frappe.db.get_value("Purchase Order", viaje.purchase_order, "docstatus"), 0)
 		self.assertFalse(viaje.factura_comision)
 
 	def test_orden_compra_solo_staff(self):
-		self.como_tenant()
+		self.como_reseller()
 		viaje, cliente_usuario = self.aceptar_desde_portal()
+		# re-creating the PO (after the acceptance one is gone) is staff only
+		po_aceptacion = viaje.purchase_order
+		frappe.db.set_value("Viaje", viaje.name, "purchase_order", None)
+		frappe.delete_doc("Purchase Order", po_aceptacion)
+		viaje = frappe.get_doc("Viaje", viaje.name)
 		frappe.set_user(cliente_usuario)
 		self.assertRaises(frappe.PermissionError, viaje.crear_orden_compra)
 		frappe.set_user(self.usuario("test.v5.ops@enfa.test", ["Operaciones"]))

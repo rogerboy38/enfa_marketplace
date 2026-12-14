@@ -90,11 +90,11 @@
   {
    "fieldname": "tier",
    "fieldtype": "Select",
-   "label": "Tier",
-   "options": "Marketplace\nTenant",
+   "label": "Modelo de Negocio (Tier)",
+   "options": "Marketplace\nReseller",
    "read_only": 1,
    "in_standard_filter": 1,
-   "description": "Marketplace (Free) = Viaje de la empresa plataforma; Tenant (Paid) = Viaje de otra empresa. Se calcula de la empresa."
+   "description": "Modelo de negocio de la empresa del viaje (Company.custom_modelo_negocio). Marketplace: el transportista factura el flete al cliente y la plataforma solo cobra comisión. Reseller: la empresa compra el flete (Orden de Compra) y lo revende (Orden de Venta). Se fija al aceptar una cotización."
   },
   {
    "fieldname": "column_break_estado",
@@ -378,7 +378,7 @@
    "no_copy": 1,
    "options": "Purchase Order",
    "read_only": 1,
-   "description": "Solo tier Tenant, modelo Agente de Carga. Siempre vacío en el tier Marketplace."
+   "description": "Solo modelo Reseller: la Orden de Compra de la empresa al transportista, creada al aceptar. Siempre vacío en Marketplace."
   }
  ],
  "index_web_pages_for_search": 1,
@@ -404,7 +404,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-14 20:00:00.000000",
+ "modified": "2026-12-14 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

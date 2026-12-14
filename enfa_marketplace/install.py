@@ -19,6 +19,10 @@ def after_install():
 	from enfa_marketplace.patches.v1_1 import rol_operaciones
 
 	rol_operaciones.execute()
+	from enfa_marketplace.patches.v1_1 import default_umbral_aviso_precio
+
+	# patches are marked done on a fresh install without running: seed the Single default here too
+	default_umbral_aviso_precio.execute()
 
 
 def ensure_carrier_supplier_group():

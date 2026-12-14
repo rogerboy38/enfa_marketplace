@@ -1,16 +1,23 @@
-"""Platform fee (Spec v5, 2.10 and 8): tier of a trip, commission tiers, the transporter's billing Customer,
-the commission Sales Invoice and the trip-status side effects (submit / delete the invoice, close the SO).
+"""Platform fee (Spec v6, 2.10 and 8): business model of a trip, commission tiers, the transporter's billing
+Customer, the commission Sales Invoice and the trip-status side effects (submit / delete the invoice, close the SO).
 
-Free tier (Marketplace) = a Viaje of Configuracion Plataforma.company_plataforma. The transporter is the merchant
-of the freight; the platform only books its commission (Rule 6). Rates are DATA in Configuracion Plataforma.
+The business model is per Company (Company.custom_modelo_negocio, Spec v6 0.4):
+- Marketplace: the transporter is the merchant of the freight; the platform only books its commission (Rule 6).
+- Reseller: the trip's Company buys the freight from the transporter (Purchase Order) and resells it to the
+  customer (Sales Order); no platform commission on the trip.
+Viaje.tier mirrors the model of Viaje.company. Rates are DATA in Configuracion Plataforma.
 """
 
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, today
 
-TIER_MARKETPLACE = "Marketplace"
-TIER_TENANT = "Tenant"
+MODELO_MARKETPLACE = "Marketplace"
+MODELO_RESELLER = "Reseller"
+MODELOS_NEGOCIO = (MODELO_MARKETPLACE, MODELO_RESELLER)
+# Viaje.tier carries the business model of its Company (Spec v6 2.5)
+TIER_MARKETPLACE = MODELO_MARKETPLACE
+TIER_RESELLER = MODELO_RESELLER
 TIPO_FACTURA_COMISION = "Comision Plataforma"
 
 
@@ -22,8 +29,14 @@ def company_plataforma():
 	return config().company_plataforma or frappe.db.get_single_value("Global Defaults", "default_company")
 
 
+def modelo_negocio(company):
+	"""Company.custom_modelo_negocio; empty or unknown = Marketplace (the field's default)."""
+	valor = frappe.db.get_value("Company", company, "custom_modelo_negocio") if company else None
+	return valor if valor in MODELOS_NEGOCIO else MODELO_MARKETPLACE
+
+
 def tier_de_company(company):
-	return TIER_MARKETPLACE if company and company == company_plataforma() else TIER_TENANT
+	return modelo_negocio(company)
 
 
 def transportistas_activos(grupo=None):
@@ -43,6 +56,21 @@ def porcentaje_por_tramo(cfg, activos):
 def porcentaje_comision_vigente():
 	cfg = config()
 	return porcentaje_por_tramo(cfg, transportistas_activos(cfg.grupo_transportistas))
+
+
+def porcentaje_comision_viaje(viaje, transportista=None):
+	"""Fee % for a Marketplace trip (Spec v6 8.4): the trip Company's "Factura de Comision" rule in the ENFA Tax
+	Matrix when it sets comision_enfa, else the current tier of Configuracion Plataforma."""
+	from enfa_marketplace import impuestos
+
+	company = frappe.db.get_value("Viaje", viaje, "company") if viaje else None
+	if company:
+		regla = impuestos.resolver_regla(
+			company, "Factura de Comision", impuestos.llaves_de_viaje(viaje, transportista=transportista)
+		)
+		if regla and flt(regla.comision_enfa) > 0:
+			return flt(regla.comision_enfa)
+	return porcentaje_comision_vigente()
 
 
 def monto_comision(tarifa, porcentaje):

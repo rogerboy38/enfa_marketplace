@@ -44,7 +44,7 @@
    "label": "Empresa Plataforma",
    "options": "Company",
    "reqd": 1,
-   "description": "ENFA/Kordinia: emite las facturas de comisión y suscripción. Sus Viajes son del tier Marketplace (Free); los Viajes de cualquier otra empresa son tier Tenant (Paid)."
+   "description": "ENFA/Kordinia: emite las facturas de comisión y suscripción. El modelo de negocio de cada empresa (Marketplace o Reseller) está en Company.custom_modelo_negocio y define el tier de sus Viajes."
   },
   {
    "fieldname": "grupo_transportistas",
@@ -189,7 +189,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-14 18:00:00.000000",
+ "modified": "2026-12-14 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Configuracion Plataforma",
