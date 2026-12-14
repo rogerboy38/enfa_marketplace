@@ -264,6 +264,34 @@ class TestRevisionBunny(BaseV5):
 		"""v6: make the test site's company a Reseller (Company.custom_modelo_negocio)."""
 		frappe.db.set_value("Company", self.company, "custom_modelo_negocio", comisiones.MODELO_RESELLER)
 
+	def aceptar_conservando_sesion(self):
+		"""Accept from the portal inside a simulated web session; return the trip and the session after it."""
+		from enfa_marketplace.portal import aceptar_cotizacion
+
+		usuario = self.usuario("test.v5.sesion@enfa.test", ["Customer"], cliente=self.cliente)
+		viaje = self.crear_viaje()
+		cot = self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		frappe.set_user(usuario)
+		frappe.local.session.sid = "sid-de-prueba"
+		frappe.local.session.data = frappe._dict(marca="sesion-del-cliente")
+		try:
+			aceptar_cotizacion(cot.name)
+			sesion = (frappe.session.user, frappe.local.session.sid, frappe.local.session.data.get("marca"))
+		finally:
+			frappe.set_user("Administrator")
+		return frappe.get_doc("Viaje", viaje.name), usuario, sesion
+
+	def test_aceptar_portal_conserva_sesion_marketplace(self):
+		viaje, usuario, sesion = self.aceptar_conservando_sesion()
+		self.assertEqual(sesion, (usuario, "sid-de-prueba", "sesion-del-cliente"))  # set_user would log out
+		self.assertTrue(viaje.sales_order and viaje.factura_comision)
+
+	def test_aceptar_portal_conserva_sesion_reseller(self):
+		self.como_reseller()
+		viaje, usuario, sesion = self.aceptar_conservando_sesion()
+		self.assertEqual(sesion, (usuario, "sid-de-prueba", "sesion-del-cliente"))
+		self.assertTrue(viaje.sales_order and viaje.purchase_order)  # v6: Reseller acceptance creates both
+
 	def test_portal_cliente_sin_tarifa(self):
 		from enfa_marketplace.portal import viajes_del_cliente
 
@@ -330,9 +358,8 @@ class TestRevisionBunny(BaseV5):
 	def test_crear_viaje_copia_precio_y_costo(self):
 		from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.test_cotizacion_flete import _doc
 
-		unidad = frappe.get_doc({"doctype": "Tipo de Unidad", "tipo_de_unidad": f"{PREFIJO} Unidad", "activo": 1}).insert()
 		cf = _doc(cliente=self.cliente, origen="Saltillo, Coah.", destino="Monterrey, NL",
-		          tipo_de_unidad=unidad.name, tarifas_manuales=1).insert()
+		          tipo_de_unidad=self.unidad, tarifas_manuales=1).insert()
 		cf.crear_viaje()
 		viaje = frappe.get_doc("Viaje", cf.viaje)
 		self.assertTrue(flt(cf.precio_sugerido) > 0)
@@ -408,7 +435,7 @@ class TestAuditoria(BaseV5):
 			frappe.flags.in_web_form = True
 			try:
 				viaje = self.crear_viaje(origen="Origen Sin Cache", destino="Destino Sin Cache",
-				                         tipo_de_unidad=self.unidad(), status=None)
+				                         tipo_de_unidad=self.unidad_con_costos(), status=None)
 			finally:
 				frappe.flags.in_web_form = False
 		metodos = [c.args[0] for c in enqueue.call_args_list]
@@ -422,7 +449,7 @@ class TestAuditoria(BaseV5):
 		from enfa_marketplace import estimacion
 
 		frappe.cache.delete_keys("enfa_estimado:")
-		viaje = self.crear_viaje(origen="Origen Job", destino="Destino Job", tipo_de_unidad=self.unidad())
+		viaje = self.crear_viaje(origen="Origen Job", destino="Destino Job", tipo_de_unidad=self.unidad_con_costos())
 		ruta = frappe._dict(distancia_km=300, duracion_horas=5, casetas_api=0, incluye_casetas=False, fuente="Prueba")
 		with patch("enfa_marketplace.estimacion.estimar_ruta", return_value=ruta):
 			estimacion.estimar_viaje(viaje.name)
@@ -430,8 +457,8 @@ class TestAuditoria(BaseV5):
 		self.assertTrue(flt(doc.precio_estimado) > 0)
 		self.assertEqual((flt(doc.distancia_km), doc.fuente_estimado), (300, "Prueba"))
 
-	def unidad(self):
-		nombre = f"{PREFIJO} Unidad"
+	def unidad_con_costos(self):
+		nombre = f"{PREFIJO} Unidad con Costos"
 		if not frappe.db.exists("Tipo de Unidad", nombre):
 			frappe.get_doc({"doctype": "Tipo de Unidad", "tipo_de_unidad": nombre, "activo": 1,
 			                "precio_diesel": 25, "rendimiento_km_l": 2.5, "operador_dia": 800}).insert()

@@ -25,20 +25,13 @@ def item_servicio_flete():
 
 
 def crear_ordenes(viaje, cotizacion):
-	"""Acceptance can come from a customer's portal user, so every document skips permission checks:
-	flags.ignore_permissions also reaches ERPNext's party lookup in set_missing_values. ERPNext v16 additionally
-	checks Item read permission inside get_item_details regardless of flags, so the documents are built as
-	Administrator (the permission check already happened in aceptar()); the accepting user is recorded on the
-	Viaje timeline."""
-	usuario = frappe.session.user
-	if usuario == "Administrator":
-		return _crear_ordenes(viaje, cotizacion)
-	frappe.set_user("Administrator")
-	try:
-		return _crear_ordenes(viaje, cotizacion)
-	finally:
-		frappe.set_user(usuario)
-		viaje.add_comment("Info", _("Cotización {0} aceptada por {1}.").format(cotizacion.name, usuario))
+	"""Acceptance can come from a customer's portal user (the permission check already happened in aceptar()), so
+	every document skips permission checks: flags.ignore_permissions also reaches ERPNext's party lookup in
+	set_missing_values. Never frappe.set_user() here: inside a web request it replaces the session (sid and data)
+	and the customer is logged out on the next page. The accepting user is recorded on the Viaje timeline."""
+	resultado = _crear_ordenes(viaje, cotizacion)
+	viaje.add_comment("Info", _("Cotización {0} aceptada por {1}.").format(cotizacion.name, frappe.session.user))
+	return resultado
 
 
 def _crear_ordenes(viaje, cotizacion):
