@@ -1,0 +1,357 @@
+# Copyright (c) 2026, AMB WELLNESS and contributors
+# For license information, please see license.txt
+
+"""Spec v6 final build (instructions-26121327): bid deadline (fecha_limite_cotizacion), WhatsApp opt-out, the 12.1
+WhatsApp endpoints and the existing-Companies → Reseller patch. Every test rolls back its records."""
+
+import json
+import time
+from unittest.mock import patch
+
+import frappe
+import requests
+from frappe.utils import add_days, add_to_date, flt, get_datetime, now_datetime, today
+
+from enfa_marketplace import comisiones
+from enfa_marketplace.api import whatsapp
+from enfa_marketplace.tests.test_plataforma_v5 import PREFIJO, BaseV5
+
+TEL_CLIENTE = "+5215511110001"
+TEL_T1 = "+5215511110002"
+TEL_T2 = "+5215511110003"
+TEL_DESCONOCIDO = "+5215599999999"
+BOT = "enfa-whatsapp-bot@test.enfa"
+
+
+class BaseWhatsApp(BaseV5):
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Customer", self.cliente, "custom_whatsapp", TEL_CLIENTE)
+		frappe.db.set_value("Supplier", self.t1, "custom_whatsapp", TEL_T1)
+		frappe.db.set_value("Supplier", self.t2, "custom_whatsapp", TEL_T2)
+		if not frappe.db.exists("User", BOT):
+			frappe.get_doc(
+				{"doctype": "User", "email": BOT, "first_name": "Bot WhatsApp", "user_type": "System User",
+				 "send_welcome_email": 0, "roles": [{"role": whatsapp.ROL_BOT}]}
+			).insert(ignore_permissions=True)
+
+	def llamar(self, metodo, telefono=None, usuario=BOT, **cuerpo):
+		"""Call an endpoint as the bot user; returns (HTTP status, JSON body)."""
+		if telefono:
+			cuerpo["phone"] = telefono
+		frappe.set_user(usuario)
+		try:
+			resp = getattr(whatsapp, metodo)(**cuerpo)
+		finally:
+			frappe.set_user("Administrator")
+		return resp.status_code, json.loads(resp.get_data())
+
+	def ruta(self, km=300):
+		return frappe._dict(distancia_km=km, duracion_horas=km / 60, casetas_api=0, incluye_casetas=False,
+		                    fuente="OpenStreetMap (sin casetas)")
+
+	def unidad_con_costos(self):
+		nombre = f"{PREFIJO} Unidad con Costos"
+		if not frappe.db.exists("Tipo de Unidad", nombre):
+			frappe.get_doc({"doctype": "Tipo de Unidad", "tipo_de_unidad": nombre, "activo": 1,
+			                "precio_diesel": 25, "rendimiento_km_l": 2.5, "operador_dia": 800}).insert()
+		return nombre
+
+
+class TestFechaLimite(BaseWhatsApp):
+	def test_se_fija_al_abrir(self):
+		antes = now_datetime()
+		viaje = self.crear_viaje()
+		limite = get_datetime(viaje.fecha_limite_cotizacion)
+		self.assertTrue(add_to_date(antes, hours=24, seconds=-5) <= limite <= add_to_date(now_datetime(), hours=24))
+		borrador = self.crear_viaje(status="Borrador")
+		self.assertFalse(borrador.fecha_limite_cotizacion)
+		borrador.status = "Abierto"
+		borrador.save()
+		self.assertTrue(borrador.fecha_limite_cotizacion)
+		fijada = add_to_date(now_datetime(), hours=2)
+		self.assertEqual(get_datetime(self.crear_viaje(fecha_limite_cotizacion=fijada).fecha_limite_cotizacion), fijada)
+
+	def test_cero_horas_sin_limite(self):
+		frappe.db.set_single_value("Configuracion Plataforma", "horas_limite_cotizacion", 0)
+		frappe.clear_cache(doctype="Configuracion Plataforma")
+		self.assertFalse(self.crear_viaje().fecha_limite_cotizacion)
+
+	def test_no_se_cotiza_despues_del_limite(self):
+		viaje = self.crear_viaje()
+		previa = self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		frappe.db.set_value("Viaje", viaje.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), hours=-1))
+		self.assertRaises(frappe.ValidationError, self.ofertar, viaje.name, self.t2, self.v2, 19000)
+		previa.reload()
+		previa.tarifa = 18000
+		self.assertRaises(frappe.ValidationError, previa.save)
+		previa.reload()
+		previa.observaciones = "solo una nota"
+		previa.save()  # no price change: allowed
+		previa.aceptar()  # the customer still chooses after the deadline
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "Asignado")
+
+
+class TestFanout(BaseWhatsApp):
+	def test_opt_out_excluido(self):
+		viaje = self.crear_viaje()
+		frappe.db.set_value("Supplier", self.t2, "custom_whatsapp_opt_out", 1)
+		nombres = [d.name for d in whatsapp.destinatarios_nueva_carga(viaje)]
+		self.assertIn(self.t1, nombres)
+		self.assertNotIn(self.t2, nombres)
+
+	def test_parametros_plantilla(self):
+		viaje = self.crear_viaje(distancia_km=579.6, peso_kg=18000, carga="carga seca", tipo_de_unidad=self.unidad,
+		                         fecha="2026-12-20", fecha_limite_cotizacion="2026-12-18 17:30:00")
+		p = whatsapp.parametros_nueva_carga(viaje)
+		self.assertEqual(len(p), 7)
+		self.assertEqual(p[2:], ["580", self.unidad, "18 toneladas, carga seca", "20/12/2026", "18/12/2026 17:30"])
+
+	def test_sender_recibe_plantilla_y_variables(self):
+		viaje = self.crear_viaje()
+		llamadas = []
+		original = frappe.get_hooks
+
+		def hooks(nombre=None, *a, **kw):
+			return ["enfa_marketplace.tests.test_whatsapp_api.sender_prueba"] if nombre == "enfa_whatsapp_sender" else original(nombre, *a, **kw)
+
+		with patch("frappe.get_hooks", side_effect=hooks), patch(
+			"enfa_marketplace.tests.test_whatsapp_api.sender_prueba", side_effect=lambda **kw: llamadas.append(kw)
+		):
+			whatsapp.fanout_nueva_carga(viaje.name)
+			self.assertIn(self.t1, [c["destinatario"].name for c in llamadas])
+			c = llamadas[0]
+			self.assertEqual(c["plantilla"], "enfa_nueva_carga")
+			self.assertEqual(c["variables"]["fecha_limite_cotizacion"], c["parametros"][6])
+			self.assertTrue(0 < c["variables"]["segundos_para_cierre"] <= 24 * 3600)
+			llamadas.clear()
+			frappe.db.set_value("Viaje", viaje.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), hours=-1))
+			whatsapp.fanout_nueva_carga(viaje.name)  # past the deadline: nobody is invited
+			self.assertEqual(llamadas, [])
+
+
+def sender_prueba(**kw):
+	pass
+
+
+class TestAuth(BaseWhatsApp):
+	def test_solo_usuario_bot(self):
+		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE, usuario="Guest")[0], 403)
+		otro = frappe.get_doc({"doctype": "User", "email": "sin-rol@test.enfa", "first_name": "Sin Rol",
+		                       "send_welcome_email": 0}).insert(ignore_permissions=True)
+		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE, usuario=otro.name)[0], 403)
+		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE)[0], 200)
+
+	def test_firma_hmac(self):
+		cuerpo = b'{"phone":"+5215511110001"}'
+		ts = int(time.time())
+		import hashlib
+		import hmac
+
+		firma = hmac.new(b"s3creto", f"{ts}.".encode() + cuerpo, hashlib.sha256).hexdigest()
+		self.assertTrue(whatsapp.firma_valida("s3creto", str(ts), cuerpo, firma))
+		self.assertFalse(whatsapp.firma_valida("otro", str(ts), cuerpo, firma))
+		self.assertFalse(whatsapp.firma_valida("s3creto", str(ts), cuerpo + b" ", firma))
+		self.assertFalse(whatsapp.firma_valida("s3creto", str(ts - 301), cuerpo, firma, ahora=ts))
+		settings = frappe.get_single("ENFA Settings")
+		settings.whatsapp_secreto_firma = "s3creto"
+		settings.save()
+		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE)[0], 403)  # secret set, unsigned call
+
+	def test_telefono_solo_de_la_raiz(self):
+		# the agent's tool arguments cannot choose the caller
+		status, r = self.llamar("mis_vehiculos", TEL_DESCONOCIDO, input={"phone": TEL_T1})
+		self.assertEqual(r, {"error": "no_autorizado"})
+
+
+class TestIdentificar(BaseWhatsApp):
+	def test_roles(self):
+		self.assertEqual(self.llamar("identify_contact", TEL_DESCONOCIDO)[1], {"role": "unknown"})
+		viaje = self.crear_viaje()
+		r = self.llamar("identify_contact", TEL_CLIENTE)[1]
+		self.assertEqual((r["role"], r["cliente"]), ("customer", self.cliente))
+		self.assertTrue(any(v.startswith(viaje.name) for v in r["viajes_abiertos"]))
+		r = self.llamar("identify_contact", TEL_T1)[1]
+		self.assertEqual((r["role"], r["transportista"], r["whatsapp_opt_out"]), ("carrier", self.t1, False))
+		self.assertNotIn("cliente", r)
+		frappe.db.set_value("Customer", self.cliente, "custom_whatsapp", TEL_T1)
+		self.assertEqual(self.llamar("identify_contact", TEL_T1)[1]["role"], "both")
+
+	def test_variantes_de_numero(self):
+		# WhatsApp wa_id without the +, and Mexican numbers with or without the legacy 1
+		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE[1:])[1]["role"], "customer")
+		self.assertEqual(self.llamar("identify_contact", "+525511110001")[1]["role"], "customer")
+		self.assertEqual(self.llamar("identify_contact", "no es número")[1], {"role": "unknown"})
+
+
+class TestCliente(BaseWhatsApp):
+	def cotizar(self, **kw):
+		cuerpo = {"origen": "Querétaro, Qro.", "destino": "Monterrey, N.L.", "tipo_de_unidad": self.unidad_con_costos(),
+		          "fecha": add_days(today(), 5), "peso_kg": 18000, "carga": "carga seca"}
+		cuerpo.update(kw)
+		return self.llamar("cotizar_y_crear_viaje", TEL_CLIENTE, input=cuerpo)
+
+	def test_cotizar_y_crear_viaje(self):
+		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=self.ruta(580)):
+			status, r = self.cotizar()
+		self.assertEqual(status, 200, r)
+		self.assertTrue(r["ok"] and r["es_estimado"] and r["precio_sugerido"] > 0)
+		viaje = frappe.get_doc("Viaje", r["viaje"])
+		self.assertEqual((viaje.cliente, viaje.status, viaje.company), (self.cliente, "Abierto", comisiones.company_plataforma()))
+		self.assertEqual((flt(viaje.peso_kg), flt(viaje.precio_estimado)), (18000, r["precio_sugerido"]))
+		self.assertTrue(viaje.fecha_limite_cotizacion)
+		cf = frappe.get_doc("Cotizacion Flete", viaje.cotizacion_flete)
+		self.assertEqual((cf.docstatus, cf.estado, cf.viaje), (1, "Aceptada", viaje.name))
+		self.assertEqual(flt(viaje.precio_cotizado), flt(cf.precio_sugerido))
+
+	def test_errores_de_cotizacion(self):
+		antes = frappe.db.count("Cotizacion Flete")
+		r = self.cotizar(tipo_de_unidad="Nave espacial")[1]
+		self.assertEqual((r["error"], r["campo"]), ("falta_campo", "tipo_de_unidad"))
+		self.assertIn(self.unidad_con_costos(), r["opciones"])
+		self.assertEqual(self.cotizar(destino="querétaro, qro. ")[1], {"error": "origen_igual_destino"})
+		self.assertEqual(self.cotizar(fecha=add_days(today(), -1))[1], {"error": "fecha_pasada"})
+		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=None):
+			self.assertEqual(self.cotizar()[1], {"error": "ruta_no_encontrada"})
+		with patch("enfa_marketplace.estimacion.calcular_ruta", side_effect=requests.Timeout()):
+			self.assertEqual(self.cotizar()[1], {"error": "ruta_demorada"})
+		self.assertEqual(self.llamar("cotizar_y_crear_viaje", TEL_T1, input={})[1], {"error": "no_autorizado"})
+		self.assertEqual(frappe.db.count("Cotizacion Flete"), antes)
+
+	def test_listar_sin_tarifa_ni_comision(self):
+		viaje = self.crear_viaje()
+		self.assertEqual(self.llamar("listar_cotizaciones", TEL_CLIENTE, viaje=viaje.name)[1], {"error": "sin_cotizaciones"})
+		self.ofertar(viaje.name, self.t1, self.v1, 21000)
+		self.ofertar(viaje.name, self.t2, self.v2, 19000)
+		frappe.db.set_value("Viaje", self.viaje_aceptado(tarifa=1)[0].name, "rating", 0.8)  # t1 rated 4 stars
+		status, r = self.llamar("listar_cotizaciones", TEL_CLIENTE, input={"viaje": viaje.name, "limite": 3})
+		self.assertEqual((status, r["total_cotizaciones"]), (200, 2))
+		self.assertEqual([c["precio_cliente"] for c in r["cotizaciones"]], [19000, 21000])
+		self.assertEqual(r["cotizaciones"][1]["calificacion"], 4.0)
+		texto = json.dumps(r)
+		self.assertNotIn("tarifa", texto)
+		self.assertNotIn("comision", texto)
+		self.assertNotIn("whatsapp", texto)
+		otro = self.crear_cliente(f"{PREFIJO} Otro Cliente")
+		frappe.db.set_value("Customer", otro, "custom_whatsapp", TEL_DESCONOCIDO)
+		self.assertEqual(self.llamar("listar_cotizaciones", TEL_DESCONOCIDO, viaje=viaje.name)[1], {"error": "viaje_no_encontrado"})
+
+	def test_aceptar_llama_aceptar_e_idempotente(self):
+		viaje = self.crear_viaje()
+		gana = self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		pierde = self.ofertar(viaje.name, self.t2, self.v2, 21000)
+		with patch.object(
+			type(gana), "aceptar", autospec=True, side_effect=type(gana).aceptar
+		) as aceptar:
+			status, r = self.llamar("aceptar_cotizacion", TEL_CLIENTE, input={"viaje": viaje.name, "cotizacion": gana.name})
+			self.assertEqual(aceptar.call_count, 1)
+		self.assertEqual((status, r["ok"], r["precio_cliente"]), (200, True, 20000))
+		doc = frappe.get_doc("Viaje", viaje.name)
+		self.assertEqual((doc.status, doc.cotizacion_aceptada), ("Asignado", gana.name))
+		self.assertTrue(doc.sales_order and doc.factura_comision)
+		self.assertTrue(self.llamar("aceptar_cotizacion", TEL_CLIENTE, cotizacion=gana.name)[1]["ok"])  # again
+		self.assertEqual(
+			self.llamar("aceptar_cotizacion", TEL_CLIENTE, cotizacion=pierde.name)[1],
+			{"error": "viaje_no_adjudicable", "status": "Asignado"},
+		)
+		self.assertNotIn("tarifa", json.dumps(r))
+
+	def test_aceptar_de_otro_cliente(self):
+		viaje = self.crear_viaje()
+		cot = self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		otro = self.crear_cliente(f"{PREFIJO} Otro Cliente")
+		frappe.db.set_value("Customer", otro, "custom_whatsapp", TEL_DESCONOCIDO)
+		self.assertEqual(self.llamar("aceptar_cotizacion", TEL_DESCONOCIDO, cotizacion=cot.name)[1], {"error": "viaje_no_encontrado"})
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "Abierto")
+
+	def test_estado_viaje(self):
+		viaje = self.crear_viaje()
+		r = self.llamar("estado_viaje", TEL_CLIENTE, viaje=viaje.name)[1]
+		self.assertEqual((r["puede_ver"], r["status"], r["cotizaciones_cerradas"]), (True, "Abierto", False))
+		self.assertEqual(self.llamar("estado_viaje", TEL_T1, viaje=viaje.name)[1], {"puede_ver": False})
+		self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		self.assertTrue(self.llamar("estado_viaje", TEL_T1, viaje=viaje.name)[1]["puede_ver"])
+		self.assertEqual(self.llamar("estado_viaje", TEL_DESCONOCIDO, viaje=viaje.name)[1], {"puede_ver": False})
+		self.assertEqual(self.llamar("estado_viaje", TEL_CLIENTE, viaje="VIA-NO-EXISTE")[1], {"puede_ver": False})
+
+
+class TestTransportista(BaseWhatsApp):
+	def test_registrar_neto_y_actualizar(self):
+		viaje = self.crear_viaje()
+		status, r = self.llamar("registrar_cotizacion", TEL_T1, input={"viaje": viaje.name, "tarifa": 23200,
+		                                                               "vehiculo": self.v1, "tarifa_incluye_iva": True})
+		self.assertEqual(status, 200, r)
+		self.assertEqual((r["tarifa"], r["actualizada"], r["modelo"]), (20000, False, "Marketplace"))
+		self.assertIn("comision_estimada", r)
+		r2 = self.llamar("registrar_cotizacion", TEL_T1, input={"viaje": viaje.name, "tarifa": 19500, "vehiculo": self.v1})[1]
+		self.assertEqual((r2["cotizacion"], r2["tarifa"], r2["actualizada"]), (r["cotizacion"], 19500, True))
+		self.assertEqual(frappe.db.count("Cotizacion Transportista", {"viaje": viaje.name}), 1)
+
+	def test_registrar_errores(self):
+		viaje = self.crear_viaje()
+		cuerpo = {"viaje": viaje.name, "tarifa": 20000, "vehiculo": self.v2}
+		self.assertEqual(self.llamar("registrar_cotizacion", TEL_T1, input=cuerpo)[1], {"error": "vehiculo_ajeno"})
+		self.assertEqual(self.llamar("registrar_cotizacion", TEL_T1, input={**cuerpo, "vehiculo": self.v1, "tarifa": 0})[1],
+		                 {"error": "tarifa_invalida"})
+		self.assertEqual(self.llamar("registrar_cotizacion", TEL_T1, input={"tarifa": 1})[1],
+		                 {"error": "falta_campo", "campo": "viaje"})
+		frappe.db.set_value("Viaje", viaje.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), hours=-1))
+		self.assertEqual(self.llamar("registrar_cotizacion", TEL_T1, input={**cuerpo, "vehiculo": self.v1})[1]["error"],
+		                 "cotizaciones_cerradas")
+		asignado = self.viaje_aceptado()[0]
+		self.assertEqual(
+			self.llamar("registrar_cotizacion", TEL_T2, input={"viaje": asignado.name, "tarifa": 1, "vehiculo": self.v2})[1],
+			{"error": "viaje_no_abierto", "status": "Asignado"},
+		)
+		self.assertEqual(self.llamar("registrar_cotizacion", TEL_CLIENTE, input=cuerpo)[1], {"error": "no_autorizado"})
+
+	def test_reseller_sin_comision(self):
+		frappe.db.set_value("Company", self.company, "custom_modelo_negocio", comisiones.MODELO_RESELLER)
+		viaje = self.crear_viaje()
+		r = self.llamar("registrar_cotizacion", TEL_T1, input={"viaje": viaje.name, "tarifa": 20000, "vehiculo": self.v1})[1]
+		self.assertEqual(r["modelo"], "Reseller")
+		self.assertNotIn("comision_estimada", r)
+
+	def test_datos_carga_solo_ganador(self):
+		viaje, gana, pierde = self.viaje_aceptado()
+		status, r = self.llamar("datos_carga", TEL_T1, viaje=viaje.name, cotizacion=gana.name)
+		self.assertEqual((status, r["existe"]), (200, False))
+		self.assertIn(viaje.origen, r["mensaje"])
+		self.assertIn(viaje.name, r["mensaje"])
+		self.assertEqual(self.llamar("datos_carga", TEL_T2, viaje=viaje.name)[1], {"error": "no_autorizado"})
+		self.assertEqual(self.llamar("datos_carga", TEL_T1, viaje=viaje.name, cotizacion=pierde.name)[1], {"error": "no_autorizado"})
+
+	def test_mis_vehiculos(self):
+		r = self.llamar("mis_vehiculos", TEL_T1)[1]
+		self.assertEqual([v["value"] for v in r["vehiculos"]], [self.v1])
+		frappe.db.set_value("Vehicle", self.v2, "custom_transportista", self.t1)
+		self.assertEqual(self.llamar("mis_vehiculos", TEL_T2)[1], {"error": "sin_vehiculos"})
+
+	def test_baja_y_alta(self):
+		viaje = self.crear_viaje()
+		r = self.llamar("baja_notificaciones", TEL_T1, input={"motivo": "ya no cubro esa ruta"})[1]
+		self.assertEqual((r["supplier"], r["whatsapp_opt_out"]), (self.t1, True))
+		self.assertNotIn(self.t1, [d.name for d in whatsapp.destinatarios_nueva_carga(viaje)])
+		self.assertEqual(self.llamar("baja_notificaciones", TEL_T1, input={"supplier": self.t2})[1], {"error": "no_autorizado"})
+		self.assertFalse(self.llamar("baja_notificaciones", TEL_T1, input={"reactivar": True})[1]["whatsapp_opt_out"])
+		self.assertIn(self.t1, [d.name for d in whatsapp.destinatarios_nueva_carga(viaje)])
+
+
+class TestEmpresasExistentes(BaseWhatsApp):
+	def test_patch_mueve_empresas_no_plataforma_a_reseller(self):
+		from enfa_marketplace.patches.v1_2 import empresas_existentes_reseller
+
+		abierto = self.crear_viaje()
+		aceptado = self.viaje_aceptado()[0]
+		# treat the test site's only Company as an existing non-platform Company
+		with patch.object(comisiones, "company_plataforma", return_value="_Test Sin Plataforma"):
+			empresas_existentes_reseller.execute()
+		self.assertEqual(comisiones.modelo_negocio(self.company), comisiones.MODELO_RESELLER)
+		self.assertEqual(frappe.db.get_value("Viaje", abierto.name, "tier"), comisiones.TIER_RESELLER)
+		self.assertEqual(frappe.db.get_value("Viaje", aceptado.name, "tier"), comisiones.TIER_MARKETPLACE)
+
+	def test_patch_respeta_plataforma(self):
+		from enfa_marketplace.patches.v1_2 import empresas_existentes_reseller
+
+		empresas_existentes_reseller.execute()
+		self.assertEqual(comisiones.modelo_negocio(comisiones.company_plataforma()), comisiones.MODELO_MARKETPLACE)

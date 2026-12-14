@@ -12,6 +12,7 @@
   "column_break_plataforma",
   "momento_factura_comision",
   "cobro_por_plataforma",
+  "horas_limite_cotizacion",
   "section_comision",
   "porcentaje_comision",
   "column_break_comision",
@@ -73,6 +74,14 @@
    "default": "0",
    "read_only": 1,
    "description": "0 = el cliente paga directo al transportista. Activarlo obliga a retener (LIVA 18-J, LISR 113-A); fuera de alcance en v5."
+  },
+  {
+   "fieldname": "horas_limite_cotizacion",
+   "fieldtype": "Int",
+   "label": "Horas para Cotizar",
+   "default": "24",
+   "non_negative": 1,
+   "description": "Viaje.fecha_limite_cotizacion = hora en que el viaje se abre + estas horas. 0 = sin fecha límite."
   },
   {
    "fieldname": "section_comision",
@@ -188,7 +197,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-14 21:00:00.000000",
+ "modified": "2026-12-14 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Configuracion Plataforma",

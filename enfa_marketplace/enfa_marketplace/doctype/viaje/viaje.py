@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import today
+from frappe.utils import add_to_date, cint, get_datetime, now_datetime, today
 
 from enfa_marketplace import comisiones
 from enfa_marketplace.portal import require_party
@@ -25,6 +25,7 @@ class Viaje(Document):
 		# tier = the business model of the trip's Company (Spec v6 2.5); fixed once a bid is accepted
 		if self.is_new() or not self.cotizacion_aceptada:
 			self.tier = comisiones.tier_de_company(self.company)
+		self.set_fecha_limite_cotizacion()
 
 	def validate(self):
 		self.validate_ruta()
@@ -54,6 +55,22 @@ class Viaje(Document):
 			filters["name"] = self.sales_order or ""
 		for so in frappe.get_all("Sales Order", filters=filters, pluck="name"):
 			frappe.db.set_value("Sales Order", so, "custom_estado_viaje", self.status, update_modified=False)
+
+	def set_fecha_limite_cotizacion(self):
+		"""Bid deadline (Spec v6 K2): set when the trip opens for bids (a new Abierto trip, or Borrador → Abierto), to
+		now + Configuracion Plataforma.horas_limite_cotizacion. A value already set (staff) is kept; 0 hours = none."""
+		if self.status != "Abierto" or self.fecha_limite_cotizacion:
+			return
+		before = self.get_doc_before_save()
+		if before and before.status == "Abierto":
+			return
+		horas = cint(comisiones.config().horas_limite_cotizacion)
+		if horas > 0:
+			self.fecha_limite_cotizacion = add_to_date(now_datetime(), hours=horas)
+
+	def cotizaciones_cerradas(self):
+		"""True once the bid deadline has passed (no new bids, no tarifa changes)."""
+		return bool(self.fecha_limite_cotizacion) and get_datetime(self.fecha_limite_cotizacion) <= now_datetime()
 
 	def validate_ruta(self):
 		if self.origen and self.destino and self.origen.strip().casefold() == self.destino.strip().casefold():

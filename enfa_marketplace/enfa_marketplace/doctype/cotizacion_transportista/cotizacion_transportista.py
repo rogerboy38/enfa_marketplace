@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import flt, get_datetime, now_datetime
 
 from enfa_marketplace import comisiones
 from enfa_marketplace.ordenes import crear_ordenes
@@ -24,6 +24,7 @@ class CotizacionTransportista(Document):
 		self.validate_vehiculo()
 		if self.is_new():
 			self.validate_viaje_abierto()
+		self.validate_fecha_limite()
 		if self.status == "Enviada":
 			self.calcular_precio_cliente()
 
@@ -46,6 +47,23 @@ class CotizacionTransportista(Document):
 	def validate_viaje_abierto(self):
 		if frappe.db.get_value("Viaje", self.viaje, "status") != "Abierto":
 			frappe.throw(_("Solo se puede cotizar un viaje en estado Abierto."))
+
+	def validate_fecha_limite(self):
+		"""After the trip's bid deadline no new bids and no price or vehicle changes (Spec v6 K2). The customer can
+		still accept a bid already sent."""
+		if self.status != "Enviada":
+			return
+		before = self.get_doc_before_save()
+		if before and before.tarifa == self.tarifa and before.vehiculo == self.vehiculo:
+			return
+		limite = frappe.db.get_value("Viaje", self.viaje, "fecha_limite_cotizacion")
+		if limite and get_datetime(limite) <= now_datetime():
+			frappe.throw(
+				_("Las cotizaciones del viaje {0} cerraron el {1}.").format(
+					self.viaje, frappe.format_value(limite, {"fieldtype": "Datetime"})
+				),
+				title=_("Cotizaciones cerradas"),
+			)
 
 	def calcular_precio_cliente(self):
 		"""precio_cliente by the business model of the trip's Company (Spec v6 4.4):

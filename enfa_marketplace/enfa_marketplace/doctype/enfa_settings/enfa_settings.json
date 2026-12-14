@@ -13,7 +13,9 @@
   "costo_fijo_dia_default",
   "section_ordenes",
   "item_servicio_flete",
-  "umbral_aviso_precio"
+  "umbral_aviso_precio",
+  "section_whatsapp",
+  "whatsapp_secreto_firma"
  ],
  "fields": [
   {
@@ -64,12 +66,23 @@
    "fieldtype": "Percent",
    "label": "Umbral de Aviso de Precio",
    "description": "Al aceptar, si la tarifa supera el precio estimado en más de este %, el cliente ve un aviso informativo (no bloquea)."
+  },
+  {
+   "fieldname": "section_whatsapp",
+   "fieldtype": "Section Break",
+   "label": "WhatsApp (Kapso)"
+  },
+  {
+   "fieldname": "whatsapp_secreto_firma",
+   "fieldtype": "Password",
+   "label": "Secreto de Firma (HMAC)",
+   "description": "Si se captura, cada llamada a enfa_marketplace.api.whatsapp.* debe traer X-ENFA-Timestamp (segundos Unix) y X-ENFA-Signature = HMAC-SHA256 hex de \"<timestamp>.<cuerpo>\" con este secreto (Spec v6 K3). Vacío = solo autenticación por token del usuario API."
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-14 18:00:00.000000",
+ "modified": "2026-12-14 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

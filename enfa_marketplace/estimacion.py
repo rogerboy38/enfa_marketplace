@@ -90,10 +90,16 @@ def _ruta_osm(origen, destino):
 	)
 
 
-def estimar_ruta(origen, destino):
+def calcular_ruta(origen, destino):
+	"""Route from Google (with tolls) or, without a key, OpenStreetMap. None = route not found; network errors and
+	timeouts raise requests.RequestException (the WhatsApp channel tells them apart)."""
 	api_key = frappe.get_single("ENFA Settings").get_password("google_maps_api_key", raise_exception=False)
+	return _ruta_google(origen, destino, api_key) if api_key else _ruta_osm(origen, destino)
+
+
+def estimar_ruta(origen, destino):
 	try:
-		return _ruta_google(origen, destino, api_key) if api_key else _ruta_osm(origen, destino)
+		return calcular_ruta(origen, destino)
 	except requests.RequestException:
 		frappe.log_error(title="ENFA estimar_ruta", message=frappe.get_traceback())
 		return None

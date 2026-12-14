@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | Audience | VM3 agent (claude-sandbox), Bunny, cowork-1, QA Manager, accountant, enfa-kapso maintainers |
-| Status | **DRAFT for team review.** Sections 2.1–2.3, 4.1–4.3, 5 and 7 carry over the v3.1 contract approved on 2026-12-13. Everything marked **[v6]** is new. Code for 0.4 is on branch `feat/v5-marketplace` (see 6.4); it is not merged. |
+| Status | **APPROVED by the owner on 2026-12-14** (answers in 0.7). Sections 2.1–2.3, 4.1–4.3, 5 and 7 carry over the v3.1 contract approved on 2026-12-13. Everything marked **[v6]** is new. Code is on branch `feat/v5-marketplace` (see 6.4 and 0.7); it is not merged. |
 | Date | 2026-12-14 |
 | Baseline | `main` = `27d29a8`. Branch `feat/v5-marketplace`: Bunny's v5 commits `010334f`, `3f29903`, plus the v6 commit described in 6.4. WhatsApp project: `rogerboy38/enfa-kapso` @ `ee4f038` (Section 12). |
 | Replaces | Spec v5.0 draft (2026-12-13). v5 fixed the model by Company identity (the platform company is Free, any other company is a Tenant). **v6 makes the business model a setting on each Company:** Marketplace or Reseller. |
-| Gate | **No merge until the team approves this draft and the accountant signs off Section 13.** |
+| Gate | **No merge until Bunny's final review and the accountant's sign-off of Section 13.** Next: Test (Hostinger), then Production (AWS). |
 
 ## 0. What changed in v6.0
 
@@ -44,6 +44,24 @@ The owner's note calls Marketplace "Model A" and Reseller "Model B". Since v4.1 
 | 3 | `Viaje.tier` = Company's model (`Marketplace` / `Reseller`) | built; fixed once a bid is accepted (2.5) |
 | 4 | Portal never shows the carrier's `tarifa` to the customer; it shows `precio_cliente` (Marketplace = the bid, Reseller = the Company's price) | built in `3f29903`; v6 adds the Reseller price and a test that covers both models |
 | 5 | ENFA Tax Matrix resolved by the Company's model: Marketplace → commission invoice rules; Reseller → Sales Invoice and Purchase Invoice rules | built: new DocType ENFA Tax Matrix and resolver (9) |
+
+### 0.7 Owner's answers to Section 15 (2026-12-14) and the final build **[v6, BUILT]**
+
+| # | Question | Answer | Built |
+|---|---|---|---|
+| 1 | Tenancy | One site per Reseller Company in Production; a shared site is acceptable for Test | no code change (9.5) |
+| 2 | Existing non-platform Companies | Move to Reseller after the patch | patch `v1_2.empresas_existentes_reseller` (14.1): every Company except `company_plataforma` → Reseller; their trips without an accepted bid follow; it prints a migration report and adds an Info comment on each Company changed |
+| 3 | Marketplace tracking SO | Keep it, in the trip's Company | unchanged |
+| 4 | Reseller payment | Monthly subscription (`modalidad_cobro_tenant = Suscripcion`, already the default) | the billing job is **pending** |
+| 5 | Reseller documents on acceptance | Draft on acceptance; staff submits. The PO re-creation button is staff-only and Reseller-only | already so (`ordenes.crear_orden_compra`) |
+| 6 | Rename `Flete Tenant` → `Flete Reseller` | Yes, in a later patch | pending |
+| 7 | Reseller with own trucks | Outside the bid flow for now | no code |
+| 8 | enfa-kapso K1–K6 | Approved; add `Viaje.fecha_limite_cotizacion` | built (2.5, 12) |
+| 9 | P1-4 / D6 | Viaje is the trip of record. Load profiles later; ENFA Settings fallback for now | P1-4 closed (6.1); D6 unchanged |
+
+Final build: `Viaje.fecha_limite_cotizacion`; `Supplier.custom_whatsapp_opt_out`; the nine endpoints of 12.1 in `enfa_marketplace/api/whatsapp.py`; the fan-out sends `fecha_limite_cotizacion` as {{7}} of `enfa_nueva_carga`. `custom_whatsapp` on Customer and Supplier was already built (audit, `8f30284`).
+
+Consequence for the audit items on hold (instructions-26121325, items 2 and 6): `Cerrado` stays "delivered and closed" (P1-3). The bid deadline is `fecha_limite_cotizacion`, not a status: no `aceptar()` from `Cerrado` and no daily job that closes open trips.
 
 ### 0.5 Changed from v5 (carried decisions)
 
@@ -205,6 +223,7 @@ BUILT: `naming_series`, `cliente` (R), `fecha` (R), `status` (`Borrador/Abierto/
 
 | Fieldname | Change in v6 |
 |---|---|
+| `fecha_limite_cotizacion` | **[v6 final, BUILT]** Datetime, the bid deadline (K2). Set when the trip opens for bids (a new `Abierto` trip, or `Borrador` → `Abierto`) to now + `Configuracion Plataforma.horas_limite_cotizacion` (Int, default 24; 0 = no deadline). Staff may change it. After it passes: no new bids and no `tarifa` / `vehiculo` change on a sent bid (`Cotizacion Transportista.validate_fecha_limite`, portal and WhatsApp alike); the customer can still accept a bid already sent; the fan-out invites nobody. |
 | `tier` | Select **`Marketplace/Reseller`**, RO. Set in `before_validate` from `Company.custom_modelo_negocio` while the trip has no accepted bid. `aceptar()` re-reads it under the row lock. After acceptance it **never changes**, even if the Company switches model; the trip finishes under the model it was accepted with. |
 | `precio_cliente` | Marketplace = `tarifa`; Reseller = the Company's price (4.4) |
 | `purchase_order` | Reseller only; created on acceptance. Always empty on Marketplace trips. |
@@ -231,7 +250,7 @@ PROPOSED (unchanged from v4.1/v5): `modelo_operacion`, `subcontratista_nombre`, 
 | Company | `custom_regimen_fiscal`, `custom_tipo_tenant` | Select | `custom_tipo_tenant` is now descriptive only; the matrix keys on `modelo_negocio` and `modelo_transportista` instead | BUILT |
 | Customer, Supplier | `custom_regimen_fiscal` | Select (2.8) | matrix keys | BUILT |
 | Supplier | `custom_modelo_operacion`, `custom_curp`, `custom_clabe`, `custom_cliente_comision` | | (11, 10.1, 8.3) | BUILT |
-| Supplier, Customer | `custom_whatsapp`, Supplier `custom_whatsapp_opt_out` | Data (unique), Check | **[v6]** WhatsApp identity and opt-out (12) | PROPOSED |
+| Supplier, Customer | `custom_whatsapp`, Supplier `custom_whatsapp_opt_out` | Data (unique, E.164 with +), Check | **[v6]** WhatsApp identity and opt-out (12); the fan-out excludes opted-out carriers | BUILT |
 | Sales Order | `custom_viaje`, `custom_orden_de_terceros`, `custom_estado_viaje` | | | BUILT |
 | Sales Invoice | `custom_viaje`, `custom_tipo_factura` | | | BUILT |
 | Purchase Order | `custom_viaje` | Link Viaje | | BUILT |
@@ -451,7 +470,7 @@ Example (accepted CF 25,000.00, tarifa 20,000.00): PO 20,000.00 net to the trans
 | P1-1 | `Viaje.company` required | BUILT (`010334f`) |
 | P1-2 | `precio_cotizado`, `costo_cotizado` | BUILT (`3f29903`) |
 | P1-3 | `Cerrado` + `fecha_cierre` | BUILT |
-| P1-4 | Viaje vs VSD Fleet MS as trip of record | Open |
+| P1-4 | Viaje vs VSD Fleet MS as trip of record | **Closed (2026-12-14): Viaje is the trip of record** |
 
 ### 6.2 P2
 
@@ -698,15 +717,21 @@ Rules:
 
 ---
 
-## 12. WhatsApp channel (enfa-kapso) **[v6, PROPOSED in this app]**
+## 12. WhatsApp channel (enfa-kapso) **[v6, BUILT in this app]**
 
 Project: [`rogerboy38/enfa-kapso`](https://github.com/rogerboy38/enfa-kapso) @ `ee4f038` (three Kapso workflows: `enfa-inbound-router`, `enfa-carrier-bid`, `enfa-carrier-award`; Meta templates `enfa_nueva_carga`, `enfa_adjudicacion`, `enfa_cotizacion_no_adjudicada`). It was read against `main` `27d29a8`; this section aligns it with v6.
 
-### 12.1 API this app must expose (`enfa_marketplace/api/whatsapp.py`, PROPOSED; none exists yet)
+### 12.1 API this app exposes (`enfa_marketplace/api/whatsapp.py`, BUILT)
+
+Common contract (all nine): `POST /api/method/enfa_marketplace.api.whatsapp.<name>`.
+- **Auth (K3):** header `Authorization: token <api_key>:<api_secret>` of a dedicated API user whose only role is **`ENFA WhatsApp Bot`** (created by patch `v1_2.rol_whatsapp_bot`; it has no DocType permission, the endpoints act on the caller's own records with `ignore_permissions`). When `ENFA Settings.whatsapp_secreto_firma` is set, every call also needs `X-ENFA-Timestamp` (Unix seconds, ±300 s) and `X-ENFA-Signature` = HMAC-SHA256 hex of `"<timestamp>.<raw body>"`. Failures: HTTP 403 `{"error": "no_autorizado"}`. The shared `X-API-Key` of enfa-kapso is **not** accepted.
+- **Caller:** `phone` at the body root (E.164, or the WhatsApp wa_id without +; Mexican numbers match with or without the legacy 1 after +52). The phone inside the agent's tool arguments (`input`) is ignored, so a model cannot act for another number. Tool arguments may come at the root or under `input`.
+- **Responses:** the JSON body itself (no Frappe `message` wrapper). Business errors are HTTP 200 `{"error": "<code>", ...}`, the codes the enfa-kapso prompts use.
+
 
 | Endpoint | Caller | Contract (v6) |
 |---|---|---|
-| `identify_contact(telefono)` | router | match `custom_whatsapp` on Customer / Supplier; returns role and party; never returns other parties |
+| `identify_contact(phone)` | router | match `custom_whatsapp` on Customer / Supplier; returns `role` (customer/carrier/both/unknown), `display_name`, `cliente` + `viajes_abiertos`, `transportista` + `whatsapp_opt_out`; `open_bid_request` is always null (invitations are not tracked here); never returns other parties |
 | `cotizar_y_crear_viaje(...)` | customer | creates Cotizacion Flete + Viaje through the existing server code; returns the estimate **labelled as an estimate** |
 | `listar_cotizaciones(viaje)` | customer | returns `precio_cliente` per bid **only**; never `tarifa`, `comision_estimada` or carrier names beyond what the portal shows (Rule 7) |
 | `aceptar_cotizacion(cotizacion)` | customer | **must call `CotizacionTransportista.aceptar()`**, never reimplement it, so the lock, the model branch and the documents are identical to the portal |
@@ -714,7 +739,11 @@ Project: [`rogerboy38/enfa-kapso`](https://github.com/rogerboy38/enfa-kapso) @ `
 | `registrar_cotizacion(viaje, tarifa, vehiculo, tarifa_incluye_iva)` | carrier | stores `tarifa` **net**: if `tarifa_incluye_iva = 1`, divide by 1.16 (from `porcentaje_iva_informativo`) before saving; validates the vehicle owner |
 | `datos_carga(viaje)` | carrier (awarded only) | server-formatted pickup data |
 | `mis_vehiculos()` | carrier | vehicles where `custom_transportista` = the carrier |
-| `baja_notificaciones()` | carrier | sets `custom_whatsapp_opt_out = 1` |
+| `baja_notificaciones(motivo, reactivar)` | carrier | sets `custom_whatsapp_opt_out = 1` (`reactivar` → 0); Info comment on the Supplier; returns `supplier`, `whatsapp_opt_out`, `efectivo_desde` |
+
+Error codes: `falta_campo` (+`campo`, `opciones`), `origen_igual_destino`, `fecha_pasada`, `peso_invalido`, `ruta_no_encontrada`, `ruta_demorada`, `sin_perfil_costos`, `viaje_no_encontrado`, `sin_cotizaciones`, `viaje_no_adjudicable` (+`status`), `cotizacion_no_encontrada`, `cotizacion_no_enviada` (+`status`), `viaje_no_abierto` (+`status`), **`cotizaciones_cerradas`** (+`fecha_limite`), `tarifa_invalida`, `vehiculo_ajeno`, `sin_vehiculos`, `no_autorizado`, `no_procesado` (+`mensaje`). `estado_viaje` answers `{"puede_ver": false}` for anything the caller may not see. `datos_carga` returns `existe: false` until Carta Porte (11.3) holds the pickup address, time and contact.
+
+Fan-out: `fanout_nueva_carga` calls the `enfa_whatsapp_sender` hook as `sender(viaje, destinatario, plantilla="enfa_nueva_carga", parametros=[7 strings], variables={...})`; `parametros_nueva_carga` pre-formats {{1}}–{{7}} (dates dd/mm/yyyy, whole km, weight in tonnes, {{7}} = `fecha_limite_cotizacion` dd/mm/yyyy HH:mm). `variables` also carries `segundos_para_cierre` for W2's wait node. No sender is registered yet (the Kapso executions client is not built).
 
 Fields needed (2.7): `custom_whatsapp` (Data, unique) on Customer and Supplier; `custom_whatsapp_opt_out` (Check) on Supplier; plus a bid deadline on Viaje (12.2).
 
@@ -723,8 +752,8 @@ Fields needed (2.7): `custom_whatsapp` (Data, unique) on Customer and Supplier; 
 | # | Item in enfa-kapso | Correction |
 |---|---|---|
 | K1 | README: "`precio_estimado` does not exist — the number is `precio_sugerido`" | true on `main` `27d29a8`, **not** on `feat/v5-marketplace`: `Viaje.precio_estimado` exists (server-side). Quote `precio_sugerido` / `precio_estimado` to the customer only as an **estimate**. On Marketplace the final price is the accepted bid's `precio_cliente` (= `tarifa`); on Reseller it is the Reseller's price (4.4). |
-| K2 | Template `enfa_nueva_carga` {{7}} "Cotizaciones cierran" filled from `Viaje.fecha_cierre` | **Wrong field.** `fecha_cierre` is read-only and set when the trip reaches `Cerrado` (P1-3). The bid deadline needs a new field, e.g. `Viaje.fecha_limite_cotizacion` (Datetime, PROPOSED). Do not submit the template until it exists. |
-| K3 | Auth: one shared `X-API-Key` | use a dedicated API user with a role limited to these endpoints, plus a request signature (HMAC of the body with a timestamp) checked server-side; rotate the key |
+| K2 | Template `enfa_nueva_carga` {{7}} "Cotizaciones cierran" filled from `Viaje.fecha_cierre` | **Wrong field.** `fecha_cierre` is read-only and set when the trip reaches `Cerrado` (P1-3). **Resolved:** {{7}} = `Viaje.fecha_limite_cotizacion` (BUILT), variable `fecha_limite_cotizacion` of W2. The template can be submitted once enfa-kapso renames the parameter (patch prepared, see the review letter). `Cerrado` in the prompts means delivered and closed, not "bids closed"; a closed bid window is `cotizaciones_cerradas`. |
+| K3 | Auth: one shared `X-API-Key` | **BUILT:** dedicated API user with role `ENFA WhatsApp Bot` (token auth) plus an optional HMAC signature (12.1). enfa-kapso must send `Authorization: token …` instead of `X-API-Key`, and `phone` at the body root of every tool call. |
 | K4 | Customer messages | must never include the carrier's `tarifa` or the commission (Rule 7), in either model |
 | K5 | `aceptar_cotizacion` | 12.1: call `aceptar()`; reply with its return value (the Marketplace price note) or nothing |
 | K6 | Reseller bids | carrier messages must not mention a platform fee when `comision_para_tarifa` returns `modelo = Reseller` |
@@ -735,7 +764,7 @@ Checklist status from the owner (2026-12-14): workflows v2 "built, needs 3 check
 
 ## 13. Accountant and legal sign-off (gate for PROD)
 
-- [ ] The model per Company: who is Marketplace and who is Reseller; existing non-platform Companies (v5 "Tenant") are set to Reseller by an admin after the patch (the patch defaults every Company to Marketplace, as requested).
+- [ ] The model per Company: who is Marketplace and who is Reseller. Existing non-platform Companies are moved to Reseller by patch `v1_2.empresas_existentes_reseller` (owner, 2026-12-14); check its migration report.
 - [ ] Marketplace: commission CFDI template, SAT code, invoicing moment; the tracking SO is acceptable (v5 Question 3).
 - [ ] Reseller: each Company's Factura de Venta / Factura de Compra rows, templates and accounts, signed by its accountant; Reseller Carta Porte and SICT duties (0.3, 11).
 - [ ] 18-J return covers Marketplace trips only (10.1).
@@ -755,6 +784,10 @@ Carried from v5: `v1_1.rol_operaciones`, `v1_1.default_umbral_aviso_precio` and 
 3. trips without an accepted bid take their Company's model;
 4. accepted trips with `tier = Tenant` become Reseller (they already have the Company's own SO); when their Company is Marketplace they are listed in one Error Log entry for review.
 
+`v1_2.empresas_existentes_reseller` **[v6 final]**: every Company except `company_plataforma` → Reseller; their trips without an accepted bid → Reseller (accepted trips keep their model); prints the report and comments each Company changed. Runs once per site; fresh installs skip it (no existing Companies).
+
+`v1_2.default_horas_limite_cotizacion` (stores the Single default 24 on existing sites) and `v1_2.rol_whatsapp_bot` (the API role); both also run in `after_install`.
+
 ### 14.2 Tests (F8)
 
 Run on a clean Frappe/ERPNext **v16** bench (Python 3.14), `bench --site test.local run-tests --app enfa_marketplace`, 2026-12-14: **36 tests, all pass** (4 in `test_cotizacion_flete.py`, 32 in `tests/`).
@@ -763,11 +796,12 @@ Run on a clean Frappe/ERPNext **v16** bench (Python 3.14), `bench --site test.lo
 |---|---|
 | `test_cotizacion_flete.py` | 4.3 reference vector; risk bounds; day override. Now declares `IGNORE_TEST_RECORD_DEPENDENCIES` so it does not need ERPNext auto test records (they fail without the payments app). |
 | `tests/test_plataforma_v5.py` | fee tiers; tier per Company; Marketplace acceptance (tracking SO + commission invoice, totals); Party Link once; third-party SO cannot be invoiced; price note; tracking, delivery, invoice submit and close; cancellation; consolidated trips; 18-J report; customer portal without `tarifa`; portal acceptance (no PO on Marketplace; PO + SO on Reseller); PO re-creation staff-only and Reseller-only; CF → Viaje copies price and cost. Now creates a Tipo de Unidad when the site has none. |
+| `tests/test_whatsapp_api.py` **[v6 final]** | bid deadline set on opening, 0 hours = none, no bids or price changes after it, acceptance still allowed; fan-out excludes opt-out, template parameters and {{7}}, nobody invited after the deadline; auth (bot role only, HMAC, phone only from the body root); identify roles and number variants; quote → CF → Viaje, quote errors leave nothing behind; bid list without `tarifa` / commission / contact data; acceptance calls `aceptar()` and is idempotent; status visibility; net tarifa with IVA, bid update, bid errors, no fee on Reseller; pickup data for the winner only; vehicles; opt-out and back; the existing-Companies patch (25 tests) |
 | `tests/test_modelo_negocio_v6.py` | field and default; tier follows the Company and is fixed at acceptance; Reseller PO + SO net with the right rates; Reseller price without estimate uses the unit margin; margin alert only on the timeline; portal never shows `tarifa` in either model; carrier sees no fee on Reseller; matrix validations; resolver specificity, priority and model filter; Reseller SI and PI take the matrix; no rule → `custom_revision_fiscal = 1`; Marketplace commission uses its rule and `comision_enfa`; fallback to the Configuracion Plataforma template; only System Manager changes `comision_enfa` |
 
 Still PROPOSED from v5 14: Carta Porte tests (11 is not built), patch idempotence tests, CI workflow on PRs to `main`.
 
-## 15. Questions for the team (v6 review)
+## 15. Questions for the team (v6 review) — answered 2026-12-14, see 0.7
 
 1. Tenancy: one site per Reseller Company, or a shared site (9.5)?
 2. Existing non-platform Companies: confirm they move to Reseller after the patch (13).

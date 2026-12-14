@@ -316,6 +316,21 @@
  },
  {
   "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_whatsapp_opt_out",
+  "fieldtype": "Check",
+  "insert_after": "custom_whatsapp",
+  "label": "Sin Avisos de Cargas por WhatsApp",
+  "default": "0",
+  "no_copy": 1,
+  "in_standard_filter": 1,
+  "modified": "2026-12-14 22:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_whatsapp_opt_out",
+  "description": "El transportista respondió NO / baja (plantilla enfa_nueva_carga). El fan-out de cargas nuevas lo excluye. ALTA lo reactiva (baja_notificaciones)."
+ },
+ {
+  "doctype": "Custom Field",
   "dt": "Vehicle",
   "fieldname": "custom_transportista",
   "fieldtype": "Link",

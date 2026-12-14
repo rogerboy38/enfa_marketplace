@@ -21,6 +21,10 @@ def after_install():
 
 	# patches are marked done on a fresh install without running: seed the Single default here too
 	default_umbral_aviso_precio.execute()
+	from enfa_marketplace.patches.v1_2 import default_horas_limite_cotizacion, rol_whatsapp_bot
+
+	default_horas_limite_cotizacion.execute()
+	rol_whatsapp_bot.execute()
 	ensure_datos_maestros()
 
 

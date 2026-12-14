@@ -1,18 +1,51 @@
-"""WhatsApp (Kapso) integration points on the Frappe side.
+"""WhatsApp (Kapso) channel on the Frappe side (Spec v6 12): identity, the 9 endpoints of 12.1 and the carrier fan-out.
 
-- custom_whatsapp on Customer / Supplier is the lookup key for identify_contact: E.164 with the + (+5215512345678),
-  matched exactly. validar_whatsapp normalizes spacing and enforces the format.
-- on_viaje_abierto (Viaje on_update) detects the transition into Abierto and queues the carrier fan-out after the
-  transaction commits. The message itself (template enfa_nueva_carga) is sent by the WhatsApp sender registered
-  with the `enfa_whatsapp_sender` hook; until one is registered the fan-out only logs its recipients.
+Identity: custom_whatsapp on Customer / Supplier, E.164 with the + (+5215512345678). The caller's phone is read only
+from the request root (`phone`, set by Kapso from the WhatsApp context), never from the agent's tool arguments
+(`input`), so a model cannot act for another number.
+
+Auth (K3): every endpoint needs a logged-in API user with the role ROL_BOT (header
+`Authorization: token <api_key>:<api_secret>` of a dedicated user, which has no other role and no DocType
+permission), plus, when ENFA Settings.whatsapp_secreto_firma is set, an HMAC-SHA256 signature of the body
+(X-ENFA-Timestamp, X-ENFA-Signature). Endpoints act on the caller's own records only, with ignore_permissions.
+
+Responses are plain JSON bodies (no Frappe "message" wrapper), as the Kapso workflows read them. Business errors
+are HTTP 200 with {"error": "<code>", ...}; auth failures are HTTP 403.
+
+Fan-out: on_viaje_abierto (Viaje on_update) queues fanout_nueva_carga on the transition into Abierto. The messages
+(template enfa_nueva_carga, parameters from parametros_nueva_carga) are sent by the sender registered with the
+`enfa_whatsapp_sender` hook; until one is registered the fan-out only logs its recipients.
 """
 
+import hashlib
+import hmac
+import json
 import re
+import time
 
 import frappe
+import requests
 from frappe import _
+from frappe.utils import cint, flt, get_datetime, getdate, now_datetime, sbool, today
+from werkzeug.wrappers import Response
+
+from enfa_marketplace import comisiones
 
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
+ROL_BOT = "ENFA WhatsApp Bot"
+VENTANA_FIRMA_SEG = 300
+ESTADOS_CARGA = ("Asignado", "En Transito")
+
+
+class ErrorCanal(Exception):
+	"""A business error returned to the workflow as {"error": codigo, **datos} (HTTP 200)."""
+
+	def __init__(self, codigo, **datos):
+		super().__init__(codigo)
+		self.datos = {"error": codigo, **datos}
+
+
+# phone numbers
 
 
 def normalizar_whatsapp(numero):
@@ -30,6 +63,531 @@ def validar_whatsapp(doc, method=None):
 			)
 		)
 	doc.custom_whatsapp = numero
+
+
+def variantes_telefono(telefono):
+	"""Stored forms that match an incoming number. WhatsApp sends wa_id digits without the +; Mexican mobiles may
+	arrive with or without the legacy 1 after +52 (+521XXXXXXXXXX / +52XXXXXXXXXX), both the same subscriber."""
+	numero = normalizar_whatsapp(str(telefono or ""))
+	if not numero:
+		return []
+	if not numero.startswith("+") and numero.isdigit():
+		numero = "+" + numero
+	if not E164.match(numero):
+		return []
+	variantes = [numero]
+	if re.fullmatch(r"\+521\d{10}", numero):
+		variantes.append("+52" + numero[4:])
+	elif re.fullmatch(r"\+52\d{10}", numero):
+		variantes.append("+521" + numero[3:])
+	return variantes
+
+
+def _parte(doctype, telefono):
+	variantes = variantes_telefono(telefono)
+	if not variantes:
+		return None
+	return frappe.db.get_value(doctype, {"custom_whatsapp": ["in", variantes], "disabled": 0}, "name")
+
+
+def cliente_de(telefono):
+	return _parte("Customer", telefono)
+
+
+def transportista_de(telefono):
+	return _parte("Supplier", telefono)
+
+
+# auth and plumbing
+
+
+def firma_valida(secreto, timestamp, cuerpo, firma, ahora=None):
+	"""HMAC-SHA256 hex of "<timestamp>.<body>" with the shared secret, within VENTANA_FIRMA_SEG of now."""
+	try:
+		ts = int(timestamp)
+	except (TypeError, ValueError):
+		return False
+	if abs((ahora or time.time()) - ts) > VENTANA_FIRMA_SEG:
+		return False
+	if isinstance(cuerpo, str):
+		cuerpo = cuerpo.encode()
+	esperada = hmac.new(secreto.encode(), f"{ts}.".encode() + (cuerpo or b""), hashlib.sha256).hexdigest()
+	return hmac.compare_digest(esperada, str(firma or ""))
+
+
+def _autenticar():
+	if frappe.session.user == "Guest" or ROL_BOT not in frappe.get_roles():
+		raise frappe.PermissionError(_("Solo el usuario API de WhatsApp."))
+	secreto = frappe.get_single("ENFA Settings").get_password("whatsapp_secreto_firma", raise_exception=False)
+	if not secreto:
+		return
+	request = getattr(frappe, "request", None)
+	if not request or not firma_valida(
+		secreto,
+		request.headers.get("X-ENFA-Timestamp"),
+		request.get_data(),
+		request.headers.get("X-ENFA-Signature"),
+	):
+		raise frappe.PermissionError(_("Firma de WhatsApp inválida."))
+
+
+def _json(datos, status=200):
+	return Response(json.dumps(datos, default=str, ensure_ascii=False), status=status, mimetype="application/json")
+
+
+def endpoint(fn):
+	"""Whitelisted POST endpoint: auth, then fn(telefono, args) → dict. args = the body plus the agent's tool
+	arguments (`input`); the caller's phone comes from the body root only."""
+
+	def wrapper(**kwargs):
+		try:
+			_autenticar()
+		except frappe.PermissionError as e:
+			return _json({"error": "no_autorizado", "mensaje": str(e)}, status=403)
+		kwargs.pop("cmd", None)
+		entrada = kwargs.get("input")
+		if isinstance(entrada, str):
+			try:
+				entrada = json.loads(entrada)
+			except ValueError:
+				entrada = None
+		args = frappe._dict({k: v for k, v in kwargs.items() if k != "input"})
+		if isinstance(entrada, dict):
+			args.update({k: v for k, v in entrada.items() if k not in ("phone", "phone_number")})
+		contexto = kwargs.get("context") if isinstance(kwargs.get("context"), dict) else {}
+		telefono = kwargs.get("phone") or kwargs.get("phone_number") or contexto.get("phone_number")
+		frappe.db.savepoint("enfa_whatsapp")
+		try:
+			return _json(fn(telefono, args))
+		except ErrorCanal as e:
+			frappe.db.rollback(save_point="enfa_whatsapp")
+			return _json(e.datos)
+		except frappe.ValidationError as e:
+			frappe.db.rollback(save_point="enfa_whatsapp")
+			frappe.clear_last_message()
+			return _json({"error": "no_procesado", "mensaje": frappe.utils.strip_html(str(e))})
+
+	# name and docstring only: functools.wraps would set __wrapped__, and frappe.call reads the signature through
+	# it, passing only (telefono, args) instead of the request body
+	for attr in ("__module__", "__name__", "__qualname__", "__doc__"):
+		setattr(wrapper, attr, getattr(fn, attr))
+	return frappe.whitelist(methods=["POST"])(wrapper)
+
+
+def _requerir(args, *campos):
+	for campo in campos:
+		if args.get(campo) in (None, ""):
+			raise ErrorCanal("falta_campo", campo=campo)
+
+
+def _cliente(telefono):
+	cliente = cliente_de(telefono)
+	if not cliente:
+		raise ErrorCanal("no_autorizado")
+	return cliente
+
+
+def _transportista(telefono):
+	transportista = transportista_de(telefono)
+	if not transportista:
+		raise ErrorCanal("no_autorizado")
+	return transportista
+
+
+def _viaje_del_cliente(cliente, viaje):
+	"""The customer's own trip; anything else (missing or someone else's) is the same error, never a hint."""
+	doc = frappe.get_doc("Viaje", viaje) if viaje and frappe.db.exists("Viaje", viaje) else None
+	if not doc or doc.cliente != cliente:
+		raise ErrorCanal("viaje_no_encontrado")
+	return doc
+
+
+# formatting (template parameters are pre-formatted strings, never raw values)
+
+
+def fmt_fecha(valor):
+	return getdate(valor).strftime("%d/%m/%Y") if valor else ""
+
+
+def fmt_fecha_hora(valor):
+	return get_datetime(valor).strftime("%d/%m/%Y %H:%M") if valor else ""
+
+
+def fmt_monto(valor):
+	texto = f"{flt(valor):,.2f}"
+	return texto[:-3] if texto.endswith(".00") else texto
+
+
+def fmt_carga(viaje):
+	"""Load text for carriers: weight in tonnes (peso_kg stores kilograms) plus the description."""
+	partes = []
+	if flt(viaje.peso_kg):
+		partes.append(_("{0} toneladas").format(f"{flt(viaje.peso_kg) / 1000:,.1f}".removesuffix(".0")))
+	if (viaje.carga or "").strip():
+		partes.append(viaje.carga.strip())
+	return ", ".join(partes) or _("Carga general")
+
+
+def calificacion_transportista(transportista):
+	"""Average Viaje.rating (stored 0-1) of the carrier's rated trips, on a 5-star scale; None without ratings."""
+	promedio = frappe.db.sql(
+		"select avg(rating) from `tabViaje` where transportista = %s and rating > 0", (transportista,)
+	)[0][0]
+	return round(flt(promedio) * 5, 1) if promedio else None
+
+
+# 12.1 endpoints
+
+
+@endpoint
+def identify_contact(telefono, args):
+	"""Router (W1): who is calling. role = customer | carrier | both | unknown; only the caller's own records."""
+	cliente, transportista = cliente_de(telefono), transportista_de(telefono)
+	if not (cliente or transportista):
+		return {"role": "unknown"}
+	datos = {"role": "both" if cliente and transportista else ("customer" if cliente else "carrier")}
+	if cliente:
+		abiertos = frappe.get_all(
+			"Viaje",
+			filters={"cliente": cliente, "status": "Abierto"},
+			fields=["name", "origen", "destino", "fecha"],
+			order_by="fecha asc",
+		)
+		datos.update(
+			cliente=cliente,
+			display_name=frappe.db.get_value("Customer", cliente, "customer_name"),
+			viajes_abiertos=[f"{v.name} · {v.origen} → {v.destino} · {fmt_fecha(v.fecha)}" for v in abiertos],
+		)
+	if transportista:
+		sup = frappe.db.get_value(
+			"Supplier", transportista, ["supplier_name", "custom_whatsapp_opt_out"], as_dict=True
+		)
+		datos.update(transportista=transportista, whatsapp_opt_out=bool(sup.custom_whatsapp_opt_out))
+		datos.setdefault("display_name", sup.supplier_name)
+		# invitations are not tracked on this side yet: the workflow knows whether a W2 execution is waiting
+		datos["open_bid_request"] = None
+	return datos
+
+
+@endpoint
+def cotizar_y_crear_viaje(telefono, args):
+	"""Customer: route + Cotizacion Flete engine → accepted quote → Viaje (Abierto, fans out to carriers).
+	The price returned is an ESTIMATE; the final price is the accepted carrier bid's precio_cliente (K1)."""
+	from enfa_marketplace import estimacion
+
+	cliente = _cliente(telefono)
+	_requerir(args, "origen", "destino")
+	origen, destino = str(args.origen).strip(), str(args.destino).strip()
+	if origen.casefold() == destino.casefold():
+		raise ErrorCanal("origen_igual_destino")
+	unidad = args.get("tipo_de_unidad") and frappe.db.get_value(
+		"Tipo de Unidad", {"name": args.tipo_de_unidad, "activo": 1}, "name"
+	)
+	if not unidad:
+		raise ErrorCanal(
+			"falta_campo",
+			campo="tipo_de_unidad",
+			opciones=frappe.get_all("Tipo de Unidad", filters={"activo": 1}, pluck="name", order_by="name"),
+		)
+	_requerir(args, "fecha")
+	try:
+		fecha = getdate(args.fecha)
+	except Exception:
+		raise ErrorCanal("falta_campo", campo="fecha")
+	if fecha < getdate(today()):
+		raise ErrorCanal("fecha_pasada")
+	peso_kg = flt(args.get("peso_kg"))
+	if peso_kg < 0:
+		raise ErrorCanal("peso_invalido")
+
+	try:
+		ruta = estimacion.calcular_ruta(origen, destino)
+	except requests.RequestException:
+		frappe.log_error(title="ENFA WhatsApp cotizar_y_crear_viaje: ruta", message=frappe.get_traceback())
+		raise ErrorCanal("ruta_demorada")
+	if not ruta or not flt(ruta.distancia_km):
+		raise ErrorCanal("ruta_no_encontrada")
+
+	cf = frappe.get_doc(
+		{
+			"doctype": "Cotizacion Flete",
+			"cliente": cliente,
+			"company": comisiones.company_plataforma(),
+			"origen": origen,
+			"destino": destino,
+			"fecha_viaje": fecha,
+			"tipo_de_unidad": unidad,
+			"carga": args.get("carga"),
+			"fuente_ruta": "Google Maps" if ruta.fuente == "Google Maps" else "Manual",
+			"distancia_km": flt(ruta.distancia_km, 1),
+			"duracion_horas": flt(ruta.duracion_horas, 2),
+			"casetas_ida_api": flt(ruta.casetas_api, 2),
+		}
+	)
+	cf.flags.ignore_permissions = True
+	mute = frappe.flags.mute_messages
+	frappe.flags.mute_messages = True  # no desk alerts in an API response
+	try:
+		cf.insert()
+		if flt(cf.precio_sugerido) <= 0:
+			raise ErrorCanal("sin_perfil_costos")
+		cf.submit()
+		cf.reload()  # stored precision; Update after Submit compares every field with the database
+		cf.flags.ignore_permissions = True
+		cf.estado = "Aceptada"
+		cf.flags.valores_viaje = {
+			"peso_kg": peso_kg or None,
+			"precio_estimado": flt(cf.precio_sugerido, 2),
+			"fuente_estimado": ruta.fuente,
+		}
+		cf.save()  # on_update_after_submit → crear_viaje()
+	finally:
+		frappe.flags.mute_messages = mute
+	viaje = frappe.get_doc("Viaje", cf.viaje)
+	viaje.add_comment("Info", _("Solicitado por WhatsApp ({0}).").format(variantes_telefono(telefono)[0]))
+	return {
+		"ok": True,
+		"viaje": viaje.name,
+		"precio_sugerido": flt(cf.precio_sugerido, 2),
+		"es_estimado": True,
+		"moneda": cf.moneda,
+		"distancia_km": round(flt(ruta.distancia_km)),
+		"fuente_ruta": ruta.fuente,
+		"fecha_limite_cotizacion": fmt_fecha_hora(viaje.fecha_limite_cotizacion),
+		"nota": _("Precio estimado. El precio final es la cotización de transportista que usted acepte."),
+	}
+
+
+@endpoint
+def listar_cotizaciones(telefono, args):
+	"""Customer: the open bids on one of their trips, cheapest first. Only precio_cliente (+ informative IVA), the
+	carrier's commercial name and rating: never tarifa, the commission or carrier contact data (Rule 7, K4)."""
+	from enfa_marketplace.portal import con_iva, tasa_iva_informativa
+
+	viaje = _viaje_del_cliente(_cliente(telefono), args.get("viaje"))
+	if viaje.status != "Abierto":
+		raise ErrorCanal("viaje_no_adjudicable", status=viaje.status)
+	filas = frappe.get_all(
+		"Cotizacion Transportista",
+		filters={"viaje": viaje.name, "status": "Enviada"},
+		fields=["name", "transportista", "precio_cliente", "moneda"],
+		order_by="precio_cliente asc, creation asc",
+	)
+	if not filas:
+		raise ErrorCanal("sin_cotizaciones")
+	tasa = tasa_iva_informativa()
+	limite = min(max(cint(args.get("limite")) or 3, 1), 10)
+	return {
+		"viaje": viaje.name,
+		"total_cotizaciones": len(filas),
+		"cotizaciones": [
+			{
+				"cotizacion": f.name,
+				"transportista": frappe.db.get_value("Supplier", f.transportista, "supplier_name"),
+				"calificacion": calificacion_transportista(f.transportista),
+				"precio_cliente": flt(f.precio_cliente),
+				"moneda": f.moneda,
+				**con_iva(f.precio_cliente, tasa),
+			}
+			for f in filas[:limite]
+		],
+	}
+
+
+@endpoint
+def aceptar_cotizacion(telefono, args):
+	"""Customer: award the trip. Calls CotizacionTransportista.aceptar() (lock, model branch, documents), never a
+	copy of it (K5). Idempotent: accepting the already-accepted bid again returns the same result."""
+	cliente = _cliente(telefono)
+	_requerir(args, "cotizacion")
+	if not frappe.db.exists("Cotizacion Transportista", args.cotizacion):
+		raise ErrorCanal("cotizacion_no_encontrada")
+	cot = frappe.get_doc("Cotizacion Transportista", args.cotizacion)
+	viaje = _viaje_del_cliente(cliente, cot.viaje)
+	if args.get("viaje") and args.viaje != viaje.name:
+		raise ErrorCanal("cotizacion_no_encontrada")
+
+	def resultado(aviso=None):
+		return {
+			"ok": True,
+			"viaje": viaje.name,
+			"cotizacion": cot.name,
+			"transportista": frappe.db.get_value("Supplier", cot.transportista, "supplier_name"),
+			"precio_cliente": flt(frappe.db.get_value("Viaje", viaje.name, "precio_cliente")),
+			"moneda": cot.moneda,
+			"aviso": aviso,
+		}
+
+	if cot.status == "Aceptada" and viaje.cotizacion_aceptada == cot.name:
+		return resultado()
+	if viaje.status != "Abierto":
+		raise ErrorCanal("viaje_no_adjudicable", status=viaje.status)
+	if cot.status != "Enviada":
+		raise ErrorCanal("cotizacion_no_enviada", status=cot.status)
+	cot.flags.ignore_permissions = True
+	try:
+		aviso = cot.aceptar()
+	except frappe.ValidationError:
+		# lost a race with another acceptance: report the state the trip and the bid are in now
+		frappe.db.rollback(save_point="enfa_whatsapp")
+		frappe.clear_last_message()
+		estado = frappe.db.get_value("Viaje", viaje.name, "status")
+		if estado != "Abierto":
+			raise ErrorCanal("viaje_no_adjudicable", status=estado)
+		raise ErrorCanal("cotizacion_no_enviada", status=frappe.db.get_value(cot.doctype, cot.name, "status"))
+	frappe.get_doc("Viaje", viaje.name).add_comment(
+		"Info", _("Cotización {0} aceptada por WhatsApp ({1}).").format(cot.name, variantes_telefono(telefono)[0])
+	)
+	return resultado(aviso)
+
+
+@endpoint
+def estado_viaje(telefono, args):
+	"""Customer (own or consolidated trip) or carrier (awarded or with a bid on it): status and dates."""
+	viaje = args.get("viaje")
+	doc = frappe.get_doc("Viaje", viaje) if viaje and frappe.db.exists("Viaje", viaje) else None
+	cliente, transportista = cliente_de(telefono), transportista_de(telefono)
+	puede_ver = bool(doc) and (
+		(cliente and (doc.cliente == cliente or frappe.db.exists(
+			"Sales Order", {"custom_viaje": doc.name, "customer": cliente, "docstatus": ["<", 2]}
+		)))
+		or (transportista and (doc.transportista == transportista or frappe.db.exists(
+			"Cotizacion Transportista", {"viaje": doc.name, "transportista": transportista}
+		)))
+	)
+	if not puede_ver:
+		return {"puede_ver": False}
+	return {
+		"puede_ver": True,
+		"viaje": doc.name,
+		"status": doc.status,
+		"origen": doc.origen,
+		"destino": doc.destino,
+		"fecha": fmt_fecha(doc.fecha),
+		"fecha_limite_cotizacion": fmt_fecha_hora(doc.fecha_limite_cotizacion),
+		"cotizaciones_cerradas": doc.status != "Abierto" or doc.cotizaciones_cerradas(),
+		"fecha_entrega": fmt_fecha(doc.fecha_entrega),
+		"fecha_cierre": fmt_fecha(doc.fecha_cierre),
+	}
+
+
+@endpoint
+def registrar_cotizacion(telefono, args):
+	"""Carrier: record (or update) its bid on an open trip. tarifa is stored NET: with tarifa_incluye_iva it is
+	divided by (1 + porcentaje_iva_informativo / 100). The vehicle must be the carrier's own (11.2)."""
+	from enfa_marketplace.portal import tasa_iva_informativa
+
+	transportista = _transportista(telefono)
+	_requerir(args, "viaje", "tarifa", "vehiculo")
+	if not frappe.db.exists("Viaje", args.viaje):
+		raise ErrorCanal("viaje_no_encontrado")
+	viaje = frappe.get_doc("Viaje", args.viaje)
+	if viaje.status != "Abierto":
+		raise ErrorCanal("viaje_no_abierto", status=viaje.status)
+	if viaje.cotizaciones_cerradas():
+		raise ErrorCanal("cotizaciones_cerradas", fecha_limite=fmt_fecha_hora(viaje.fecha_limite_cotizacion))
+	tarifa = flt(args.tarifa)
+	if tarifa <= 0:
+		raise ErrorCanal("tarifa_invalida")
+	if frappe.db.get_value("Vehicle", args.vehiculo, "custom_transportista") != transportista:
+		raise ErrorCanal("vehiculo_ajeno")
+	if sbool(args.get("tarifa_incluye_iva")):
+		tarifa = tarifa / (1 + tasa_iva_informativa() / 100)
+	tarifa = flt(tarifa, 2)
+
+	existente = frappe.db.get_value(
+		"Cotizacion Transportista", {"viaje": viaje.name, "transportista": transportista, "status": "Enviada"}
+	)
+	cot = frappe.get_doc("Cotizacion Transportista", existente) if existente else frappe.new_doc("Cotizacion Transportista")
+	cot.update({"viaje": viaje.name, "transportista": transportista, "vehiculo": args.vehiculo, "tarifa": tarifa})
+	if args.get("observaciones"):
+		cot.observaciones = args.observaciones
+	cot.flags.ignore_permissions = True
+	cot.save()
+	datos = {
+		"ok": True,
+		"cotizacion": cot.name,
+		"viaje": viaje.name,
+		"actualizada": bool(existente),
+		"tarifa": cot.tarifa,
+		"tarifa_texto": fmt_monto(cot.tarifa),
+		"moneda": cot.moneda,
+		"vehiculo": cot.vehiculo,
+		"modelo": viaje.tier,
+	}
+	if viaje.tier == comisiones.TIER_MARKETPLACE:
+		# the carrier's own fee on its own bid (as on the portal); none on Reseller trips (K6)
+		datos["comision_estimada"] = flt(cot.comision_estimada)
+	return datos
+
+
+@endpoint
+def datos_carga(telefono, args):
+	"""Awarded carrier only (W3): pickup data, pre-formatted server-side so no model rewrites it. Exact addresses,
+	times and contacts belong to Carta Porte, which this app does not hold yet (11.3): existe = false."""
+	transportista = _transportista(telefono)
+	viaje = frappe.get_doc("Viaje", args.viaje) if args.get("viaje") and frappe.db.exists("Viaje", args.viaje) else None
+	if (
+		not viaje
+		or viaje.transportista != transportista
+		or viaje.status not in ESTADOS_CARGA
+		or (args.get("cotizacion") and args.cotizacion != viaje.cotizacion_aceptada)
+	):
+		raise ErrorCanal("no_autorizado")
+	vehiculo = viaje.vehiculo or ""
+	if vehiculo:
+		marca = frappe.db.get_value("Vehicle", vehiculo, ["make", "model"], as_dict=True) or {}
+		vehiculo = " ".join(filter(None, [vehiculo, "·", marca.get("make"), marca.get("model")]))
+	mensaje = "\n".join(
+		[
+			f"📍 {viaje.origen} → {viaje.destino}",
+			_("📅 Carga: {0}").format(fmt_fecha(viaje.fecha)),
+			_("🚛 Unidad: {0}").format(" · ".join(filter(None, [viaje.tipo_de_unidad, vehiculo])) or "-"),
+			f"📦 {fmt_carga(viaje)}",
+			"",
+			_("Todavía estamos preparando la dirección, el horario y el contacto de carga de {0}. Te los mandamos antes de la fecha de carga.").format(viaje.name),
+		]
+	)
+	return {"existe": False, "viaje": viaje.name, "mensaje": mensaje}
+
+
+@endpoint
+def mis_vehiculos(telefono, args):
+	"""Carrier: its own vehicles (Vehicle.custom_transportista) as {value, label}; needed before every bid."""
+	transportista = _transportista(telefono)
+	filas = frappe.get_all(
+		"Vehicle", filters={"custom_transportista": transportista}, fields=["name", "make", "model"], order_by="name"
+	)
+	if not filas:
+		raise ErrorCanal("sin_vehiculos")
+	return {
+		"vehiculos": [
+			{"value": f.name, "label": " ".join(filter(None, [f.name, "·", f.make, f.model]))} for f in filas
+		]
+	}
+
+
+@endpoint
+def baja_notificaciones(telefono, args):
+	"""Carrier: stop (or, with reactivar, resume) new-load invitations. Honours the template footer: the fan-out
+	excludes Suppliers with custom_whatsapp_opt_out = 1. Idempotent."""
+	transportista = _transportista(telefono)
+	if args.get("supplier") and args.supplier != transportista:
+		raise ErrorCanal("no_autorizado")
+	opt_out = 0 if sbool(args.get("reactivar")) else 1
+	frappe.db.set_value("Supplier", transportista, "custom_whatsapp_opt_out", opt_out)
+	nota = _("WhatsApp: avisos de cargas desactivados.") if opt_out else _("WhatsApp: avisos de cargas reactivados.")
+	if args.get("motivo"):
+		nota += " " + _("Motivo: {0}").format(frappe.utils.escape_html(str(args.motivo))[:500])
+	frappe.get_doc("Supplier", transportista).add_comment("Info", nota)
+	return {
+		"supplier": transportista,
+		"whatsapp_opt_out": bool(opt_out),
+		"efectivo_desde": now_datetime().isoformat(timespec="seconds"),
+	}
+
+
+# carrier fan-out (template enfa_nueva_carga)
 
 
 def on_viaje_abierto(doc, method=None):
@@ -50,18 +608,55 @@ def on_viaje_abierto(doc, method=None):
 
 
 def destinatarios_nueva_carga(viaje):
-	"""Active carriers (Configuracion Plataforma.grupo_transportistas) that have a WhatsApp number."""
+	"""Active carriers (Configuracion Plataforma.grupo_transportistas) with a WhatsApp number that did not opt out."""
 	grupo = frappe.db.get_single_value("Configuracion Plataforma", "grupo_transportistas")
-	filters = {"disabled": 0, "custom_whatsapp": ["is", "set"]}
+	filters = {"disabled": 0, "custom_whatsapp": ["is", "set"], "custom_whatsapp_opt_out": 0}
 	if grupo:
 		filters["supplier_group"] = grupo
 	return frappe.get_all("Supplier", filters=filters, fields=["name", "supplier_name", "custom_whatsapp"])
 
 
+def parametros_nueva_carga(viaje):
+	"""Body parameters {{1}}..{{7}} of template enfa_nueva_carga, in order, pre-formatted:
+	origen, destino, distancia_km (whole km), tipo_de_unidad, carga (tonnes + description), fecha (dd/mm/yyyy),
+	fecha_limite_cotizacion (dd/mm/yyyy HH:mm; the bid deadline, Spec v6 K2)."""
+	return [
+		viaje.origen or "",
+		viaje.destino or "",
+		f"{round(flt(viaje.distancia_km)):,}" if flt(viaje.distancia_km) else "-",
+		viaje.tipo_de_unidad or "-",
+		fmt_carga(viaje),
+		fmt_fecha(viaje.fecha),
+		fmt_fecha_hora(viaje.fecha_limite_cotizacion) or _("Sin fecha límite"),
+	]
+
+
+def variables_nueva_carga(viaje, destinatario):
+	"""Variables of one W2 (enfa-carrier-bid) execution. segundos_para_cierre sizes the wait node to the deadline."""
+	params = parametros_nueva_carga(viaje)
+	segundos = None
+	if viaje.fecha_limite_cotizacion:
+		segundos = max(int((get_datetime(viaje.fecha_limite_cotizacion) - now_datetime()).total_seconds()), 0)
+	return {
+		"viaje": viaje.name,
+		"origen": params[0],
+		"destino": params[1],
+		"distancia_km": params[2],
+		"tipo_de_unidad": params[3],
+		"carga": params[4],
+		"peso_kg": flt(viaje.peso_kg),
+		"fecha": params[5],
+		"fecha_limite_cotizacion": params[6],
+		"segundos_para_cierre": segundos,
+		"transportista": destinatario.name,
+	}
+
+
 def fanout_nueva_carga(viaje):
-	"""Background job: notify every carrier of a new open trip through the registered WhatsApp sender."""
+	"""Background job: invite every carrier to bid on a new open trip through the registered WhatsApp sender,
+	called as sender(viaje=doc, destinatario=row, plantilla, parametros, variables)."""
 	doc = frappe.get_doc("Viaje", viaje)
-	if doc.status != "Abierto":  # awarded or cancelled before the job ran
+	if doc.status != "Abierto" or doc.cotizaciones_cerradas():  # awarded, cancelled or past the deadline
 		return
 	destinatarios = destinatarios_nueva_carga(doc)
 	senders = frappe.get_hooks("enfa_whatsapp_sender")
@@ -71,8 +666,15 @@ def fanout_nueva_carga(viaje):
 		)
 		return
 	enviar = frappe.get_attr(senders[-1])
+	parametros = parametros_nueva_carga(doc)
 	for destinatario in destinatarios:
 		try:
-			enviar(viaje=doc, destinatario=destinatario)
+			enviar(
+				viaje=doc,
+				destinatario=destinatario,
+				plantilla="enfa_nueva_carga",
+				parametros=parametros,
+				variables=variables_nueva_carga(doc, destinatario),
+			)
 		except Exception:
 			frappe.log_error(title=f"ENFA fanout {viaje} → {destinatario.name}", message=frappe.get_traceback())

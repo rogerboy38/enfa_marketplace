@@ -9,6 +9,7 @@
   "naming_series",
   "cliente",
   "fecha",
+  "fecha_limite_cotizacion",
   "company",
   "tier",
   "column_break_estado",
@@ -79,6 +80,13 @@
    "in_list_view": 1,
    "label": "Fecha del Viaje",
    "reqd": 1
+  },
+  {
+   "fieldname": "fecha_limite_cotizacion",
+   "fieldtype": "Datetime",
+   "label": "Cierre de Cotizaciones",
+   "no_copy": 1,
+   "description": "Fecha límite para recibir cotizaciones de transportistas (Spec v6 K2). Se fija al abrir el viaje: ahora + Horas para Cotizar (Configuracion Plataforma). Después de esta hora no se aceptan cotizaciones nuevas ni cambios de tarifa."
   },
   {
    "fieldname": "company",
@@ -412,7 +420,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-14 21:00:00.000000",
+ "modified": "2026-12-14 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

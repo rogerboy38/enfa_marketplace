@@ -293,6 +293,7 @@ fixtures = [
 					"Purchase Invoice-custom_revision_fiscal",
 					"Customer-custom_whatsapp",
 					"Supplier-custom_whatsapp",
+					"Supplier-custom_whatsapp_opt_out",
 				],
 			]
 		],
