@@ -182,6 +182,23 @@ def _json(datos, status=200):
 	return Response(json.dumps(datos, default=str, ensure_ascii=False), status=status, mimetype="application/json")
 
 
+def _dict(valor):
+	if isinstance(valor, str):
+		try:
+			valor = json.loads(valor)
+		except ValueError:
+			return {}
+	return valor if isinstance(valor, dict) else {}
+
+
+def telefono_del_cuerpo(cuerpo):
+	"""The caller's phone from the request root, set by the workflow from the WhatsApp context: `phone`,
+	`phone_number`, `context.phone_number` or `context.contact.wa_id` (instructions-26121404). Never from `input`."""
+	contexto = _dict(cuerpo.get("context"))
+	contacto = _dict(contexto.get("contact"))
+	return cuerpo.get("phone") or cuerpo.get("phone_number") or contexto.get("phone_number") or contacto.get("wa_id")
+
+
 def endpoint(fn):
 	"""Whitelisted POST endpoint: auth, then fn(telefono, args) → dict. args = the body plus the agent's tool
 	arguments (`input`); the caller's phone comes from the body root only."""
@@ -201,8 +218,7 @@ def endpoint(fn):
 		args = frappe._dict({k: v for k, v in kwargs.items() if k != "input"})
 		if isinstance(entrada, dict):
 			args.update({k: v for k, v in entrada.items() if k not in ("phone", "phone_number")})
-		contexto = kwargs.get("context") if isinstance(kwargs.get("context"), dict) else {}
-		telefono = kwargs.get("phone") or kwargs.get("phone_number") or contexto.get("phone_number")
+		telefono = telefono_del_cuerpo(kwargs)
 		frappe.db.savepoint("enfa_whatsapp")
 		try:
 			return _json(fn(telefono, args))
@@ -359,8 +375,13 @@ def cotizar_y_crear_viaje(telefono, args):
 
 	try:
 		ruta = estimacion.calcular_ruta(origen, destino)
-	except requests.RequestException:
+	except requests.RequestException as e:
 		frappe.log_error(title="ENFA WhatsApp cotizar_y_crear_viaje: ruta", message=frappe.get_traceback())
+		status = getattr(getattr(e, "response", None), "status_code", None)
+		if status in (401, 403):
+			# the routing provider refused the key (Google Routes API disabled or key restricted): retrying
+			# will not help, staff must fix ENFA Settings
+			raise ErrorCanal("ruta_no_configurada")
 		raise ErrorCanal("ruta_demorada")
 	if not ruta or not flt(ruta.distancia_km):
 		raise ErrorCanal("ruta_no_encontrada")

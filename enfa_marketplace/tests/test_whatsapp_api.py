@@ -158,6 +158,24 @@ class TestAuth(BaseWhatsApp):
 		settings.save()
 		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE)[0], 403)  # secret set, unsigned call
 
+	def test_sin_rol_403_con_mensaje(self):
+		status, r = self.llamar("cotizar_y_crear_viaje", TEL_CLIENTE, usuario="Guest", input={})
+		self.assertEqual((status, r["error"]), (403, "no_autorizado"))
+		self.assertTrue(r["mensaje"])
+
+	def test_telefono_del_contexto(self):
+		# instructions-26121404: Kapso may send the caller only in the workflow context
+		self.assertEqual(whatsapp.telefono_del_cuerpo({"context": {"contact": {"wa_id": "5215511110001"}}}), "5215511110001")
+		self.assertEqual(whatsapp.telefono_del_cuerpo({"context": json.dumps({"phone_number": "+1"})}), "+1")
+		self.assertEqual(whatsapp.telefono_del_cuerpo({"phone": "+2", "context": {"contact": {"wa_id": "3"}}}), "+2")
+		r = self.llamar("identify_contact", context={"contact": {"wa_id": TEL_CLIENTE[1:]}})[1]
+		self.assertEqual((r["role"], r["customer"]), ("customer", self.cliente))
+		# no phone anywhere: the endpoint answers no_autorizado (HTTP 200), before any routing call
+		with patch("enfa_marketplace.estimacion.calcular_ruta") as ruta:
+			self.assertEqual(self.llamar("cotizar_y_crear_viaje", input={"origen": "A", "destino": "B"}),
+			                 (200, {"error": "no_autorizado"}))
+			ruta.assert_not_called()
+
 	def test_telefono_solo_de_la_raiz(self):
 		# the agent's tool arguments cannot choose the caller
 		status, r = self.llamar("mis_vehiculos", TEL_DESCONOCIDO, input={"phone": TEL_T1})
@@ -255,8 +273,19 @@ class TestCliente(BaseWhatsApp):
 		self.assertEqual(self.cotizar(fecha=add_days(today(), -1))[1], {"error": "fecha_pasada"})
 		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=None):
 			self.assertEqual(self.cotizar()[1], {"error": "ruta_no_encontrada"})
-		with patch("enfa_marketplace.estimacion.calcular_ruta", side_effect=requests.Timeout()):
-			self.assertEqual(self.cotizar()[1], {"error": "ruta_demorada"})
+		# route errors log to Error Log; muted here so test runs leave no misleading "Timeout" entries
+		with patch("frappe.log_error"):
+			with patch("enfa_marketplace.estimacion.calcular_ruta", side_effect=requests.Timeout()):
+				self.assertEqual(self.cotizar(), (200, {"error": "ruta_demorada"}))
+			with patch("enfa_marketplace.estimacion.calcular_ruta", side_effect=requests.ConnectionError()):
+				self.assertEqual(self.cotizar(), (200, {"error": "ruta_demorada"}))
+			# the provider refused the key: a configuration error, not a delay
+			for codigo, error in ((403, "ruta_no_configurada"), (401, "ruta_no_configurada"), (500, "ruta_demorada")):
+				respuesta = requests.Response()
+				respuesta.status_code = codigo
+				fallo = requests.HTTPError(response=respuesta)
+				with patch("enfa_marketplace.estimacion.calcular_ruta", side_effect=fallo):
+					self.assertEqual(self.cotizar(), (200, {"error": error}), codigo)
 		self.assertEqual(self.llamar("cotizar_y_crear_viaje", TEL_T1, input={})[1], {"error": "no_autorizado"})
 		self.assertEqual(frappe.db.count("Cotizacion Flete"), antes)
 

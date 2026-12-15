@@ -19,8 +19,10 @@ NOMINATIM = "https://nominatim.openstreetmap.org/search"
 OSRM = "https://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}"
 USER_AGENT = "enfa-marketplace/0.3 (freight quote estimator)"
 CACHE_SECONDS = 3600
-# short: the browser preview must stay responsive; a trip's own estimate runs in a background job
-HTTP_TIMEOUT = 8
+# (connect, read) seconds. Short: the browser preview and the WhatsApp quote must stay responsive (a trip's own
+# estimate runs in a background job). The short connect timeout matters on hosts without IPv6 routing: requests
+# tries the IPv6 address first and only falls back to IPv4 after the connect timeout (3 calls per OSM quote).
+HTTP_TIMEOUT = (2, 8)
 
 
 def _ruta_google(origen, destino, api_key):
