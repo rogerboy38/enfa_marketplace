@@ -146,7 +146,10 @@ def _compartir_direccion(transportista, cliente):
 
 
 def crear_factura_comision(viaje):
-	"""Draft commission Sales Invoice, platform company → the transporter's Customer, for comision_monto."""
+	"""Draft commission Sales Invoice, platform company → the transporter's Customer, for comision_monto. None when
+	the commission is 0 (e.g. the sandbox MVP at 0 %, instructions-26121603): no invoice at all, draft or submitted."""
+	if flt(viaje.comision_monto) <= 0:
+		return None
 	cfg = config()
 	if not (cfg.item_comision and cfg.company_plataforma):
 		frappe.throw(_("Configure el artículo de comisión y la empresa plataforma en Configuracion Plataforma."))

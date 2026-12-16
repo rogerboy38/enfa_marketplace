@@ -167,6 +167,23 @@ class TestPlataformaV5(BaseV5):
 		iva = flt(frappe.db.get_value("Sales Taxes and Charges", {"parent": si.taxes_and_charges}, "rate"))
 		self.assertAlmostEqual(flt(si.grand_total), round(flt(viaje.comision_monto) * (1 + iva / 100), 2), places=2)
 
+	def test_comision_cero_sin_factura(self):
+		# instructions-26121603: at 0 % (sandbox MVP) no commission invoice at all, at acceptance or on delivery
+		self.cfg.porcentaje_comision = 0
+		for t in self.cfg.tramos_comision:
+			t.porcentaje_comision = 0
+		self.cfg.save()
+		antes = frappe.db.count("Sales Invoice", {"custom_tipo_factura": "Comision Plataforma"})
+		viaje, gana, pierde = self.viaje_aceptado(20000)
+		self.assertEqual((viaje.status, flt(viaje.comision_monto), flt(gana.comision_estimada)), ("Asignado", 0, 0))
+		self.assertTrue(viaje.sales_order)  # the tracking order is still created
+		self.assertFalse(viaje.factura_comision)
+		for status in ("En Transito", "Entregado"):
+			self.set_estado(viaje.name, status)
+		self.assertFalse(frappe.db.get_value("Viaje", viaje.name, "factura_comision"))
+		self.assertFalse(frappe.db.exists("Sales Invoice", {"custom_viaje": viaje.name}))
+		self.assertEqual(frappe.db.count("Sales Invoice", {"custom_tipo_factura": "Comision Plataforma"}), antes)
+
 	def test_cliente_comision_y_party_link_se_crean_una_vez(self):
 		primero = comisiones.cliente_comision(self.t1)
 		self.assertEqual(comisiones.cliente_comision(self.t1), primero)
