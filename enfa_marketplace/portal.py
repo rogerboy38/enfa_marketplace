@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import flt, get_datetime, now_datetime
 
 from enfa_marketplace import comisiones
 
@@ -34,18 +34,25 @@ def require_party(party_type):
 	return party
 
 
+def cotizaciones_cerradas(fecha_limite):
+	"""Same rule as Viaje.cotizaciones_cerradas, for list rows: the bid deadline is set and has passed."""
+	return bool(fecha_limite) and get_datetime(fecha_limite) <= now_datetime()
+
+
 @frappe.whitelist()
 def viajes_abiertos_options():
+	"""Cotizar Viaje options: open trips still taking bids (past the deadline the form would refuse them)."""
 	require_party("Supplier")
 	rows = frappe.get_all(
 		"Viaje",
 		filters={"status": "Abierto"},
-		fields=["name", "origen", "destino", "fecha", "tipo_de_unidad"],
+		fields=["name", "origen", "destino", "fecha", "tipo_de_unidad", "fecha_limite_cotizacion"],
 		order_by="fecha asc",
 	)
 	return [
 		{"value": r.name, "label": f"{r.name} · {r.origen} → {r.destino} · {r.fecha} · {r.tipo_de_unidad or ''}"}
 		for r in rows
+		if not cotizaciones_cerradas(r.fecha_limite_cotizacion)
 	]
 
 
@@ -160,7 +167,7 @@ def viajes_para_transportista(transportista):
 	viajes = frappe.get_all(
 		"Viaje",
 		filters={"status": "Abierto"},
-		fields=["name", "origen", "destino", "fecha", "tipo_de_unidad", "distancia_km", "carga"],
+		fields=["name", "origen", "destino", "fecha", "tipo_de_unidad", "distancia_km", "carga", "fecha_limite_cotizacion"],
 		order_by="fecha asc",
 	)
 	mias = {
@@ -173,6 +180,8 @@ def viajes_para_transportista(transportista):
 	}
 	for v in viajes:
 		v.mi_cotizacion = mias.get(v.name)
+		v.cerrado = cotizaciones_cerradas(v.fecha_limite_cotizacion)
+		v.cierre = get_datetime(v.fecha_limite_cotizacion).strftime("%d/%m/%Y %H:%M") if v.fecha_limite_cotizacion else ""
 	mis_cotizaciones = sorted(mias.values(), key=lambda r: r.name, reverse=True)
 	return viajes, mis_cotizaciones
 

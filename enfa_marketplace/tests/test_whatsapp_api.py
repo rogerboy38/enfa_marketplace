@@ -91,6 +91,28 @@ class TestFechaLimite(BaseWhatsApp):
 		previa.aceptar()  # the customer still chooses after the deadline
 		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "Asignado")
 
+	def test_portal_muestra_cerrado(self):
+		# instructions-26121605: past the deadline the carrier list shows Cerrado and the form no longer offers it
+		from enfa_marketplace import portal
+
+		abierto, cerrado, cotizado = self.crear_viaje(), self.crear_viaje(), self.crear_viaje()
+		self.ofertar(cotizado.name, self.t1, self.v1, 20000)
+		for v in (cerrado, cotizado):
+			frappe.db.set_value("Viaje", v.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), hours=-1))
+		filas = {v.name: v for v in portal.viajes_para_transportista(self.t1)[0]}
+		self.assertFalse(filas[abierto.name].cerrado)
+		self.assertTrue(filas[abierto.name].cierre)
+		self.assertTrue(filas[cerrado.name].cerrado and not filas[cerrado.name].mi_cotizacion)
+		self.assertTrue(filas[cotizado.name].cerrado and filas[cotizado.name].mi_cotizacion)
+		with patch("enfa_marketplace.portal.require_party", return_value=self.t1):
+			opciones = {o["value"] for o in portal.viajes_abiertos_options()}
+		self.assertIn(abierto.name, opciones)
+		self.assertNotIn(cerrado.name, opciones)
+		self.assertNotIn(cotizado.name, opciones)
+		# the form calls the options method over HTTP; the helper is not an endpoint
+		self.assertIn(portal.viajes_abiertos_options, frappe.whitelisted)
+		self.assertNotIn(portal.cotizaciones_cerradas, frappe.whitelisted)
+
 
 class TestFanout(BaseWhatsApp):
 	def test_opt_out_excluido(self):

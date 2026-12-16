@@ -10,7 +10,7 @@
 {% if not viajes %}<p class="text-muted">{{ _("No hay viajes abiertos en este momento.") }}</p>{% else %}
 <div class="table-responsive">
 <table class="table table-sm">
-	<thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Unidad") }}</th><th>{{ _("Km") }}</th><th>{{ _("Carga") }}</th><th></th></tr></thead>
+	<thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Unidad") }}</th><th>{{ _("Km") }}</th><th>{{ _("Carga") }}</th><th>{{ _("Cierre de cotizaciones") }}</th><th></th></tr></thead>
 	<tbody>
 	{% for v in viajes %}
 	<tr>
@@ -20,8 +20,10 @@
 		<td>{{ (v.tipo_de_unidad or "") | e }}</td>
 		<td>{{ v.distancia_km or "" }}</td>
 		<td>{{ (v.carga or "") | e }}</td>
+		<td>{{ v.cierre }}</td>
 		<td class="text-right">
 			{% if v.mi_cotizacion %}<span class="indicator-pill blue">{{ _("Cotizado") }}: {{ frappe.format_value(v.mi_cotizacion.tarifa, {"fieldtype": "Currency"}) }}</span>
+			{% elif v.cerrado %}<span class="indicator-pill gray enfa-cerrado">{{ _("Cerrado") }}</span>
 			{% else %}<a class="btn btn-sm btn-primary" href="/cotizar-viaje/new?viaje={{ v.name | urlencode }}">{{ _("Cotizar") }}</a>{% endif %}
 		</td>
 	</tr>
