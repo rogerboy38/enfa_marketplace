@@ -150,6 +150,11 @@ class TestModeloNegocioV6(BaseV6):
 		sup.save()
 		frappe.set_user(usuario.name)
 		try:
+			# display off (the default, sandbox MVP): no fee data reaches the carrier at all
+			self.assertEqual(comision_para_tarifa(20000, viaje.name), {"mostrar": False})
+			frappe.set_user("Administrator")
+			self.mostrar_comision()
+			frappe.set_user(usuario.name)
 			market = comision_para_tarifa(20000, viaje.name)
 			frappe.set_user("Administrator")
 			self.como_reseller()
@@ -158,7 +163,7 @@ class TestModeloNegocioV6(BaseV6):
 			reseller = comision_para_tarifa(20000, viaje.name)
 		finally:
 			frappe.set_user("Administrator")
-		self.assertEqual(market["modelo"], "Marketplace")
+		self.assertEqual((market["mostrar"], market["modelo"]), (True, "Marketplace"))
 		self.assertTrue(market["comision"] > 0)
 		self.assertEqual((reseller["modelo"], reseller["comision"], reseller["neto"]), ("Reseller", 0, 20000))
 

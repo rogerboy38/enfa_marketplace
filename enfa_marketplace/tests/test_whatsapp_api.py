@@ -353,9 +353,13 @@ class TestTransportista(BaseWhatsApp):
 		                                                               "vehiculo": self.v1, "tarifa_incluye_iva": True})
 		self.assertEqual(status, 200, r)
 		self.assertEqual((r["tarifa"], r["actualizada"], r["modelo"]), (20000, False, "Marketplace"))
-		self.assertIn("comision_estimada", r)
+		# display off (sandbox MVP): the fee is still computed on the bid but never sent to the carrier
+		self.assertNotIn("comision_estimada", r)
+		self.assertTrue(flt(frappe.db.get_value("Cotizacion Transportista", r["cotizacion"], "comision_estimada")) > 0)
+		self.mostrar_comision()
 		r2 = self.llamar("registrar_cotizacion", TEL_T1, input={"viaje": viaje.name, "tarifa": 19500, "vehiculo": self.v1})[1]
 		self.assertEqual((r2["cotizacion"], r2["tarifa"], r2["actualizada"]), (r["cotizacion"], 19500, True))
+		self.assertTrue(r2["comision_estimada"] > 0)
 		self.assertEqual(frappe.db.count("Cotizacion Transportista", {"viaje": viaje.name}), 1)
 
 	def test_registrar_errores(self):
@@ -377,6 +381,7 @@ class TestTransportista(BaseWhatsApp):
 		self.assertEqual(self.llamar("registrar_cotizacion", TEL_CLIENTE, input=cuerpo)[1], {"error": "no_autorizado"})
 
 	def test_reseller_sin_comision(self):
+		self.mostrar_comision()  # even when fees are shown, a Reseller trip has none
 		frappe.db.set_value("Company", self.company, "custom_modelo_negocio", comisiones.MODELO_RESELLER)
 		viaje = self.crear_viaje()
 		r = self.llamar("registrar_cotizacion", TEL_T1, input={"viaje": viaje.name, "tarifa": 20000, "vehiculo": self.v1})[1]

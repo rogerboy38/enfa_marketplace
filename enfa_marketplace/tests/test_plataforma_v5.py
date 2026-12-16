@@ -25,6 +25,14 @@ class BaseV5(unittest.TestCase):
 		frappe.set_user("Administrator")
 		frappe.db.savepoint("test_v5")
 		self.cfg = frappe.get_single("Configuracion Plataforma")
+		# fixed fee rates, whatever the site runs with (the sandbox charges 0 %, instructions-26121602); rolled back
+		self.cfg.porcentaje_comision = 1.8
+		self.cfg.set("tramos_comision", [
+			{"desde_usuarios": 1, "hasta_usuarios": 100, "porcentaje_comision": 1.8},
+			{"desde_usuarios": 101, "hasta_usuarios": 500, "porcentaje_comision": 2.5},
+			{"desde_usuarios": 501, "hasta_usuarios": 0, "porcentaje_comision": 3.5},
+		])
+		self.cfg.save()
 		self.company = self.cfg.company_plataforma
 		self.cliente = self.crear_cliente(f"{PREFIJO} Cliente")
 		self.t1, self.v1 = self.crear_transportista("1", "Company")
@@ -37,6 +45,10 @@ class BaseV5(unittest.TestCase):
 		frappe.clear_cache(doctype="Configuracion Plataforma")
 
 	# helpers
+
+	def mostrar_comision(self, valor=1):
+		frappe.db.set_single_value("Configuracion Plataforma", "mostrar_comision_transportista", valor)
+		frappe.clear_document_cache("Configuracion Plataforma", "Configuracion Plataforma")
 
 	def asegurar_unidad(self):
 		"""A fresh site has no Tipo de Unidad: create one (rolled back with the savepoint)."""

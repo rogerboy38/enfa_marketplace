@@ -25,6 +25,12 @@ def config():
 	return frappe.get_cached_doc("Configuracion Plataforma")
 
 
+def mostrar_comision_transportista():
+	"""Configuracion Plataforma.mostrar_comision_transportista: whether carrier-facing screens show the platform fee
+	and the net (off for the sandbox MVP, instructions-26121602). Display only: the fee is still computed."""
+	return bool(config().mostrar_comision_transportista)
+
+
 def company_plataforma():
 	return config().company_plataforma or frappe.db.get_single_value("Global Defaults", "default_company")
 

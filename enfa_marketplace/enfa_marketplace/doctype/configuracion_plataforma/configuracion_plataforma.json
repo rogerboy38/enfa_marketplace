@@ -15,6 +15,7 @@
   "horas_limite_cotizacion",
   "section_comision",
   "porcentaje_comision",
+  "mostrar_comision_transportista",
   "column_break_comision",
   "transportistas_activos",
   "porcentaje_comision_vigente",
@@ -95,6 +96,13 @@
    "default": "1.8",
    "reqd": 1,
    "description": "Se usa cuando ningún tramo coincide con el número de transportistas activos."
+  },
+  {
+   "fieldname": "mostrar_comision_transportista",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Mostrar Comisión al Transportista",
+   "description": "Muestra la comisión de la plataforma y el neto al transportista (Cotizar Viaje, Viajes Abiertos, WhatsApp). Apagado: solo ve su tarifa. No cambia el cálculo ni la factura de comisión."
   },
   {
    "fieldname": "column_break_comision",
@@ -197,7 +205,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-14 22:00:00.000000",
+ "modified": "2026-12-16 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Configuracion Plataforma",

@@ -593,8 +593,8 @@ def registrar_cotizacion(telefono, args):
 		"vehiculo": cot.vehiculo,
 		"modelo": viaje.tier,
 	}
-	if viaje.tier == comisiones.TIER_MARKETPLACE:
-		# the carrier's own fee on its own bid (as on the portal); none on Reseller trips (K6)
+	if viaje.tier == comisiones.TIER_MARKETPLACE and comisiones.mostrar_comision_transportista():
+		# the carrier's own fee on its own bid (as on the portal, when shown to carriers); none on Reseller trips (K6)
 		datos["comision_estimada"] = flt(cot.comision_estimada)
 	return datos
 
