@@ -64,6 +64,12 @@ def _imagen_publica(url):
 @rate_limit(limit=120, seconds=60)
 def get_transportista_publico(slug):
 	"""Public landing data for a carrier with its page enabled: profile, vehicle types and plan features."""
+	return transportista_publico(slug)
+
+
+def transportista_publico(slug):
+	"""Same data without the HTTP rate limit, for server-rendered pages (the limiter keys on the request, so a page
+	controller calling the decorated endpoint would count every page view against the visitor's IP)."""
 	slug = (slug or "").strip().lower()
 	if not slug or not SLUG.match(slug):
 		frappe.throw(_("Slug requerido."), frappe.ValidationError)

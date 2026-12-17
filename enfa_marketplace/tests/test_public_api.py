@@ -125,3 +125,44 @@ class TestFolioPublico(BasePublico):
 	def test_folio_unico(self):
 		self.cotizacion()
 		self.assertRaises(frappe.UniqueValidationError, self.cotizacion)
+
+
+class TestPaginaTransportista(BasePublico):
+	def pagina(self, ruta):
+		"""Render a route as a guest. Dynamic route rules only resolve inside a request, so build one."""
+		from frappe.utils import set_request
+		from frappe.website.serve import get_response
+
+		frappe.set_user("Guest")
+		frappe.flags.redirect_location = None
+		set_request(method="GET", path=ruta)
+		try:
+			return get_response()
+		finally:
+			del frappe.local.request  # the rate limiter and other tests check for a request
+			frappe.set_user("Administrator")
+
+	def test_pagina_publica(self):
+		for ruta in (f"/transportista/{SLUG}", f"/transportista/{SLUG}/landscape"):
+			r = self.pagina(ruta)
+			html = r.get_data(as_text=True)
+			self.assertEqual(r.status_code, 200, ruta)
+			self.assertIn('class="t-name"', html)
+			self.assertIn("phone=" + TEL_T1.lstrip("+"), html)
+			self.assertIn(f'href="/login?redirect-to=%2Fsolicitar-viaje%2Fnew%3Ftransportista%3D{SLUG}"', html)
+
+	def test_escapa_datos_del_transportista(self):
+		frappe.db.set_value("Supplier", self.t1, {
+			"custom_descripcion_publica": '<script>alert("x")</script>',
+			"custom_color": "red;}</style><script>alert(1)</script>",
+		})
+		html = self.pagina(f"/transportista/{SLUG}").get_data(as_text=True)
+		self.assertNotIn("<script>alert", html)
+		self.assertIn("&lt;script&gt;", html)
+		self.assertIn("--accent: #f97316", html)
+
+	def test_no_encontrado_redirige_temporal(self):
+		frappe.db.set_value("Supplier", self.t1, "custom_public_enabled", 0)
+		r = self.pagina(f"/transportista/{SLUG}")
+		self.assertEqual(r.status_code, 302)
+		self.assertTrue(r.headers["Location"].endswith("/transportista-no-encontrado"))

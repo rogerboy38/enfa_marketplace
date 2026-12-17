@@ -784,7 +784,16 @@ Guest endpoints (rate-limited per IP):
   - The bot role and desk sales staff also get `cliente`, `viaje` and the lead's name, mobile and email.
 - Supplier validate: normalizes the slug, refuses an enabled page without a slug, and validates the public WhatsApp.
 
-Next: the `/transportista/<slug>` page, the widget that writes the folio, and Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
+Public page (BUILT 2026-12-17): `/transportista/<slug>` and `/transportista/<slug>/landscape` both render `www/transportista/landscape` (website_route_rules).
+- Data: from `transportista_publico()`, the endpoint's core without the HTTP rate limit. The limiter keys on the request, so calling the decorated endpoint from a page would count every page view.
+- Not cached.
+- Escaping: every carrier-entered value is escaped (Frappe's Jinja does not autoescape). The accent color must be a plain hex value, otherwise #f97316 is used.
+- Not found: an unknown, disabled or invalid slug gets a 302 (not a cached 301) to `/transportista-no-encontrado`.
+- CTAs:
+  - WhatsApp: `api.whatsapp.com/send` with the public number and a prefilled message.
+  - "Cotizar flete": `/solicitar-viaje/new?transportista=<slug>`, through `/login?redirect-to=` for guests. The web form needs a customer login, so a guest would get 403.
+
+Next: a public quote form that reads `?transportista=` and writes the folio, and Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
 
 ---
 
