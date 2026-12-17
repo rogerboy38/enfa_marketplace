@@ -327,6 +327,7 @@ scheduler_events = {
 website_route_rules = [
 	{"from_route": "/mis-viajes", "to_route": "mis_viajes"},
 	{"from_route": "/viajes-abiertos", "to_route": "viajes_abiertos"},
+	{"from_route": "/cotizar-flete", "to_route": "cotizar_flete"},
 	{"from_route": "/transportista/<slug>/operacion", "to_route": "transportista/operacion"},
 	{"from_route": "/transportista/<slug>/landscape", "to_route": "transportista/landscape"},
 	{"from_route": "/transportista/<slug>", "to_route": "transportista/landscape"},

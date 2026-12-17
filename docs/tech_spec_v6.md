@@ -837,6 +837,39 @@ Public page (BUILT 2026-12-17): `/transportista/<slug>` and `/transportista/<slu
 - Mis Viajes shows the folio.
 - The trip itself stays a marketplace trip open to every carrier: the slug records where the customer came from; it does not assign the carrier.
 
+### 12.5 Public quote form `/cotizar-flete[?transportista=<slug>]` (BUILT 2026-12-17, instructions-26121705)
+
+Decisions confirmed by the owner (26121705):
+- A plate owned by another carrier blocks the row.
+- Saving replaces the routes; vehicles are added or updated only.
+- Folio is `KOR-` plus 6 characters, no 0/O/1/I/L.
+- A trip from a carrier page stays open to every Marketplace carrier; the slug is provenance only.
+- In production the worker creates a deferred folio.
+
+**The form:** no login.
+- Fields: origen, destino, unit type (the carrier's types first), optional date and cargo, optional name, WhatsApp and email.
+- A honeypot field catches bots.
+- The carrier's frequent routes appear as chips (no prices).
+- The landing page's "Cotizar flete" button opens this form; it no longer goes to the login page.
+
+**`api.public.cotizar_publico`** (guest, POST, 10 per 10 minutes per IP):
+- Validation: inputs, an active unit type, a future date, WhatsApp in E.164, email format.
+- Route and engine via `calcular_estimado`. No route or no rate returns `{ok: false, mensaje}` and creates nothing.
+- Otherwise it creates a submitted Cotizacion Flete (estado Enviada), via `crear_cotizacion_folio`, shared with the portal-trip path:
+  - `custom_folio_publico`
+  - `custom_origen_publico`: Widget with a slug, Portal without
+  - `custom_transportista_slug`
+  - `vigencia_hasta` = today + 7, which the daily job expires
+  - `cliente` empty: it is mandatory only without a public folio (`mandatory_depends_on`), and `crear_viaje` refuses until a customer is assigned
+- With any contact data it creates or updates a Lead (`custom_folio_cotizacion`, `custom_origen_widget`, `custom_transportista_slug`). A returning WhatsApp or email number keeps one Lead, which takes the newest folio.
+- Returns folio, price, distance, duration, validity and `whatsapp_url`.
+
+**"Quiero que me atiendan por WhatsApp":**
+- Text: "Hola, coticé la ruta {origen} → {destino} ({unidad}). Folio: {folio}. Quiero que me atiendan por WhatsApp."
+- Number: `ENFA Settings.whatsapp_plataforma` (the Kapso channel, E.164) when set, else the carrier's public WhatsApp; otherwise no button.
+
+`buscar_folio_publico` accepts the 6-character folios in any case. Guests get no contact data.
+
 Next: Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
 
 ---

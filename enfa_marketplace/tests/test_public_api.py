@@ -149,7 +149,7 @@ class TestPaginaTransportista(BasePublico):
 			self.assertEqual(r.status_code, 200, ruta)
 			self.assertIn('class="t-name"', html)
 			self.assertIn("phone=" + TEL_T1.lstrip("+"), html)
-			self.assertIn(f'href="/login?redirect-to=%2Fsolicitar-viaje%2Fnew%3Ftransportista%3D{SLUG}"', html)
+			self.assertIn(f'href="/cotizar-flete?transportista={SLUG}"', html)
 
 	def test_escapa_datos_del_transportista(self):
 		frappe.db.set_value("Supplier", self.t1, {

@@ -125,6 +125,8 @@ class CotizacionFlete(Document):
 	def crear_viaje(self):
 		"""The accepted quote opens its Viaje. flags.valores_viaje adds trip fields the quote does not carry
 		(e.g. peso_kg from the WhatsApp channel); flags.ignore_permissions also applies to the new Viaje."""
+		if not self.cliente:
+			frappe.throw(_("Asigne el cliente a la cotización {0} antes de crear el viaje.").format(self.name))
 		viaje = frappe.get_doc(
 			{
 				"doctype": "Viaje",

@@ -6,17 +6,20 @@ plates are not listed, and a folio lookup shows the customer / lead details only
 
 import re
 import secrets
+from urllib.parse import quote
 
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import flt
 
+from enfa_marketplace import comisiones
 from enfa_marketplace.api.whatsapp import E164, normalizar_whatsapp
 
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 FOLIO = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
 FOLIO_PREFIJO = "KOR-"
+VIGENCIA_DIAS_PUBLICA = 7  # a public estimate is valid for a week (Cotizacion Flete expires it daily)
 FOLIO_ALFABETO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: read aloud or typed from a phone
 ROLES_DETALLE = {"ENFA WhatsApp Bot", "System Manager", "Sales User", "Sales Manager"}
 
@@ -188,6 +191,11 @@ def supplier_por_slug(slug):
 @rate_limit(limit=120, seconds=60)
 def opciones_transportista(slug):
 	"""Solicitar Viaje prefill for ?transportista=<slug>: the carrier's unit types and frequent routes. No prices."""
+	return datos_prefill(slug)
+
+
+def datos_prefill(slug):
+	"""opciones_transportista without the HTTP rate limit, for server-rendered pages."""
 	supplier = supplier_por_slug(slug)
 	if not supplier:
 		return {"transportista": None, "tipos_de_unidad": [], "rutas": []}
@@ -217,6 +225,39 @@ def nuevo_folio():
 	frappe.throw(_("No pudimos generar un folio; inténtelo de nuevo."))
 
 
+def crear_cotizacion_folio(valores, estimado, slug, origen_publico, aceptar=False):
+	"""Submitted Cotizacion Flete with a new public folio, from a route estimate (calcular_estimado). aceptar=True also
+	sets it Aceptada (a trip is already linked through valores["viaje"], so no second Viaje is created)."""
+	cf = frappe.get_doc(
+		{
+			"doctype": "Cotizacion Flete",
+			"company": comisiones.company_plataforma(),
+			**valores,
+			"fuente_ruta": "Google Maps" if estimado.fuente == "Google Maps" else "Manual",
+			"distancia_km": flt(estimado.distancia_km, 1),
+			"duracion_horas": flt(estimado.duracion_horas, 2),
+			"casetas_ida_api": flt(estimado.get("casetas_api"), 2),
+			"custom_folio_publico": nuevo_folio(),
+			"custom_origen_publico": origen_publico,
+			"custom_transportista_slug": slug,
+		}
+	)
+	cf.flags.ignore_permissions = True
+	mute = frappe.flags.mute_messages
+	frappe.flags.mute_messages = True  # no desk alerts on the customer's screen
+	try:
+		cf.insert()
+		cf.submit()
+		if aceptar:
+			cf.reload()  # stored precision; Update after Submit compares every field with the database
+			cf.flags.ignore_permissions = True
+			cf.estado = "Aceptada"
+			cf.save()
+	finally:
+		frappe.flags.mute_messages = mute
+	return cf
+
+
 def cotizacion_publica(viaje):
 	"""Quote with a public folio for a portal trip that came from a carrier's page (Viaje.transportista_slug), from the
 	cached route estimate. Returns the Cotizacion Flete name, or None while the route is not known yet (the
@@ -228,41 +269,147 @@ def cotizacion_publica(viaje):
 	estimado = calcular_estimado(viaje.origen, viaje.destino, viaje.tipo_de_unidad, viaje.cliente, solo_cache=True)
 	if not estimado or not flt(estimado.distancia_km):
 		return None
-	cf = frappe.get_doc(
+	cf = crear_cotizacion_folio(
 		{
-			"doctype": "Cotizacion Flete",
 			"cliente": viaje.cliente,
-			"company": viaje.company,
+			"company": viaje.company or comisiones.company_plataforma(),
 			"origen": viaje.origen,
 			"destino": viaje.destino,
 			"fecha_viaje": viaje.fecha,
 			"tipo_de_unidad": viaje.tipo_de_unidad,
 			"carga": viaje.carga,
 			"viaje": viaje.name,
-			"fuente_ruta": "Google Maps" if estimado.fuente == "Google Maps" else "Manual",
-			"distancia_km": flt(estimado.distancia_km, 1),
-			"duracion_horas": flt(estimado.duracion_horas, 2),
-			"casetas_ida_api": flt(estimado.get("casetas_api"), 2),
-			"custom_folio_publico": nuevo_folio(),
-			"custom_origen_publico": "Widget",
-			"custom_transportista_slug": viaje.transportista_slug,
-		}
+		},
+		estimado,
+		viaje.transportista_slug,
+		"Widget",
+		aceptar=True,
 	)
-	cf.flags.ignore_permissions = True
-	mute = frappe.flags.mute_messages
-	frappe.flags.mute_messages = True  # no desk alerts on the customer's screen
-	try:
-		cf.insert()
-		cf.submit()
-		cf.reload()
-		cf.flags.ignore_permissions = True
-		cf.estado = "Aceptada"
-		cf.save()  # the trip is already linked, so no second Viaje is created
-	finally:
-		frappe.flags.mute_messages = mute
 	frappe.db.set_value(
 		"Viaje", viaje.name,
 		{"cotizacion_flete": cf.name, "precio_cotizado": cf.precio_sugerido, "costo_cotizado": cf.costo_total},
 	)
 	viaje.cotizacion_flete = cf.name
 	return cf.name
+
+
+def whatsapp_destino(slug=None):
+	"""Number for "Quiero que me atiendan por WhatsApp": the platform's channel (Kapso) when configured, else the
+	carrier's public WhatsApp."""
+	numero = frappe.db.get_single_value("ENFA Settings", "whatsapp_plataforma")
+	if not numero and slug:
+		supplier = supplier_por_slug(slug)
+		if supplier:
+			datos = frappe.db.get_value("Supplier", supplier, ["custom_whatsapp_publico", "custom_whatsapp"], as_dict=True)
+			numero = datos.custom_whatsapp_publico or datos.custom_whatsapp
+	return numero or None
+
+
+def mensaje_whatsapp(cf):
+	"""Prefilled text. "Coticé la ruta" and "Folio:" are what the Kapso intent looks for."""
+	return _("Hola, coticé la ruta {0} → {1} ({2}). Folio: {3}. Quiero que me atiendan por WhatsApp.").format(
+		cf.origen, cf.destino, cf.tipo_de_unidad, cf.custom_folio_publico
+	)
+
+
+def whatsapp_url(numero, texto):
+	return "https://api.whatsapp.com/send/?phone={}&text={}&type=phone_number&app_absent=0".format(
+		quote(numero.lstrip("+")), quote(texto)
+	)
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(limit=10, seconds=10 * 60)
+def cotizar_publico(origen, destino, tipo_de_unidad, transportista=None, fecha=None, carga=None, nombre=None,
+                    telefono=None, email=None, sitio_web=None):
+	"""Public quote form (/cotizar-flete, optionally ?transportista=<slug>): route + Cotizacion Flete engine →
+	submitted quote with a public folio, an optional Lead with the contact data, and the WhatsApp link with the folio.
+	Guest, rate-limited; sitio_web is a honeypot that real visitors never fill."""
+	from enfa_marketplace.estimacion import calcular_estimado
+
+	if sitio_web:
+		frappe.throw(_("Solicitud no válida."))
+	origen, destino = (origen or "").strip()[:140], (destino or "").strip()[:140]
+	if not (origen and destino):
+		frappe.throw(_("Indique origen y destino."))
+	if not frappe.db.exists("Tipo de Unidad", {"name": tipo_de_unidad, "activo": 1}):
+		frappe.throw(_("Tipo de Unidad no válido."))
+	slug = (transportista or "").strip().lower()
+	slug = slug if supplier_por_slug(slug) else None
+	telefono = normalizar_whatsapp((telefono or "").strip()[:20])
+	if telefono and not E164.match(telefono if telefono.startswith("+") else "+" + telefono):
+		frappe.throw(_("WhatsApp no válido: incluya la clave de país, por ejemplo +5215512345678."))
+	if telefono and not telefono.startswith("+"):
+		telefono = "+" + telefono
+	email = (email or "").strip()[:140]
+	if email and not frappe.utils.validate_email_address(email):
+		frappe.throw(_("Correo no válido."))
+	fecha = frappe.utils.getdate(fecha) if fecha else None
+	if fecha and fecha < frappe.utils.getdate():
+		frappe.throw(_("La fecha del viaje ya pasó."))
+
+	estimado = calcular_estimado(origen, destino, tipo_de_unidad)
+	if not estimado or not flt(estimado.distancia_km):
+		return {"ok": False, "mensaje": _("No pudimos calcular la ruta. Revise origen y destino o escríbanos por WhatsApp.")}
+	if flt(estimado.precio_estimado) <= 0:
+		return {"ok": False, "mensaje": _("No tenemos tarifa para esa unidad todavía. Escríbanos por WhatsApp.")}
+
+	cf = crear_cotizacion_folio(
+		{
+			"origen": origen,
+			"destino": destino,
+			"tipo_de_unidad": tipo_de_unidad,
+			"fecha_viaje": fecha,
+			"carga": (carga or "").strip()[:500] or None,
+			"vigencia_hasta": frappe.utils.add_days(frappe.utils.today(), VIGENCIA_DIAS_PUBLICA),
+		},
+		estimado,
+		slug,
+		"Widget" if slug else "Portal",
+	)
+	lead = registrar_lead(cf, slug, nombre, telefono, email) if (nombre or telefono or email) else None
+
+	numero = whatsapp_destino(slug)
+	return {
+		"ok": True,
+		"folio": cf.custom_folio_publico,
+		"precio_estimado": flt(cf.precio_sugerido, 2),
+		"moneda": cf.moneda or "MXN",
+		"distancia_km": round(flt(cf.distancia_km), 1),
+		"duracion_horas": round(flt(estimado.duracion_horas), 1),
+		"incluye_casetas": estimado.incluye_casetas,
+		"fuente": estimado.fuente,
+		"vigencia_hasta": str(cf.vigencia_hasta) if cf.vigencia_hasta else None,
+		"lead": bool(lead),
+		"whatsapp_url": whatsapp_url(numero, mensaje_whatsapp(cf)) if numero else None,
+	}
+
+
+def registrar_lead(cf, slug, nombre, telefono, email):
+	"""Lead for the public quote's contact data. A returning visitor (same WhatsApp or email) keeps one Lead, which
+	takes the newest folio: ERPNext refuses a second Lead with the same email."""
+	origen = "Widget" if slug else "Portal"
+	existente = None
+	if telefono:
+		existente = frappe.db.get_value("Lead", {"mobile_no": telefono}, "name")
+	if not existente and email:
+		existente = frappe.db.get_value("Lead", {"email_id": email}, "name")
+	if existente:
+		frappe.db.set_value(
+			"Lead", existente,
+			{"custom_folio_cotizacion": cf.custom_folio_publico, "custom_origen_widget": origen,
+			 "custom_transportista_slug": slug},
+		)
+		return existente
+	return frappe.get_doc(
+		{
+			"doctype": "Lead",
+			"first_name": (nombre or "").strip()[:100] or _("Prospecto {0}").format(cf.custom_folio_publico),
+			"mobile_no": telefono,
+			"whatsapp_no": telefono,
+			"email_id": email or None,
+			"custom_folio_cotizacion": cf.custom_folio_publico,
+			"custom_origen_widget": origen,
+			"custom_transportista_slug": slug,
+		}
+	).insert(ignore_permissions=True).name
