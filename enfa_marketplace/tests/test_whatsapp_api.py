@@ -206,7 +206,7 @@ class TestAuth(BaseWhatsApp):
 
 class TestIdentificar(BaseWhatsApp):
 	CLAVES = {"role", "customer", "supplier", "display_name", "open_bid_request", "open_viajes", "locale",
-	          "supplier_slug", "viajes_abiertos"}
+	          "supplier_slug", "viajes_abiertos", "lead", "whatsapp_registered"}
 
 	def contacto(self, telefono, *links):
 		c = frappe.get_doc({"doctype": "Contact", "first_name": f"{PREFIJO} Contacto",
@@ -532,3 +532,107 @@ class TestCanalCarrierFolio(BaseWhatsApp):
 		c = self.llamar("identify_contact", TEL_CLIENTE)[1]
 		self.assertEqual((c["supplier_slug"], c["viajes_abiertos"]), (None, []))
 		self.assertTrue(any(viaje.name in t for t in c["open_viajes"]))  # unchanged: the customer's strings
+
+
+class TestLeadWhatsApp(BaseWhatsApp):
+	"""instructions-26121709: registrar_lead_whatsapp for unknown numbers, identify_contact lead keys."""
+
+	TEL = "+5215511110091"
+	folio = TestCanalCarrierFolio.folio
+
+	def registrar(self, telefono=TEL, **entrada):
+		return self.llamar("registrar_lead_whatsapp", telefono, input=entrada)
+
+	def test_crea_y_es_idempotente(self):
+		r = self.llamar("identify_contact", self.TEL)[1]
+		self.assertEqual((r["role"], r["lead"], r["whatsapp_registered"]), ("unknown", None, False))
+		status, r = self.registrar()
+		self.assertEqual(status, 200, r)
+		self.assertEqual((r["ok"], r["created"], r["updated"], r["folio"], r["cotizacion"], r["origen_widget"],
+		                  r["transportista_slug"], r["lead_name"]),
+		                 (True, True, False, None, None, "WhatsApp", None, "WhatsApp 0091"))
+		lead = frappe.get_doc("Lead", r["lead"])
+		self.assertEqual((lead.mobile_no, lead.phone, lead.whatsapp_no, lead.custom_origen_widget, lead.status),
+		                 (self.TEL, self.TEL, self.TEL, "WhatsApp", "Open"))
+		self.assertTrue(lead.company)
+		contacto = frappe.get_doc("Contact", r["contact"])
+		self.assertIn(("Lead", lead.name), [(l.link_doctype, l.link_name) for l in contacto.links])
+		self.assertIn(self.TEL, [p.phone for p in contacto.phone_nos if p.is_primary_mobile_no])
+		# same subscriber in other formats: the same Lead, nothing changes
+		for llega in (self.TEL, self.TEL[1:], "+525511110091"):
+			r2 = self.llamar("registrar_lead_whatsapp", llega)[1]
+			self.assertEqual((r2["lead"], r2["created"], r2["updated"]), (lead.name, False, False), llega)
+		self.assertEqual(frappe.db.count("Lead", {"mobile_no": self.TEL}), 1)
+		r = self.llamar("identify_contact", "525511110091")[1]
+		self.assertEqual((r["role"], r["customer"], r["lead"], r["whatsapp_registered"]), ("unknown", None, lead.name, True))
+
+	def test_nombre_reemplaza_solo_el_automatico(self):
+		lead = self.registrar(nombre="12")[1]["lead"]  # not a name: the made-up one is used
+		self.assertEqual(frappe.db.get_value("Lead", lead, "lead_name"), "WhatsApp 0091")
+		r = self.registrar(nombre="  Guadalupe   Hernández ")[1]
+		self.assertEqual((r["lead"], r["created"], r["updated"], r["lead_name"]), (lead, False, True, "Guadalupe Hernández"))
+		self.assertEqual(frappe.db.get_value("Contact", r["contact"], "first_name"), "Guadalupe Hernández")
+		r = self.registrar(nombre="Otra Persona")[1]
+		self.assertEqual((r["updated"], r["lead_name"]), (False, "Guadalupe Hernández"))  # a real name is never overwritten
+
+	def test_folio_slug_y_mensaje(self):
+		frappe.db.set_value("Supplier", self.t1, {"custom_slug": "zz-t1-slug", "custom_public_enabled": 1})
+		cf = self.folio(folio="KOR-ZZW4X5", slug=None)
+		r = self.registrar(folio="kor-zzw4x5", transportista_slug="ZZ-T1-SLUG", origen="Inventado", mensaje="Hola <b>Kapso</b>")[1]
+		self.assertEqual((r["created"], r["folio"], r["folio_error"], r["cotizacion"], r["transportista_slug"], r["origen_widget"]),
+		                 (True, "KOR-ZZW4X5", None, cf.name, "zz-t1-slug", "WhatsApp"))
+		lead = frappe.get_doc("Lead", r["lead"])
+		self.assertEqual((lead.custom_folio_cotizacion, lead.custom_transportista_slug), ("KOR-ZZW4X5", "zz-t1-slug"))
+		comentario = frappe.db.get_value("Comment", {"reference_doctype": "Lead", "reference_name": lead.name,
+		                                             "comment_type": "Comment"}, "content")
+		self.assertIn("Hola &lt;b&gt;Kapso&lt;/b&gt;", comentario)
+		# filled fields are kept; an unknown folio does not fail
+		otro = self.folio(folio="KOR-ZZW5X6", slug="otro-slug")
+		r = self.registrar(folio="KOR-ZZW5X6")[1]
+		self.assertEqual((r["created"], r["updated"], r["cotizacion"]), (False, False, otro.name))
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, "custom_folio_cotizacion"), "KOR-ZZW4X5")
+		r = self.registrar(folio="KOR-NOEXIS")[1]
+		self.assertEqual((r["ok"], r["folio"], r["folio_error"], r["cotizacion"]), (True, None, "folio_no_encontrado", None))
+
+	def test_slug_del_folio_y_desconocido(self):
+		cf = self.folio(folio="KOR-ZZW6X7", slug="zz-slug-folio")
+		r = self.registrar(folio="KOR-ZZW6X7", transportista_slug="no-existe-zz")[1]
+		self.assertEqual((r["cotizacion"], r["transportista_slug"]), (cf.name, "zz-slug-folio"))
+
+	def test_lead_del_formulario_sin_telefono(self):
+		self.folio(folio="KOR-ZZW7X8")
+		previo = frappe.get_doc({"doctype": "Lead", "first_name": "Prospecto KOR-ZZW7X8", "email_id": "zz.w7x8@example.com",
+		                         "custom_folio_cotizacion": "KOR-ZZW7X8", "custom_origen_widget": "Portal"}).insert()
+		ajeno = frappe.get_doc({"doctype": "Lead", "first_name": "Ajeno ZZ", "mobile_no": "+5215511110089",
+		                        "custom_folio_cotizacion": "KOR-ZZW7X8"}).insert()
+		r = self.registrar(folio="KOR-ZZW7X8", nombre="Ana Prospecto")[1]
+		self.assertEqual((r["lead"], r["created"], r["updated"], r["lead_name"], r["origen_widget"]),
+		                 (previo.name, False, True, "Ana Prospecto", "Portal"))
+		self.assertEqual(frappe.db.get_value("Lead", previo.name, "mobile_no"), self.TEL)
+		self.assertNotEqual(r["lead"], ajeno.name)
+		# the Lead already has another phone: a second number with the same folio gets its own Lead
+		r = self.registrar(telefono="+5215511110088", folio="KOR-ZZW7X8")[1]
+		self.assertTrue(r["created"])
+
+	def test_existente_por_contacto(self):
+		lead = frappe.get_doc({"doctype": "Lead", "first_name": "Por Contacto ZZ", "email_id": "zz.contacto@example.com"}).insert()
+		frappe.get_doc({"doctype": "Contact", "first_name": "Por Contacto ZZ",
+		                "phone_nos": [{"phone": "55 1111 0091", "is_primary_mobile_no": 1}],
+		                "links": [{"link_doctype": "Lead", "link_name": lead.name}]}).insert(ignore_permissions=True)
+		self.assertEqual(self.llamar("identify_contact", self.TEL)[1]["lead"], lead.name)
+		r = self.registrar()[1]
+		self.assertEqual((r["lead"], r["created"], r["updated"]), (lead.name, False, True))  # mobile_no filled in
+
+	def test_errores_y_partes_existentes(self):
+		self.assertEqual(self.llamar("registrar_lead_whatsapp", None)[1], {"error": "falta_campo", "campo": "phone"})
+		self.assertEqual(self.registrar(telefono="12345")[1], {"error": "falta_campo", "campo": "phone"})
+		with patch("enfa_marketplace.api.whatsapp.lead_de", side_effect=RuntimeError("falla")), patch("frappe.log_error") as log:
+			antes = frappe.db.count("Lead")
+			self.assertEqual(self.registrar(nombre="Nadie ZZ")[1], {"error": "no_procesado"})
+			self.assertEqual(frappe.db.count("Lead"), antes)
+		log.assert_called_once()  # mocked: a real Error Log is written outside the test's rollback
+		self.assertEqual(self.llamar("registrar_lead_whatsapp", self.TEL, usuario="Guest")[0], 403)
+		c = self.llamar("identify_contact", TEL_CLIENTE)[1]
+		self.assertEqual((c["role"], c["customer"], c["whatsapp_registered"]), ("customer", self.cliente, True))
+		t = self.llamar("identify_contact", TEL_T1)[1]
+		self.assertEqual((t["role"], t["supplier"], t["whatsapp_registered"]), ("carrier", self.t1, True))

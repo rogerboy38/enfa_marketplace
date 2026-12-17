@@ -886,6 +886,19 @@ Decisions confirmed by the owner (26121705):
 
 Next: Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
 
+### 12.7 Lead for unknown WhatsApp numbers (BUILT 2026-12-17, instructions-26121709)
+
+- **`registrar_lead_whatsapp`** (bot auth; phone from the body root; optional `nombre`, `folio`, `transportista_slug`, `origen` (Widget | WhatsApp | Portal, default WhatsApp), `mensaje`):
+  - The caller's Lead is found with `lead_de(phone)`: `mobile_no`, `phone` or `whatsapp_no` matching digit-only (same variants as Contact Phone identity), else a Contact linked to a Lead with a matching Contact Phone. If there is none and the folio's Lead from the public form has no phone, that Lead is used. A folio Lead with another number is never taken over.
+  - **Found:** only empty fields are filled (`mobile_no`, `whatsapp_no`, `custom_origen_widget`, `custom_folio_cotizacion`, `custom_transportista_slug`). `nombre` replaces only a made-up name ("WhatsApp 1234", "Prospecto KOR-…"). Returns `created: false`, and `updated: true` when something changed.
+  - **Not found:** a Lead is created with `lead_name` = `nombre` (letters, accents, spaces, ' . -, 2–120 characters) or "WhatsApp " + the last 4 digits. It also gets `mobile_no`, `phone` and `whatsapp_no` set to the E.164 number, `status` Open, and `company` from Global Defaults, else Configuracion Plataforma. `utm_source` is set to WhatsApp only when that UTM Source exists. `mensaje` is saved as a comment.
+  - **Contact:** the Lead always ends with a linked Contact whose Contact Phone is the caller's (primary mobile), whether it was created by ERPNext's CRM Settings auto-contact or by this endpoint.
+  - **Folio and slug:** a valid folio of a non-cancelled Cotizacion Flete gives `folio` and `cotizacion`. An unknown folio gives `folio: null`, `folio_error: "folio_no_encontrado"` and is still `ok`. `transportista_slug` must be an enabled public carrier's slug, else the folio quote's slug, else it is ignored.
+  - **Response:** `{ok, lead, created, updated, contact (Contact ID), lead_name, folio, folio_error, cotizacion, origen_widget, transportista_slug}`.
+  - **Errors:** `falta_campo phone`; `no_procesado` on an unexpected error (rolled back and written to the Error Log).
+  - Runs with ignore_permissions behind the bot token; no DocPerm was added to ENFA WhatsApp Bot.
+- **`identify_contact`** adds `lead` (the caller's Lead or null, for every role) and `whatsapp_registered` (true when the number is a customer, carrier or Lead). `role` stays `unknown` for a caller who is only a Lead, so existing routing is unchanged.
+
 ---
 
 ## 13. Accountant and legal sign-off (gate for PROD)

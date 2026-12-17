@@ -101,8 +101,12 @@ def variantes_digitos(telefono):
 	return sorted(variantes)
 
 
-# the stored phone with +, spaces, dashes, dots and parentheses dropped (SQL side of the digit-only match)
-_TELEFONO_LIMPIO = "replace(replace(replace(replace(replace(replace(cp.phone, '+', ''), ' ', ''), '-', ''), '.', ''), '(', ''), ')', '')"
+def _sql_digitos(columna):
+	"""A stored phone with +, spaces, dashes, dots and parentheses dropped (SQL side of the digit-only match)."""
+	return f"replace(replace(replace(replace(replace(replace({columna}, '+', ''), ' ', ''), '-', ''), '.', ''), '(', ''), ')', '')"
+
+
+_TELEFONO_LIMPIO = _sql_digitos("cp.phone")
 
 
 def _parte_por_contacto(doctype, telefono):
@@ -135,6 +139,31 @@ def _parte(doctype, telefono):
 	if not variantes:
 		return None
 	return frappe.db.get_value(doctype, {"custom_whatsapp": ["in", variantes], "disabled": 0}, "name")
+
+
+def lead_de(telefono):
+	"""Lead of a caller (instructions-26121709): mobile_no / phone / whatsapp_no matching digit-only, else a Contact
+	linked to a Lead with a matching Contact Phone. Several: the oldest."""
+	variantes = variantes_digitos(telefono)
+	if not variantes:
+		return None
+	campos = " or ".join(f"{_sql_digitos('l.' + c)} in %(variantes)s" for c in ("mobile_no", "phone", "whatsapp_no"))
+	filas = frappe.db.sql(
+		f"select l.name from `tabLead` l where {campos} order by l.creation, l.name limit 1",
+		{"variantes": tuple(variantes)},
+	) or frappe.db.sql(
+		f"""
+		select l.name
+		from `tabContact Phone` cp
+		join `tabDynamic Link` dl on dl.parent = cp.parent and dl.parenttype = 'Contact' and dl.link_doctype = 'Lead'
+		join `tabLead` l on l.name = dl.link_name
+		where cp.parenttype = 'Contact' and {_TELEFONO_LIMPIO} in %(variantes)s
+		order by cp.is_primary_mobile_no desc, l.creation, l.name
+		limit 1
+		""",
+		{"variantes": tuple(variantes)},
+	)
+	return filas[0][0] if filas else None
 
 
 def cliente_de(telefono):
@@ -320,6 +349,10 @@ def identify_contact(telefono, args):
 		# open_viajes above stays the customer's own trips as strings (existing prompts read it)
 		"supplier_slug": None,
 		"viajes_abiertos": [],
+		# instructions-26121709: the caller's Lead, if any (registrar_lead_whatsapp creates one for an unknown
+		# number); role stays "unknown" for a Lead, which is not a customer yet
+		"lead": lead_de(telefono),
+		"whatsapp_registered": False,
 	}
 	if cliente and transportista:
 		datos["role"] = "both"
@@ -345,6 +378,7 @@ def identify_contact(telefono, args):
 		datos["supplier_slug"] = sup.custom_slug or None
 		datos["viajes_abiertos"] = viajes_abiertos_para(transportista)
 	datos["locale"] = datos["locale"] or frappe.db.get_single_value("System Settings", "language") or "es"
+	datos["whatsapp_registered"] = bool(cliente or transportista or datos["lead"])
 	return datos
 
 
@@ -752,6 +786,172 @@ def registrar_lead_folio(telefono, args):
 	doc.flags.ignore_permissions = True
 	doc.insert()
 	return {"ok": True, "lead": doc.name, "created": True, "cotizacion": cf.name, "folio": folio}
+
+
+ORIGENES_LEAD = ("Widget", "WhatsApp", "Portal")  # Lead.custom_origen_widget options
+NOMBRE_PERSONA = re.compile(r"[^\W\d_]+(?:[ '.-]+[^\W\d_]+)*")  # letters (accents included), spaces, ' . -
+NOMBRE_AUTO_WHATSAPP = re.compile(r"WhatsApp \d{4}")
+
+
+def nombre_persona(valor):
+	nombre = " ".join(str(valor or "").split())
+	return nombre if 2 <= len(nombre) <= 120 and NOMBRE_PERSONA.fullmatch(nombre) else None
+
+
+def nombre_automatico(nombre):
+	"""Names this side makes up: "WhatsApp 4810" (registrar_lead_whatsapp), "Prospecto KOR-..." (public form)."""
+	nombre = (nombre or "").strip()
+	return not nombre or bool(NOMBRE_AUTO_WHATSAPP.fullmatch(nombre)) or nombre.startswith(_("Prospecto"))
+
+
+def _empresa_por_defecto():
+	return frappe.db.get_single_value("Global Defaults", "default_company") or frappe.db.get_single_value(
+		"Configuracion Plataforma", "company_plataforma"
+	)
+
+
+def _contacto_del_lead(lead, telefono, nombre_anterior=None):
+	"""Contact linked to the Lead with the caller's phone, so identity also resolves through Contact Phone.
+	Returns (contact, changed). Adds the phone to an existing linked Contact; renames a made-up first name."""
+	digitos = set(variantes_digitos(telefono))
+	contactos = frappe.get_all(
+		"Dynamic Link",
+		filters={"parenttype": "Contact", "link_doctype": "Lead", "link_name": lead.name},
+		pluck="parent",
+		order_by="creation asc",
+	)
+	for nombre in contactos:
+		c = frappe.get_doc("Contact", nombre)
+		if any(re.sub(r"\D", "", p.phone or "") in digitos for p in c.phone_nos):
+			cambio = bool(nombre_anterior) and c.first_name == nombre_anterior and lead.lead_name != nombre_anterior
+			if cambio:
+				c.update({"first_name": lead.first_name or lead.lead_name, "last_name": None})
+				c.flags.ignore_permissions = True
+				c.save()
+			return c.name, cambio
+	if contactos:
+		c = frappe.get_doc("Contact", contactos[0])
+		c.append("phone_nos", {"phone": telefono, "is_primary_mobile_no": 0 if c.mobile_no else 1})
+		c.flags.ignore_permissions = True
+		c.save()
+		return c.name, True
+	c = frappe.get_doc(
+		{
+			"doctype": "Contact",
+			"first_name": lead.first_name or lead.lead_name,
+			"phone_nos": [{"phone": telefono, "is_primary_mobile_no": 1}],
+			"links": [{"link_doctype": "Lead", "link_name": lead.name}],
+		}
+	)
+	c.insert(ignore_permissions=True)
+	return c.name, True
+
+
+@endpoint
+def registrar_lead_whatsapp(telefono, args):
+	"""Lead for an unknown WhatsApp number (instructions-26121709). Idempotent: the caller's existing Lead (lead_de)
+	only gets its empty fields filled and a made-up name replaced. Optional nombre, folio, transportista_slug,
+	origen (default WhatsApp), mensaje (first message, kept as a comment on a new Lead). An unknown folio or slug is
+	ignored (folio_error), never an error."""
+	variantes = variantes_telefono(telefono)
+	if not variantes:
+		raise ErrorCanal("falta_campo", campo="phone")
+	try:
+		return _registrar_lead_whatsapp(variantes[0], args)
+	except ErrorCanal:
+		raise
+	except Exception:
+		frappe.db.rollback(save_point="enfa_whatsapp")
+		frappe.clear_last_message()
+		frappe.log_error(title="registrar_lead_whatsapp")
+		return {"error": "no_procesado"}
+
+
+def _registrar_lead_whatsapp(telefono, args):
+	from enfa_marketplace.api.public import FOLIO, supplier_por_slug
+
+	folio = str(args.get("folio") or "").strip().upper() or None
+	cf = (
+		frappe.db.get_value(
+			"Cotizacion Flete",
+			{"custom_folio_publico": folio, "docstatus": ["<", 2]},
+			["name", "custom_transportista_slug"],
+			as_dict=True,
+		)
+		if folio and FOLIO.match(folio)
+		else None
+	)
+	folio_error = "folio_no_encontrado" if folio and not cf else None
+	folio = folio if cf else None
+	slug = str(args.get("transportista_slug") or "").strip().lower()
+	slug = (slug if supplier_por_slug(slug) else None) or (cf.custom_transportista_slug if cf else None)
+	origen = args.get("origen") if args.get("origen") in ORIGENES_LEAD else "WhatsApp"
+	nombre = nombre_persona(args.get("nombre"))
+
+	nombre_lead = lead_de(telefono)
+	if not nombre_lead and folio:
+		# the public form's Lead for this folio, when it has no phone yet (never someone else's number)
+		nombre_lead = frappe.db.get_value(
+			"Lead",
+			{"custom_folio_cotizacion": folio, "mobile_no": ["is", "not set"], "phone": ["is", "not set"],
+			 "whatsapp_no": ["is", "not set"]},
+			"name",
+		)
+	created = not nombre_lead
+	nombre_anterior = None
+	cambios = {}
+	if created:
+		lead = frappe.get_doc(
+			{
+				"doctype": "Lead",
+				"first_name": nombre or f"WhatsApp {telefono[-4:]}",
+				"mobile_no": telefono,
+				"phone": telefono,
+				"whatsapp_no": telefono,
+				"status": "Open",
+				"company": _empresa_por_defecto(),
+				"utm_source": "WhatsApp" if frappe.db.exists("UTM Source", "WhatsApp") else None,
+				"custom_origen_widget": origen,
+				"custom_folio_cotizacion": folio,
+				"custom_transportista_slug": slug,
+			}
+		)
+		lead.insert(ignore_permissions=True)
+		mensaje = str(args.get("mensaje") or "").strip()
+		if mensaje:
+			lead.add_comment("Comment", frappe.utils.escape_html(_("Primer mensaje por WhatsApp: {0}").format(mensaje[:1000])))
+	else:
+		lead = frappe.get_doc("Lead", nombre_lead)
+		if nombre and nombre != lead.lead_name and nombre_automatico(lead.lead_name):
+			nombre_anterior = lead.first_name or lead.lead_name
+			cambios.update(first_name=nombre, middle_name=None, last_name=None, lead_name=nombre)
+		for campo, valor in (
+			("mobile_no", telefono),
+			("whatsapp_no", telefono),
+			("custom_origen_widget", origen),
+			("custom_folio_cotizacion", folio),
+			("custom_transportista_slug", slug),
+		):
+			if valor and not lead.get(campo):
+				cambios[campo] = valor
+		if cambios:
+			lead.update(cambios)
+			lead.flags.ignore_permissions = True
+			lead.save()
+	contacto, contacto_cambio = _contacto_del_lead(lead, telefono, nombre_anterior)
+	return {
+		"ok": True,
+		"lead": lead.name,
+		"created": created,
+		"updated": not created and bool(cambios or contacto_cambio),
+		"contact": contacto,
+		"lead_name": lead.lead_name,
+		"folio": folio,
+		"folio_error": folio_error,
+		"cotizacion": cf.name if cf else None,
+		"origen_widget": lead.custom_origen_widget,
+		"transportista_slug": lead.custom_transportista_slug,
+	}
 
 
 @endpoint
