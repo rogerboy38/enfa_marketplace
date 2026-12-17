@@ -251,6 +251,10 @@ body.modo-popup .kw-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch
                 <button type="button" id="emailKeepBtn">No, mi correo es así</button>
               </div>
             </div>
+            {% if datos.privacidad_url %}<p class="privacy-note">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              <a class="linklike" id="privacyLink" href="{{ datos.privacidad_url | e }}" target="_blank" rel="noopener">Aviso de privacidad</a>
+            </p>{% endif %}
           </div>
         </div>
 

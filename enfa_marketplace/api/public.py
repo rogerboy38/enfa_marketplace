@@ -301,15 +301,15 @@ def cotizacion_publica(viaje):
 
 
 def whatsapp_destino(slug=None):
-	"""Number for "Quiero que me atiendan por WhatsApp": the platform's channel (Kapso) when configured, else the
-	carrier's public WhatsApp."""
-	numero = frappe.db.get_single_value("ENFA Settings", "whatsapp_plataforma")
-	if not numero and slug:
-		supplier = supplier_por_slug(slug)
-		if supplier:
-			datos = frappe.db.get_value("Supplier", supplier, ["custom_whatsapp_publico", "custom_whatsapp"], as_dict=True)
-			numero = datos.custom_whatsapp_publico or datos.custom_whatsapp
-	return numero or None
+	"""Number for "Quiero que me atiendan por WhatsApp", read at quote time (instructions-26121715): the carrier's
+	saved public WhatsApp (custom_whatsapp_publico, else custom_whatsapp); the platform's channel (Kapso, ENFA
+	Settings.whatsapp_plataforma) only when the carrier has none configured or there is no carrier."""
+	numero = None
+	supplier = supplier_por_slug(slug) if slug else None
+	if supplier:
+		datos = frappe.db.get_value("Supplier", supplier, ["custom_whatsapp_publico", "custom_whatsapp"], as_dict=True)
+		numero = datos.custom_whatsapp_publico or datos.custom_whatsapp
+	return numero or frappe.db.get_single_value("ENFA Settings", "whatsapp_plataforma") or None
 
 
 def mensaje_whatsapp(cf):
@@ -467,6 +467,67 @@ def unidades_widget(slug=None):
 	return unidades
 
 
+def dominios_desechables():
+	"""Disposable-email domains, one per line in ENFA Settings (data, seeded by patch v1_2.dominios_correo_desechable)."""
+	texto = frappe.db.get_single_value("ENFA Settings", "dominios_correo_desechable") or ""
+	return {d.strip().lower().lstrip("@") for d in texto.splitlines() if d.strip() and not d.strip().startswith("#")}
+
+
+def dominio_recibe_correo(dominio):
+	"""MX check (Victoria, instructions-26121715): False only when DNS says the domain cannot receive mail —
+	NXDOMAIN, a null MX (RFC 7505) or no MX and no A/AAAA record. Timeouts and resolver failures let it through
+	(fail open: a DNS outage must not stop real customers). Answers are cached for a day."""
+	import dns.exception
+	import dns.resolver
+
+	clave = f"enfa_marketplace:dominio_mx:{dominio}"
+	guardado = frappe.cache.get_value(clave)
+	if guardado is not None:
+		return bool(guardado)
+	try:
+		respuesta = dns.resolver.resolve(dominio, "MX", lifetime=3)
+		recibe = any(str(r.exchange).rstrip(".") for r in respuesta)  # a lone "0 ." is a null MX: no mail
+	except dns.resolver.NXDOMAIN:
+		recibe = False
+	except dns.resolver.NoAnswer:
+		recibe = False
+		for tipo in ("A", "AAAA"):  # no MX: mail goes to the domain's address record (RFC 5321)
+			try:
+				dns.resolver.resolve(dominio, tipo, lifetime=3)
+				recibe = True
+				break
+			except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+				continue
+			except dns.exception.DNSException:
+				return True
+	except dns.exception.DNSException:
+		return True
+	frappe.cache.set_value(clave, int(recibe), expires_in_sec=24 * 60 * 60)
+	return recibe
+
+
+def validar_dominio_correo(email):
+	"""Server side of the widget's email check: disposable domains (and their subdomains) and domains that cannot
+	receive mail are refused before any Lead is created."""
+	dominio = email.rsplit("@", 1)[-1].strip().lower()
+	desechables = dominios_desechables()
+	if dominio in desechables or any(dominio.endswith("." + d) for d in desechables):
+		frappe.throw(_("No aceptamos correos temporales. Usa tu correo personal o de trabajo."))
+	if not dominio_recibe_correo(dominio):
+		frappe.throw(_("Ese correo no puede recibir mensajes: revisa que el dominio esté bien escrito."))
+
+
+def widget_habilitado(supplier):
+	"""The embeddable widget (iframe / script) is a paid feature: plan feature widget_embebible (Pro, Premium)."""
+	plan = frappe.db.get_value("Supplier", supplier, "custom_plan") if supplier else None
+	return bool(supplier) and bool(features_por_plan(plan)["widget_embebible"])
+
+
+def privacidad_url():
+	"""The privacy notice: the published Web Page at /privacidad (Hugh's decision 26121715), else None (no link)."""
+	return "/privacidad" if frappe.db.exists("Web Page", {"route": "privacidad", "published": 1}) else None
+
+
 def url_publica():
 	"""Public base URL for embed code: the site's host_name when set (get_url appends the bench port in developer
 	mode, e.g. https://enfa-test.ngrok.io:8002, which a carrier's site cannot reach), else get_url()."""
@@ -536,6 +597,7 @@ def cotizar_widget(nombre, email, origen, destino, tipo_de_unidad, transportista
 	notas = (notas or "").strip()[:500]
 	carga = "; ".join(filter(None, [_("Peso aprox.: {0} kg").format(f"{peso:,.0f}") if peso else None, notas])) or None
 
+	validar_dominio_correo(email)  # DNS: after the cheap checks, before anything is saved
 	folio = nuevo_folio()
 	lead = registrar_lead(folio, slug, nombre, None, email)  # lead-first: saved before the price is computed
 	estimado = calcular_estimado(origen, destino, tipo_de_unidad)
@@ -591,8 +653,8 @@ def cotizar_widget(nombre, email, origen, destino, tipo_de_unidad, transportista
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 @rate_limit(limit=300, seconds=60)
 def cotizador_js(transportista=None):
-	"""Loader for carrier sites: <script src=".../api/method/enfa_marketplace.api.public.cotizador_js?transportista=
-	<slug>" async></script>. Puts the hero iframe in #enfa-cotizador (or data-hero) and the floating bubble (unless
+	"""Loader for carrier sites (plans with widget_embebible): <script src=".../api/method/enfa_marketplace.api.public.
+	cotizador_js?transportista=<slug>" async></script>. Puts the hero iframe in #enfa-cotizador (or data-hero) and the floating bubble (unless
 	data-burbuja="0"); the widget itself is always served from here, so updates reach every installed site."""
 	import json
 	import os
@@ -602,7 +664,7 @@ def cotizador_js(transportista=None):
 	slug = (transportista or "").strip().lower()
 	supplier = supplier_por_slug(slug)
 	config = None
-	if supplier:
+	if widget_habilitado(supplier):  # Gratis: only the /cotizar-flete link, no embed
 		datos = frappe.db.get_value("Supplier", supplier, ["supplier_name", "custom_color"], as_dict=True)
 		base = url_publica()
 		config = {

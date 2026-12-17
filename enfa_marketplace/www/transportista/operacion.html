@@ -94,9 +94,20 @@
     <div class="op-actions"><button type="button" class="op-btn small" data-add="cobertura">+ Agregar fila</button></div>
   </div>
 
+  <div class="op-section" id="op-whatsapp">
+    <h3>6. WhatsApp para cotizaciones</h3>
+    <p class="op-muted">A este número llegan los clientes que tocan «Quiero que me atiendan por WhatsApp» en tu cotizador, con su folio. Los cambios aplican desde la siguiente cotización.</p>
+    <div class="op-actions">
+      <input type="tel" id="op-wa" inputmode="tel" maxlength="20" placeholder="871 205 4358" value="{{ (whatsapp_publico or '') | e }}"
+             style="padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:15px;min-width:220px">
+      <button type="button" class="op-btn primary" id="op-wa-guardar">Guardar WhatsApp</button>
+      <span class="op-muted" id="op-wa-msg">{% if not whatsapp_publico and whatsapp_privado %}Sin número público: se usa {{ whatsapp_privado | e }}.{% endif %}</span>
+    </div>
+  </div>
+
   <div class="op-section" id="op-compartir">
-    <h3>6. Comparte tu cotizador</h3>
-    {% if public_enabled %}
+    <h3>7. Comparte tu cotizador</h3>
+    {% if public_enabled and widget_embebible %}
     <p class="op-muted">Pega uno de estos códigos en tu sitio web. Tus clientes cotizan con tu marca y te llegan por WhatsApp con su folio. Los cambios que hagamos al cotizador llegan solos; no tienes que volver a pegar el código.</p>
     <div class="op-share-grid">
       <div class="op-code">
@@ -119,6 +130,11 @@
         <a class="op-link" href="{{ cotizar_url | e }}" target="_blank" rel="noopener">{{ cotizar_url | e }}</a>
         <div class="op-actions"><a class="op-btn small" href="{{ widget_url | e }}" target="_blank" rel="noopener">Ver el cotizador</a></div>
       </div>
+    </div>
+    {% elif public_enabled %}
+    <p class="op-muted">Comparte este enlace con tus clientes para que coticen con tu marca. El cotizador para pegar en tu sitio web (formulario y burbuja flotante) está disponible en los planes Pro y Premium.</p>
+    <div class="op-actions">
+      <a class="op-link" href="{{ cotizar_url | e }}" target="_blank" rel="noopener" id="op-link-directo">{{ cotizar_url | e }}</a>
     </div>
     {% else %}
     <p class="op-muted">Activa tu página pública para compartir tu cotizador.</p>
@@ -323,5 +339,20 @@ document.querySelectorAll("[data-copiar]").forEach((btn) => {
     }
   });
 });
+// WhatsApp para cotizaciones
+(() => {
+  const btn = document.getElementById("op-wa-guardar"), msg = document.getElementById("op-wa-msg");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    btn.disabled = true;
+    frappe.call({
+      method: "enfa_marketplace.api.portal.guardar_whatsapp_publico", type: "POST",
+      args: { slug: {{ slug | tojson }}, whatsapp: document.getElementById("op-wa").value },
+    }).then(({ message: r }) => {
+      document.getElementById("op-wa").value = r.whatsapp_publico || "";
+      msg.textContent = r.whatsapp_publico ? `Guardado: ${r.whatsapp_publico}.` : (r.en_uso ? `Sin número público: se usa ${r.en_uso}.` : "Sin número de WhatsApp.");
+    }).catch(() => {}).always(() => { btn.disabled = false; });
+  });
+})();
 </script>
 {% endblock %}

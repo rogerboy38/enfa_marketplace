@@ -65,9 +65,12 @@ class TestCotizadorPublico(BasePublico):
 		self.assertIn("Quiero que me atiendan por WhatsApp", texto)
 
 	def test_numero_de_la_plataforma(self):
+		# instructions-26121715: the carrier's own number first; the platform's only when the carrier has none
 		frappe.db.set_single_value("ENFA Settings", "whatsapp_plataforma", TEL_PLATAFORMA)
-		r = self.cotizar(transportista=SLUG)
-		self.assertIn("phone=" + TEL_PLATAFORMA.lstrip("+"), r["whatsapp_url"])
+		self.assertIn("phone=" + TEL_T1.lstrip("+"), self.cotizar(transportista=SLUG)["whatsapp_url"])
+		self.assertIn("phone=" + TEL_PLATAFORMA.lstrip("+"), self.cotizar()["whatsapp_url"])  # no carrier
+		frappe.db.set_value("Supplier", self.t1, {"custom_whatsapp_publico": None, "custom_whatsapp": None})
+		self.assertIn("phone=" + TEL_PLATAFORMA.lstrip("+"), self.cotizar(transportista=SLUG)["whatsapp_url"])
 
 	def test_sin_transportista(self):
 		r = self.cotizar()

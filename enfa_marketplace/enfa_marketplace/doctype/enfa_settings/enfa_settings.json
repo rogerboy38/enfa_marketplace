@@ -16,7 +16,9 @@
   "umbral_aviso_precio",
   "section_whatsapp",
   "whatsapp_plataforma",
-  "whatsapp_secreto_firma"
+  "whatsapp_secreto_firma",
+  "section_widget",
+  "dominios_correo_desechable"
  ],
  "fields": [
   {
@@ -84,12 +86,23 @@
    "fieldtype": "Password",
    "label": "Secreto de Firma (HMAC)",
    "description": "Si se captura, cada llamada a enfa_marketplace.api.whatsapp.* debe traer X-ENFA-Timestamp (segundos Unix) y X-ENFA-Signature = HMAC-SHA256 hex de \"<timestamp>.<cuerpo>\" con este secreto (Spec v6 K3). Vacío = solo autenticación por token del usuario API."
+  },
+  {
+   "fieldname": "section_widget",
+   "fieldtype": "Section Break",
+   "label": "Cotizador público (widget)"
+  },
+  {
+   "fieldname": "dominios_correo_desechable",
+   "fieldtype": "Small Text",
+   "label": "Dominios de correo desechable",
+   "description": "Uno por línea. El cotizador rechaza estos dominios y sus subdominios (correos temporales). Las líneas que empiezan con # se ignoran."
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-17 16:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

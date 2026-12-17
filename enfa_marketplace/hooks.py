@@ -207,6 +207,7 @@ app_license = "mit"
 # ----------------
 # before_request = ["enfa_marketplace.utils.before_request"]
 # after_request = ["enfa_marketplace.utils.after_request"]
+after_request = ["enfa_marketplace.encabezados.encabezados_marco"]
 
 # Job Events
 # ----------

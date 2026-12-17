@@ -554,3 +554,48 @@ def guardar_vehiculos(supplier, filas):
 		v.flags.ignore_permissions = True
 		v.save()
 	return len(por_placa)
+
+
+# --- public WhatsApp (instructions-26121715) ----------------------------------------------------------------------
+
+
+def whatsapp_mexico(valor):
+	"""A Mexican WhatsApp number as +52 and 10 digits (the form wa.me and api.whatsapp.com expect). Accepts 10 digits,
+	52 + 10, or the legacy 521 + 10, with spaces, dashes, dots or parentheses. Empty → None. Anything else throws."""
+	import re
+
+	digitos = re.sub(r"[\s\-().+]", "", str(valor or ""))
+	if not digitos:
+		return None
+	if not digitos.isdigit():
+		digitos = ""
+	elif len(digitos) == 13 and digitos.startswith("521"):
+		digitos = digitos[3:]
+	elif len(digitos) == 12 and digitos.startswith("52"):
+		digitos = digitos[2:]
+	if len(digitos) != 10 or digitos[0] in "01":
+		frappe.throw(_("WhatsApp no válido: escribe los 10 dígitos de un número de México, por ejemplo 871 205 4358."))
+	return "+52" + digitos
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=20, seconds=60)
+def guardar_whatsapp_publico(slug=None, whatsapp=None):
+	"""The carrier (its portal users; System Manager for any slug) sets the WhatsApp number where quote requests
+	arrive: Supplier.custom_whatsapp_publico, normalized to +52 and 10 digits; empty clears it (the private
+	custom_whatsapp is used then). Every change is audited as a comment on the Supplier (who, when, old → new).
+	The widget and /cotizar-flete read it live at quote time (public.whatsapp_destino)."""
+	supplier = supplier_del_usuario(slug)
+	numero = whatsapp_mexico(whatsapp)
+	anterior = frappe.db.get_value("Supplier", supplier, "custom_whatsapp_publico") or None
+	cambio = numero != anterior
+	if cambio:
+		frappe.db.set_value("Supplier", supplier, "custom_whatsapp_publico", numero)
+		frappe.get_doc("Supplier", supplier).add_comment(
+			"Info",
+			_("WhatsApp público para cotizaciones: {0} → {1} (cambiado por {2})").format(
+				anterior or "—", numero or "—", frappe.session.user
+			),
+		)
+	privado = frappe.db.get_value("Supplier", supplier, "custom_whatsapp") or None
+	return {"ok": True, "whatsapp_publico": numero, "changed": cambio, "en_uso": numero or privado}

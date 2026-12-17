@@ -7,8 +7,10 @@ from enfa_marketplace.api.public import (
 	_imagen_publica,
 	datos_prefill,
 	features_por_plan,
+	privacidad_url,
 	supplier_por_slug,
 	unidades_widget,
+	widget_habilitado,
 )
 
 no_cache = 1
@@ -17,11 +19,16 @@ no_cache = 1
 def get_context(context):
 	"""/widget/cotizar[?transportista=<slug>][&embed=1][&modo=hero|popup]: Victoria's quote widget (lead-first), the
 	same engine and folio as /cotizar-flete. A standalone page (no site header or footer) meant for iframes on carrier
-	sites; the loader (api.public.cotizador_js) places it. Unknown slug → /transportista-no-encontrado."""
+	sites; the loader (api.public.cotizador_js) places it. Unknown slug → /transportista-no-encontrado; a carrier
+	whose plan has no widget_embebible → its /cotizar-flete link. Framing is allowed only here (hooks after_request)."""
 	slug = (frappe.form_dict.get("transportista") or "").strip().lower()
 	supplier = supplier_por_slug(slug) if slug else None
 	if slug and not supplier:
 		frappe.local.flags.redirect_location = "/transportista-no-encontrado"
+		raise frappe.Redirect(302)
+	if supplier and not widget_habilitado(supplier):
+		# plan without widget_embebible (Gratis): only the direct quote link (instructions-26121715)
+		frappe.local.flags.redirect_location = f"/cotizar-flete?transportista={slug}"
 		raise frappe.Redirect(302)
 
 	nombre, color, logo, plan = None, COLOR_DEFAULT, None, None
@@ -51,6 +58,7 @@ def get_context(context):
 		"unidades": unidades_widget(slug if supplier else None),
 		"ciudades": sorted({c.strip() for c in ciudades if c and c.strip()}),
 		"hoy": frappe.utils.today(),
+		"privacidad_url": privacidad_url(),
 		"modo": context.modo,
 		"embed": context.embed,
 	}

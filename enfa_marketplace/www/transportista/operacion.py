@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 
 from enfa_marketplace.api.portal import COLUMNAS, DIAS, EJEMPLOS, get_operacion_transportista, supplier_del_usuario
-from enfa_marketplace.api.public import url_publica
+from enfa_marketplace.api.public import url_publica, widget_habilitado
 
 no_cache = 1
 
@@ -28,6 +28,11 @@ def get_context(context):
 	context.widget_url = f"{base}/widget/cotizar?transportista={slug}&embed=1"
 	context.loader_url = f"{base}/api/method/enfa_marketplace.api.public.cotizador_js?transportista={slug}"
 	context.cotizar_url = f"{base}/cotizar-flete?transportista={slug}"
+	# the iframe / script embed is a paid feature (widget_embebible); Gratis gets only the direct link
+	context.widget_embebible = widget_habilitado(supplier)
+	context.whatsapp_publico, context.whatsapp_privado = frappe.db.get_value(
+		"Supplier", supplier, ["custom_whatsapp_publico", "custom_whatsapp"]
+	)
 	context.datos = {
 		"slug": slug,
 		"operacion": get_operacion_transportista(slug),

@@ -947,6 +947,28 @@ Next: Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
 - **/transportista/<slug>/operacion** section 6 "Comparte tu cotizador": the iframe snippet, the script snippet, "Copiar código" buttons and the direct /cotizar-flete link. Shown only when the public page is enabled.
 - `/cotizar-flete` and `cotizar_publico` are unchanged (`registrar_lead` now takes the folio instead of the quote).
 
+### 12.10 Widget decisions (BUILT 2026-12-17, instructions-26121715)
+
+- **WhatsApp destination:** `whatsapp_destino(slug)` uses the carrier's saved `custom_whatsapp_publico`, else `custom_whatsapp`, read at quote time. ENFA Settings.whatsapp_plataforma is used only when the carrier has none, or when there is no carrier. This applies to the widget and /cotizar-flete. The message and folio are unchanged.
+- **Carrier-editable WhatsApp:** `portal.guardar_whatsapp_publico(slug, whatsapp)` (logged-in carrier portal user for its own slug; System Manager for any slug; POST; 20/min).
+  - `whatsapp_mexico` normalizes the number to +52 and 10 digits (accepts 10 digits, 52+10, or 521+10). Empty clears it, falling back to custom_whatsapp.
+  - Each change adds an Info comment on the Supplier: old → new, by whom; the comment is timestamped.
+  - UI: /transportista/<slug>/operacion section 6 "WhatsApp para cotizaciones".
+- **Plan gating:** the embeddable widget is the `widget_embebible` feature (Pro, Premium).
+  - For a carrier on another plan, /widget/cotizar redirects to its /cotizar-flete link, the loader returns `null` (does nothing), and the operation page shows only the direct link, with no snippet.
+  - The Kordinia credit shows on Gratis and on the platform widget, and is hidden by `marca_blanca` (Pro, Premium).
+- **Framing:** the `after_request` hook `encabezados.encabezados_marco` sends `Content-Security-Policy: frame-ancestors *` and no X-Frame-Options for /widget/… (and /transportista-no-encontrado); every other response gets `X-Frame-Options: SAMEORIGIN`.
+  - An nginx in front must not add its own X-Frame-Options for /widget/.
+- **Email checks in `cotizar_widget`, before any Lead is created:**
+  - Disposable domains, and their subdomains, from ENFA Settings.dominios_correo_desechable (one per line; seeded by patch v1_2.dominios_correo_desechable).
+  - An MX check (dnspython, an app dependency): NXDOMAIN, a null MX, or no MX and no A/AAAA record is refused. Timeouts fail open. Answers are cached for a day.
+  - The in-widget typo correction is unchanged.
+- **Privacy:** the widget links "Aviso de privacidad" to /privacidad only when a published Web Page has that route. On enfa-test the page exists unpublished, with placeholder text, until the approved text is added.
+- **Infrastructure on VM3 (enfa-test):**
+  - /etc/gai.conf has `precedence ::ffff:0:0/96 100` (IPv4 first; backup /etc/gai.conf.bak-20261217). The gravatar lookup that ERPNext runs on Lead/Contact save fell from about 10 s to about 0.2 s. Frappe has no switch to turn gravatar off.
+  - nginx conf.d/enfa-test.conf trusts X-Forwarded-For only from 127.0.0.1/::1, the ngrok agent (`set_real_ip_from`, `real_ip_recursive on`), and forwards `X-Forwarded-For $remote_addr`. A client-sent X-Forwarded-For can no longer choose its rate-limit key.
+  - Production needs the same pattern: trust X-Forwarded-For only from its own load balancer or proxy addresses.
+
 ---
 
 ## 13. Accountant and legal sign-off (gate for PROD)
