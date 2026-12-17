@@ -636,3 +636,34 @@ class TestLeadWhatsApp(BaseWhatsApp):
 		self.assertEqual((c["role"], c["customer"], c["whatsapp_registered"]), ("customer", self.cliente, True))
 		t = self.llamar("identify_contact", TEL_T1)[1]
 		self.assertEqual((t["role"], t["supplier"], t["whatsapp_registered"]), ("carrier", self.t1, True))
+
+	def test_actualizar_datos(self):
+		# instructions-26121710: "Quiero darte mis datos" overwrites a real name and sets the email
+		lead = self.registrar(nombre="Guadalupe Hernández")[1]["lead"]
+		r = self.llamar("actualizar_lead_whatsapp", self.TEL[1:], input={"nombre": "Lupita Hernández", "email": "ZZ.Lupita@Example.com"})[1]
+		self.assertEqual((r["ok"], r["lead"], r["created"], r["updated"], r["lead_name"], r["email_id"]),
+		                 (True, lead, False, True, "Lupita Hernández", "zz.lupita@example.com"))
+		contacto = frappe.get_doc("Contact", r["contact"])
+		self.assertEqual(contacto.first_name, "Lupita Hernández")
+		self.assertIn("zz.lupita@example.com", [e.email_id for e in contacto.email_ids if e.is_primary])
+		again = self.llamar("actualizar_lead_whatsapp", self.TEL, input={"email_id": "zz.lupita@example.com"})[1]
+		self.assertEqual((again["updated"], again["created"]), (False, False))
+		g = self.llamar("get_lead_por_telefono", "+525511110091")[1]
+		self.assertEqual(g, {"lead": {"name": lead, "lead_name": "Lupita Hernández", "email_id": "zz.lupita@example.com",
+		                              "custom_folio_cotizacion": None, "custom_origen_widget": "WhatsApp",
+		                              "custom_transportista_slug": None}})
+		self.assertEqual(self.llamar("get_lead_por_telefono", "+5215511110087")[1], {"lead": None})
+
+	def test_actualizar_crea_y_errores(self):
+		r = self.llamar("actualizar_lead_whatsapp", self.TEL, input={"nombre": "Nuevo Prospecto"})[1]
+		self.assertEqual((r["created"], r["lead_name"]), (True, "Nuevo Prospecto"))
+		frappe.get_doc({"doctype": "Lead", "first_name": "Otro ZZ", "email_id": "zz.ocupado@example.com"}).insert()
+		for entrada, error in (({}, {"error": "falta_campo", "campo": "nombre"}),
+		                       ({"nombre": "123"}, {"error": "nombre_invalido"}),
+		                       ({"email": "no-es-correo"}, {"error": "email_invalido"}),
+		                       ({"email": "zz.ocupado@example.com", "nombre": "Cambio ZZ"}, {"error": "email_en_uso"})):
+			self.assertEqual(self.llamar("actualizar_lead_whatsapp", self.TEL, input=entrada)[1], error, entrada)
+		self.assertEqual(frappe.db.get_value("Lead", r["lead"], "lead_name"), "Nuevo Prospecto")  # rolled back
+		self.assertEqual(self.llamar("actualizar_lead_whatsapp", None, input={"nombre": "Ana ZZ"})[1],
+		                 {"error": "falta_campo", "campo": "phone"})
+		self.assertEqual(self.llamar("get_lead_por_telefono", self.TEL, usuario="Guest")[0], 403)

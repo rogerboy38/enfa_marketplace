@@ -954,6 +954,90 @@ def _registrar_lead_whatsapp(telefono, args):
 	}
 
 
+CAMPOS_LEAD_PUBLICOS = ("lead_name", "email_id", "custom_folio_cotizacion", "custom_origen_widget",
+                        "custom_transportista_slug")
+
+
+@endpoint
+def actualizar_lead_whatsapp(telefono, args):
+	"""The caller's own Lead, data they give in the chat ("Quiero darte mis datos", instructions-26121710): `nombre`
+	replaces any name, `email` (or `email_id`) sets the email. Unlike registrar_lead_whatsapp this overwrites.
+	No Lead yet: one is created first (as registrar_lead_whatsapp). The linked Contact follows."""
+	variantes = variantes_telefono(telefono)
+	if not variantes:
+		raise ErrorCanal("falta_campo", campo="phone")
+	nombre_dado = str(args.get("nombre") or "").strip()
+	email = str(args.get("email") or args.get("email_id") or "").strip().lower()
+	if not nombre_dado and not email:
+		raise ErrorCanal("falta_campo", campo="nombre")
+	nombre = nombre_persona(nombre_dado) if nombre_dado else None
+	if nombre_dado and not nombre:
+		raise ErrorCanal("nombre_invalido")
+	if email and not frappe.utils.validate_email_address(email):
+		raise ErrorCanal("email_invalido")
+	try:
+		return _actualizar_lead_whatsapp(variantes[0], nombre, email)
+	except ErrorCanal:
+		raise
+	except Exception:
+		frappe.db.rollback(save_point="enfa_whatsapp")
+		frappe.clear_last_message()
+		frappe.log_error(title="actualizar_lead_whatsapp")
+		return {"error": "no_procesado"}
+
+
+def _actualizar_lead_whatsapp(telefono, nombre, email):
+	nombre_lead = lead_de(telefono)
+	created = not nombre_lead
+	if created:
+		nombre_lead = _registrar_lead_whatsapp(telefono, frappe._dict(nombre=nombre))["lead"]
+	lead = frappe.get_doc("Lead", nombre_lead)
+	if email and email != (lead.email_id or "").lower() and not frappe.db.get_single_value(
+		"CRM Settings", "allow_lead_duplication_based_on_emails"
+	):
+		if frappe.db.exists("Lead", {"email_id": email, "name": ["!=", lead.name]}):
+			raise ErrorCanal("email_en_uso")
+	nombre_anterior = lead.first_name or lead.lead_name
+	cambios = {}
+	if nombre and nombre != lead.lead_name:
+		cambios.update(first_name=nombre, middle_name=None, last_name=None, lead_name=nombre)
+	if email and email != (lead.email_id or "").lower():
+		cambios["email_id"] = email
+	if cambios:
+		lead.update(cambios)
+		lead.flags.ignore_permissions = True
+		lead.save()
+	contacto, contacto_cambio = _contacto_del_lead(lead, telefono, nombre_anterior if "lead_name" in cambios else None)
+	if email:
+		c = frappe.get_doc("Contact", contacto)
+		if email not in [(e.email_id or "").lower() for e in c.email_ids]:
+			for e in c.email_ids:
+				e.is_primary = 0
+			c.append("email_ids", {"email_id": email, "is_primary": 1})
+			c.flags.ignore_permissions = True
+			c.save()
+			contacto_cambio = True
+	return {
+		"ok": True,
+		"lead": lead.name,
+		"created": created,
+		"updated": not created and bool(cambios or contacto_cambio),
+		"contact": contacto,
+		"lead_name": lead.lead_name,
+		"email_id": lead.email_id or None,
+	}
+
+
+@endpoint
+def get_lead_por_telefono(telefono, args):
+	"""The caller's own Lead (lead_de) with its public fields; no Lead → {"lead": null}. Never another number's."""
+	nombre = lead_de(telefono)
+	if not nombre:
+		return {"lead": None}
+	datos = frappe.db.get_value("Lead", nombre, ("name",) + CAMPOS_LEAD_PUBLICOS, as_dict=True)
+	return {"lead": {"name": datos.pop("name"), **{k: datos.get(k) or None for k in CAMPOS_LEAD_PUBLICOS}}}
+
+
 @endpoint
 def baja_notificaciones(telefono, args):
 	"""Carrier: stop (or, with reactivar, resume) new-load invitations. Honours the template footer: the fan-out

@@ -898,6 +898,12 @@ Next: Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
   - **Errors:** `falta_campo phone`; `no_procesado` on an unexpected error (rolled back and written to the Error Log).
   - Runs with ignore_permissions behind the bot token; no DocPerm was added to ENFA WhatsApp Bot.
 - **`identify_contact`** adds `lead` (the caller's Lead or null, for every role) and `whatsapp_registered` (true when the number is a customer, carrier or Lead). `role` stays `unknown` for a caller who is only a Lead, so existing routing is unchanged.
+- **`actualizar_lead_whatsapp`** (instructions-26121710; bot auth; `nombre` and/or `email` (alias `email_id`)): the caller's own data from the chat ("Quiero darte mis datos").
+  - Unlike `registrar_lead_whatsapp`, it overwrites. `nombre` replaces any name, and `email` sets the email; the linked Contact's first name and primary email follow.
+  - If the caller has no Lead, one is created first (`created: true`).
+  - Returns `{ok, lead, created, updated, contact, lead_name, email_id}`.
+  - Errors: `falta_campo phone|nombre` (neither field given), `nombre_invalido`, `email_invalido`, `email_en_uso` (another Lead has the email, unless CRM Settings allows duplicates), `no_procesado`.
+- **`get_lead_por_telefono`** (bot auth): the caller's own Lead as `{"lead": {name, lead_name, email_id, custom_folio_cotizacion, custom_origen_widget, custom_transportista_slug}}`, or `{"lead": null}`.
 
 ---
 
