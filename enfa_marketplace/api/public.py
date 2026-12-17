@@ -5,15 +5,19 @@ plates are not listed, and a folio lookup shows the customer / lead details only
 """
 
 import re
+import secrets
 
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
+from frappe.utils import flt
 
 from enfa_marketplace.api.whatsapp import E164, normalizar_whatsapp
 
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 FOLIO = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
+FOLIO_PREFIJO = "KOR-"
+FOLIO_ALFABETO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: read aloud or typed from a phone
 ROLES_DETALLE = {"ENFA WhatsApp Bot", "System Manager", "Sales User", "Sales Manager"}
 
 FEATURES_GRATIS = {
@@ -104,7 +108,7 @@ def transportista_publico(slug):
 	for v in frappe.get_all(
 		"Vehicle",
 		filters={"custom_transportista": sup.name},
-		fields=["custom_tipo_de_unidad", "make", "model"],
+		fields=["custom_tipo_de_unidad", "custom_capacidad_ton", "custom_ejes", "make", "model"],
 		order_by="name asc",
 	):
 		tipo = v.custom_tipo_de_unidad
@@ -114,8 +118,8 @@ def transportista_publico(slug):
 		vehiculos.append(
 			{
 				"tipo_de_unidad": tipo,
-				"capacidad_ton": datos.get("capacidad_ton"),
-				"ejes": datos.get("ejes"),
+				"capacidad_ton": v.custom_capacidad_ton or datos.get("capacidad_ton"),
+				"ejes": v.custom_ejes or datos.get("ejes"),
 				"marca": v.make,
 				"modelo": v.model,
 			}
@@ -170,3 +174,95 @@ def validar_pagina_publica(doc, method=None):
 			)
 		)
 	doc.custom_whatsapp_publico = numero
+
+
+def supplier_por_slug(slug):
+	"""Enabled public carrier for a slug, else None."""
+	slug = (slug or "").strip().lower()
+	if not slug or not SLUG.match(slug):
+		return None
+	return frappe.db.get_value("Supplier", {"custom_slug": slug, "custom_public_enabled": 1, "disabled": 0}, "name")
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+@rate_limit(limit=120, seconds=60)
+def opciones_transportista(slug):
+	"""Solicitar Viaje prefill for ?transportista=<slug>: the carrier's unit types and frequent routes. No prices."""
+	supplier = supplier_por_slug(slug)
+	if not supplier:
+		return {"transportista": None, "tipos_de_unidad": [], "rutas": []}
+	tipos = frappe.get_all(
+		"Vehicle", filters={"custom_transportista": supplier}, pluck="custom_tipo_de_unidad", order_by="name asc"
+	)
+	rutas = frappe.get_all(
+		"Ruta Transportista",
+		filters={"supplier": supplier},
+		fields=["origen", "destino", "tipo_de_unidad", "dias_disponibles"],
+		order_by="creation asc",
+		limit=50,
+	)
+	tipos = list(dict.fromkeys([t for t in tipos if t] + [r.tipo_de_unidad for r in rutas]))
+	return {
+		"transportista": frappe.db.get_value("Supplier", supplier, "supplier_name"),
+		"tipos_de_unidad": tipos,
+		"rutas": rutas,
+	}
+
+
+def nuevo_folio():
+	for _intento in range(20):
+		folio = FOLIO_PREFIJO + "".join(secrets.choice(FOLIO_ALFABETO) for _ in range(6))
+		if not frappe.db.exists("Cotizacion Flete", {"custom_folio_publico": folio}):
+			return folio
+	frappe.throw(_("No pudimos generar un folio; inténtelo de nuevo."))
+
+
+def cotizacion_publica(viaje):
+	"""Quote with a public folio for a portal trip that came from a carrier's page (Viaje.transportista_slug), from the
+	cached route estimate. Returns the Cotizacion Flete name, or None while the route is not known yet (the
+	estimate job calls this again). Same end state as the WhatsApp channel: submitted, Aceptada, linked to the trip."""
+	from enfa_marketplace.estimacion import calcular_estimado
+
+	if not viaje.transportista_slug or viaje.cotizacion_flete:
+		return viaje.cotizacion_flete
+	estimado = calcular_estimado(viaje.origen, viaje.destino, viaje.tipo_de_unidad, viaje.cliente, solo_cache=True)
+	if not estimado or not flt(estimado.distancia_km):
+		return None
+	cf = frappe.get_doc(
+		{
+			"doctype": "Cotizacion Flete",
+			"cliente": viaje.cliente,
+			"company": viaje.company,
+			"origen": viaje.origen,
+			"destino": viaje.destino,
+			"fecha_viaje": viaje.fecha,
+			"tipo_de_unidad": viaje.tipo_de_unidad,
+			"carga": viaje.carga,
+			"viaje": viaje.name,
+			"fuente_ruta": "Google Maps" if estimado.fuente == "Google Maps" else "Manual",
+			"distancia_km": flt(estimado.distancia_km, 1),
+			"duracion_horas": flt(estimado.duracion_horas, 2),
+			"casetas_ida_api": flt(estimado.get("casetas_api"), 2),
+			"custom_folio_publico": nuevo_folio(),
+			"custom_origen_publico": "Widget",
+			"custom_transportista_slug": viaje.transportista_slug,
+		}
+	)
+	cf.flags.ignore_permissions = True
+	mute = frappe.flags.mute_messages
+	frappe.flags.mute_messages = True  # no desk alerts on the customer's screen
+	try:
+		cf.insert()
+		cf.submit()
+		cf.reload()
+		cf.flags.ignore_permissions = True
+		cf.estado = "Aceptada"
+		cf.save()  # the trip is already linked, so no second Viaje is created
+	finally:
+		frappe.flags.mute_messages = mute
+	frappe.db.set_value(
+		"Viaje", viaje.name,
+		{"cotizacion_flete": cf.name, "precio_cotizado": cf.precio_sugerido, "costo_cotizado": cf.costo_total},
+	)
+	viaje.cotizacion_flete = cf.name
+	return cf.name

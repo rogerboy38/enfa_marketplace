@@ -14,7 +14,8 @@
 <div class="card mb-4">
 	<div class="card-body">
 		<h5 class="card-title">{{ v.name }} · {{ v.origen | e }} → {{ v.destino | e }}
-			{% if v.consolidado %}<span class="indicator-pill gray">{{ _("Consolidado") }}</span>{% endif %}</h5>
+			{% if v.consolidado %}<span class="indicator-pill gray">{{ _("Consolidado") }}</span>{% endif %}
+			{% if v.folio %}<span class="indicator-pill blue" title="{{ _('Folio de cotización') }}">{{ _("Folio") }} {{ v.folio | e }}</span>{% endif %}</h5>
 		<p class="text-muted mb-1">{{ frappe.format_date(v.fecha) }} · {{ (v.tipo_de_unidad or "") | e }}
 			{% if v.transportista %} · {{ _("Transportista") }}: {{ (nombres.get(v.transportista) or v.transportista) | e }}{% endif %}</p>
 

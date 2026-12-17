@@ -153,6 +153,7 @@ def calcular_estimado(origen, destino, tipo_de_unidad, cliente=None, solo_cache=
 		"distancia_km": round(ruta.distancia_km, 1),
 		"duracion_horas": round(ruta.duracion_horas, 1),
 		"casetas": round(flt(cf.casetas_ida), 2),
+		"casetas_api": round(flt(ruta.casetas_api), 2),
 		"incluye_casetas": ruta.incluye_casetas,
 		"fuente": ruta.fuente,
 		"costo_total": round(flt(cf.costo_total), 2),
@@ -190,3 +191,7 @@ def estimar_viaje(viaje):
 	if not doc.distancia_km:
 		valores["distancia_km"] = estimado.distancia_km
 	doc.db_set(valores)
+	if doc.transportista_slug and not doc.cotizacion_flete:
+		from enfa_marketplace.api.public import cotizacion_publica
+
+		cotizacion_publica(doc)

@@ -1,0 +1,138 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-17 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "links": [],
+ "modified": "2026-12-17 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "name": "Ruta Transportista",
+ "autoname": "hash",
+ "description": "Ruta frecuente u oferta de unidad de un transportista (página /transportista/<slug>/operacion).",
+ "title_field": "origen",
+ "search_fields": "supplier,origen,destino,tipo_de_unidad",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "Purchase Manager"
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Transportista",
+   "options": "Supplier",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "vehiculo",
+   "fieldtype": "Link",
+   "label": "Vehículo",
+   "options": "Vehicle"
+  },
+  {
+   "fieldname": "tipo_de_unidad",
+   "fieldtype": "Link",
+   "label": "Tipo de Unidad",
+   "options": "Tipo de Unidad",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_ruta",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "origen",
+   "fieldtype": "Data",
+   "label": "Origen",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "destino",
+   "fieldtype": "Data",
+   "label": "Destino",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "section_disponibilidad",
+   "fieldtype": "Section Break",
+   "label": "Disponibilidad y tarifa"
+  },
+  {
+   "fieldname": "tarifa_base",
+   "fieldtype": "Currency",
+   "label": "Tarifa Base (MXN, neta)",
+   "description": "Sugerencia del transportista; no se muestra en la página pública."
+  },
+  {
+   "fieldname": "dias_disponibles",
+   "fieldtype": "Data",
+   "label": "Días Disponibles",
+   "description": "L,M,X,J,V,S,D"
+  },
+  {
+   "fieldname": "column_break_disp",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "disponible_desde",
+   "fieldtype": "Date",
+   "label": "Disponible Desde"
+  },
+  {
+   "fieldname": "disponible_hasta",
+   "fieldtype": "Date",
+   "label": "Disponible Hasta"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  }
+ ],
+ "field_order": [
+  "supplier",
+  "vehiculo",
+  "tipo_de_unidad",
+  "column_break_ruta",
+  "origen",
+  "destino",
+  "section_disponibilidad",
+  "tarifa_base",
+  "dias_disponibles",
+  "column_break_disp",
+  "disponible_desde",
+  "disponible_hasta",
+  "notas"
+ ]
+}

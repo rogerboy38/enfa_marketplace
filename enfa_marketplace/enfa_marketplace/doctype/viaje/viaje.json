@@ -28,6 +28,7 @@
   "precio_estimado",
   "fuente_estimado",
   "section_asignacion",
+  "transportista_slug",
   "cotizacion_flete",
   "precio_cotizado",
   "costo_cotizado",
@@ -209,6 +210,13 @@
    "fieldname": "section_asignacion",
    "fieldtype": "Section Break",
    "label": "Asignación"
+  },
+  {
+   "fieldname": "transportista_slug",
+   "fieldtype": "Data",
+   "label": "Slug del Transportista (origen)",
+   "no_copy": 1,
+   "description": "El cliente llegó desde la página pública de este transportista (/transportista/<slug>)."
   },
   {
    "fieldname": "cotizacion_flete",
@@ -420,7 +428,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-14 22:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

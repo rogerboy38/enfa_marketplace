@@ -793,7 +793,50 @@ Public page (BUILT 2026-12-17): `/transportista/<slug>` and `/transportista/<slu
   - WhatsApp: `api.whatsapp.com/send` with the public number and a prefilled message.
   - "Cotizar flete": `/solicitar-viaje/new?transportista=<slug>`, through `/login?redirect-to=` for guests. The web form needs a customer login, so a guest would get 403.
 
-Next: a public quote form that reads `?transportista=` and writes the folio, and Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
+### 12.4 Carrier operation onboarding and carrier-page requests (BUILT 2026-12-17, instructions-26121703)
+
+**Data model:**
+- DocType **Ruta Transportista**: supplier, vehiculo, tipo_de_unidad, origen, destino, tarifa_base (never public), dias_disponibles (`L,M,X,J,V,S,D`), disponible_desde / hasta, notas.
+- Child tables **Horario Transportista** (dia, apertura, cierre, cerrado) and **Cobertura Transportista** (estado, ciudad, notas).
+- Supplier (section "Operación"): `custom_horario`, `custom_cobertura`, `custom_operacion_cargada`, `custom_plantilla_version`.
+- Vehicle: `custom_capacidad_ton` and `custom_ejes` override the Tipo de Unidad values; the public page uses them.
+- Viaje: `transportista_slug`.
+
+**`api/portal.py`:**
+- `download_plantilla_transportista(tipo)` plus `download_plantilla_{rutas,horario,cobertura}_transportista`: guest, 60/min. The CSV is UTF-8 with a BOM, with the exact upload columns and example rows.
+- `upload_operacion_transportista`: a base64 .csv (`,` or `;`, UTF-8 or CP1252) or .xlsx, or JSON rows.
+  - The template type is detected from the headers, which are case-, accent- and space-insensitive.
+  - Returns `valid_rows`, `errors` (row and message), `warnings`, `preview` (5 rows) and the normalized `rows`. Writes nothing.
+- `guardar_operacion_transportista`: re-validates every table. Any error returns `{ok: false, errors: {tabla: [...]}}` and nothing is written.
+  - Otherwise vehicles are upserted per plate (never deleted), the carrier's routes are replaced, and the schedule and coverage tables are replaced.
+  - It then sets `custom_operacion_cargada = 1` and the template version.
+- `get_operacion_transportista`.
+- Access: every endpoint except the downloads needs the Supplier's portal user, and the slug must be the user's own Supplier. System Manager can act on any slug.
+- Plates: a plate registered to another carrier (or to none) is an error, never a takeover.
+
+**Validation:**
+- tipo_de_unidad must be an active type.
+- Numbers must be ≥ 0, and ejes must be a whole number.
+- Days must be in `LMXJVSD`. Dates are `AAAA-MM-DD` or `dd/mm/aaaa`, with desde ≤ hasta.
+- A row needs both origen and destino, or neither. A vehicle-only row needs placas.
+- At most 500 rows and 1 MB.
+- Schedule: Lunes to Domingo with no duplicates. A day is either open (apertura before cierre) or marked cerrado.
+
+**Page `/transportista/<slug>/operacion`:**
+- Guests are sent to login; another carrier's page returns 403.
+- Contents: the downloads, "Prueba con datos demo" (fills the tables with no plates and saves nothing), an upload with an error list or preview, editable route/vehicle, schedule and coverage tables, and a "Guardar operación" button whose errors highlight the table rows.
+
+**Solicitar Viaje with `?transportista=<slug>`:**
+- The client script sets the hidden `transportista_slug` and calls `api.public.opciones_transportista(slug)` (guest; unit types and routes, no prices).
+- It prefills the unit type and shows the carrier's routes as chips.
+- Server side, the slug is kept only for an enabled public carrier.
+- Folio quote: with the route cached, `after_insert` creates a Cotizacion Flete. Otherwise the background estimate job creates it once the route is known.
+  - Fields: `custom_folio_publico = KOR-XXXXXX` (6 characters, no 0/O/1/I/L), `custom_origen_publico = Widget`, `custom_transportista_slug`.
+  - It is submitted, set to Aceptada and linked to the trip, the same as the WhatsApp channel. No second Viaje is created.
+- Mis Viajes shows the folio.
+- The trip itself stays a marketplace trip open to every carrier: the slug records where the customer came from; it does not assign the carrier.
+
+Next: Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
 
 ---
 

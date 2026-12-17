@@ -1,0 +1,263 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{% block page_content %}
+<style>
+  .op { --ink:#0f172a; --muted:#64748b; --line:#e5e7eb; --accent:#f97316; --ok:#047857; --bad:#b91c1c; --warn:#a16207;
+        max-width: 1180px; margin: 0 auto; padding: 24px 16px; color: var(--ink); }
+  .op h1 { font-size: 26px; font-weight: 800; margin: 0; }
+  .op-head { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding-bottom:16px; border-bottom:1px solid var(--line); }
+  .op-pill { font-size:12px; padding:3px 10px; border-radius:999px; border:1px solid var(--line); color:var(--muted); background:#fff; }
+  .op-pill.ok { color:var(--ok); background:#ecfdf5; border-color:#a7f3d0; }
+  .op-section { margin-top: 26px; }
+  .op-section h3 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 8px; }
+  .op-muted { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .op-downloads, .op-actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:10px; align-items:center; }
+  .op-btn { display:inline-flex; align-items:center; gap:8px; padding:10px 14px; border-radius:10px; border:1px solid var(--line);
+            text-decoration:none; color:var(--ink); background:#fff; font-weight:600; cursor:pointer; font-size:14px; }
+  .op-btn:hover { border-color:#94a3b8; text-decoration:none; color:var(--ink); }
+  .op-btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .op-btn.primary:disabled { opacity:.6; cursor:wait; }
+  .op-btn.small { padding:4px 10px; font-size:12px; border-radius:8px; }
+  .op-scroll { overflow-x:auto; border:1px solid var(--line); border-radius:12px; background:#fff; }
+  .op-table { width:100%; border-collapse:collapse; font-size:13px; }
+  .op-table th { text-align:left; font-weight:600; color:var(--muted); background:#f8fafc; padding:8px; white-space:nowrap; border-bottom:1px solid var(--line); }
+  .op-table td { padding:4px; border-bottom:1px solid #f1f5f9; vertical-align:top; }
+  .op-table input, .op-table select { width:100%; min-width:90px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; font-size:13px; background:#fff; }
+  .op-table input[type=checkbox] { width:auto; min-width:0; margin-top:8px; }
+  .op-table input.wide { min-width:160px; }
+  .op-table td.n { color:var(--muted); padding-top:10px; text-align:right; }
+  .op-table tr.bad td { background:#fef2f2; }
+  .op-result { margin-top:12px; border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:#fff; font-size:13px; }
+  .op-result.ok { border-color:#a7f3d0; background:#f0fdf4; }
+  .op-result.bad { border-color:#fecaca; background:#fef2f2; }
+  .op-result ul { margin:6px 0 0; padding-left:18px; }
+  .op-result .e { color:var(--bad); }
+  .op-result .w { color:var(--warn); }
+  .op-file { padding:10px; border:1px dashed #cbd5e1; border-radius:10px; background:#f8fafc; max-width:100%; }
+  .op-save .op-result { max-height:40vh; overflow:auto; }
+  .op-save { position:sticky; bottom:0; background:#fff; padding:12px 0; border-top:1px solid var(--line); margin-top:26px; }
+</style>
+
+<div class="op" id="op">
+  <div class="op-head">
+    <div>
+      <h1>Operación de {{ nombre | e }}</h1>
+      <div class="op-muted">Unidades, rutas frecuentes, horario y cobertura. Los clientes ven tus unidades y rutas en tu página pública; tus tarifas no se publican.</div>
+    </div>
+    <div class="op-actions">
+      <span class="op-pill" id="op-estado">Pendiente</span>
+      {% if public_enabled %}<a class="op-btn small" href="/transportista/{{ slug | e }}" target="_blank" rel="noopener">Ver mi página pública</a>{% endif %}
+    </div>
+  </div>
+
+  <div class="op-section">
+    <h3>1. Plantillas de carga</h3>
+    <p class="op-muted">Descarga las plantillas, llena tus rutas, unidades y horario, y súbelas abajo. También puedes llenar las tablas a mano.</p>
+    <div class="op-downloads">
+      <a class="op-btn" href="/api/method/enfa_marketplace.api.portal.download_plantilla_rutas_transportista">⬇ Plantilla de rutas y unidades (CSV)</a>
+      <a class="op-btn" href="/api/method/enfa_marketplace.api.portal.download_plantilla_horario_transportista">⬇ Plantilla de horario (CSV)</a>
+      <a class="op-btn" href="/api/method/enfa_marketplace.api.portal.download_plantilla_cobertura_transportista">⬇ Plantilla de cobertura (CSV)</a>
+      <button type="button" class="op-btn" id="op-demo">Prueba con datos demo</button>
+    </div>
+  </div>
+
+  <div class="op-section">
+    <h3>2. Subir archivo</h3>
+    <input type="file" class="op-file" id="op-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <p class="op-muted">CSV (UTF-8) o Excel (.xlsx), máximo 1 MB. Detectamos la plantilla por sus columnas. Nada se guarda hasta que presiones «Guardar operación».</p>
+    <div id="op-upload-result"></div>
+  </div>
+
+  <div class="op-section">
+    <h3>3. Rutas y unidades</h3>
+    <p class="op-muted">Una fila con origen y destino es una ruta frecuente. Sin origen ni destino, la fila registra solo la unidad (requiere placas). Días: L,M,X,J,V,S,D.</p>
+    <div class="op-scroll"><table class="op-table" id="op-rutas"></table></div>
+    <div class="op-actions"><button type="button" class="op-btn small" data-add="rutas">+ Agregar fila</button></div>
+  </div>
+
+  <div class="op-section">
+    <h3>4. Horario semanal</h3>
+    <div class="op-scroll"><table class="op-table" id="op-horario"></table></div>
+  </div>
+
+  <div class="op-section">
+    <h3>5. Cobertura</h3>
+    <div class="op-scroll"><table class="op-table" id="op-cobertura"></table></div>
+    <div class="op-actions"><button type="button" class="op-btn small" data-add="cobertura">+ Agregar fila</button></div>
+  </div>
+
+  <div class="op-save">
+    <div class="op-actions">
+      <button type="button" class="op-btn primary" id="op-guardar">Guardar operación</button>
+      <span class="op-muted" id="op-save-msg"></span>
+    </div>
+    <div id="op-save-result"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const D = {{ datos | tojson }};
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const verdadero = (v) => v === true || v === 1 || ["true", "1", "si", "sí", "x"].includes(String(v || "").toLowerCase());
+  const ETIQUETAS = { origen: "Origen", destino: "Destino", tipo_de_unidad: "Tipo de unidad", capacidad_ton: "Capacidad (t)", ejes: "Ejes",
+    tarifa_base: "Tarifa base (MXN)", dias_disponibles: "Días", disponible_desde: "Desde", disponible_hasta: "Hasta", placas: "Placas",
+    marca: "Marca", modelo: "Modelo", notas: "Notas", estado: "Estado", ciudad: "Ciudad" };
+  const TIPO_INPUT = { capacidad_ton: "number", ejes: "number", tarifa_base: "number", disponible_desde: "date", disponible_hasta: "date" };
+  const ANCHAS = ["origen", "destino", "notas", "modelo"];
+
+  const vacia = (tipo) => Object.fromEntries(D.columnas[tipo].map((c) => [c, ""]));
+  const horarioDe = (filas) => D.dias.map((dia) => {
+    const h = (filas || []).find((f) => String(f.dia || "").toLowerCase() === dia.toLowerCase()) || {};
+    return { dia, apertura: h.apertura || "", cierre: h.cierre || "", cerrado: verdadero(h.cerrado) };
+  });
+  const limpia = (f, tipo) => Object.fromEntries(D.columnas[tipo].map((c) => [c, f[c] == null ? "" : String(f[c])]));
+
+  const S = {
+    rutas: (D.operacion.rutas || []).map((f) => limpia(f, "rutas")),
+    horario: horarioDe(D.operacion.horario),
+    cobertura: (D.operacion.cobertura || []).map((f) => limpia(f, "cobertura")),
+    malas: { rutas: new Set(), horario: new Set(), cobertura: new Set() },
+  };
+  if (!S.rutas.length) S.rutas.push(vacia("rutas"));
+  if (!S.cobertura.length) S.cobertura.push(vacia("cobertura"));
+
+  const estado = () => {
+    const el = document.getElementById("op-estado");
+    el.textContent = D.operacion.operacion_cargada ? "Operación cargada" : "Pendiente";
+    el.classList.toggle("ok", !!D.operacion.operacion_cargada);
+  };
+
+  function celda(tipo, i, c, v) {
+    if (c === "tipo_de_unidad") {
+      const opts = [""].concat(D.tipos);
+      if (v && !D.tipos.includes(v)) opts.push(v);
+      return `<select data-t="${tipo}" data-i="${i}" data-c="${c}">${opts.map((o) => `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+    }
+    const t = TIPO_INPUT[c] || "text";
+    return `<input type="${t}" ${t === "number" ? 'step="any" min="0"' : ""} class="${ANCHAS.includes(c) ? "wide" : ""}" data-t="${tipo}" data-i="${i}" data-c="${c}" value="${esc(v)}">`;
+  }
+
+  function pintaTabla(tipo) {
+    const cols = D.columnas[tipo];
+    const head = `<tr><th>#</th>${cols.map((c) => `<th>${esc(ETIQUETAS[c] || c)}</th>`).join("")}<th></th></tr>`;
+    const body = S[tipo].map((f, i) => `<tr class="${S.malas[tipo].has(i + 1) ? "bad" : ""}"><td class="n">${i + 1}</td>${cols.map((c) => `<td>${celda(tipo, i, c, f[c])}</td>`).join("")}
+      <td><button type="button" class="op-btn small" data-del="${tipo}" data-i="${i}" title="Quitar fila">✕</button></td></tr>`).join("");
+    document.getElementById("op-" + tipo).innerHTML = head + body;
+  }
+
+  function pintaHorario() {
+    const body = S.horario.map((h, i) => `<tr class="${S.malas.horario.has(i + 1) ? "bad" : ""}"><td class="n">${esc(h.dia)}</td>
+      <td><input type="time" data-h="${i}" data-c="apertura" value="${esc(h.apertura)}" ${h.cerrado ? "disabled" : ""}></td>
+      <td><input type="time" data-h="${i}" data-c="cierre" value="${esc(h.cierre)}" ${h.cerrado ? "disabled" : ""}></td>
+      <td><label class="op-muted"><input type="checkbox" data-h="${i}" data-c="cerrado" ${h.cerrado ? "checked" : ""}> Cerrado</label></td></tr>`).join("");
+    document.getElementById("op-horario").innerHTML = `<tr><th>Día</th><th>Apertura</th><th>Cierre</th><th></th></tr>${body}`;
+  }
+
+  const pinta = () => { pintaTabla("rutas"); pintaHorario(); pintaTabla("cobertura"); estado(); };
+
+  document.getElementById("op").addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.dataset.t) S[el.dataset.t][+el.dataset.i][el.dataset.c] = el.value;
+    if (el.dataset.h != null && el.type !== "checkbox") S.horario[+el.dataset.h][el.dataset.c] = el.value;
+  });
+  document.getElementById("op").addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.dataset.h != null && el.type === "checkbox") { S.horario[+el.dataset.h].cerrado = el.checked; pintaHorario(); }
+  });
+  document.getElementById("op").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.add) { S[b.dataset.add].push(vacia(b.dataset.add)); pintaTabla(b.dataset.add); }
+    if (b.dataset.del) { S[b.dataset.del].splice(+b.dataset.i, 1); S.malas[b.dataset.del].clear(); pintaTabla(b.dataset.del); }
+  });
+
+  document.getElementById("op-demo").addEventListener("click", () => {
+    S.rutas = D.demo.rutas.map((f) => limpia(f, "rutas"));
+    S.horario = horarioDe(D.demo.horario);
+    S.cobertura = D.demo.cobertura.map((f) => limpia(f, "cobertura"));
+    Object.values(S.malas).forEach((m) => m.clear());
+    pinta();
+    caja("op-upload-result", "ok", "Cargamos datos demo en las tablas. Revísalos, cámbialos y guarda cuando estés listo (no se guarda nada hasta entonces).");
+  });
+
+  function caja(id, clase, html) {
+    document.getElementById(id).innerHTML = html ? `<div class="op-result ${clase}">${html}</div>` : "";
+  }
+  const lista = (items, clase) => items.length
+    ? `<ul>${items.map((x) => `<li class="${clase}">${x.fila ? "Fila " + esc(x.fila) + ": " : ""}${esc(x.mensaje)}</li>`).join("")}</ul>` : "";
+  const NOMBRE = { rutas: "Rutas y unidades", horario: "Horario", cobertura: "Cobertura" };
+
+  document.getElementById("op-file").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (file.size > 1024 * 1024) { caja("op-upload-result", "bad", "El archivo supera 1 MB."); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const b64 = String(reader.result).split(",")[1] || "";
+      caja("op-upload-result", "", "Validando archivo…");
+      frappe.call({
+        method: "enfa_marketplace.api.portal.upload_operacion_transportista",
+        type: "POST",
+        args: { slug: D.slug, nombre_archivo: file.name, contenido_base64: b64 },
+      }).then(({ message: r }) => {
+        e.target.value = "";
+        const resumen = `<b>${esc(NOMBRE[r.tipo])}</b>: ${r.valid_rows} de ${r.total_rows} filas válidas.`;
+        if (r.errors.length) {
+          caja("op-upload-result", "bad", `${resumen} Corrige el archivo y súbelo de nuevo; no cargamos nada.${lista(r.errors, "e")}${lista(r.warnings, "w")}`);
+          return;
+        }
+        if (r.tipo === "horario") S.horario = horarioDe(r.rows);
+        else S[r.tipo] = r.rows.map((f) => limpia(f, r.tipo));
+        S.malas[r.tipo].clear();
+        pinta();
+        const cols = D.columnas[r.tipo];
+        const prev = r.preview.length ? `<div class="op-scroll" style="margin-top:8px"><table class="op-table"><tr>${cols.map((c) => `<th>${esc(ETIQUETAS[c] || c)}</th>`).join("")}</tr>
+          ${r.preview.map((f) => `<tr>${cols.map((c) => `<td>${esc(f[c])}</td>`).join("")}</tr>`).join("")}</table></div>` : "";
+        caja("op-upload-result", "ok", `${resumen} Las cargamos en la tabla «${esc(NOMBRE[r.tipo])}»: revisa y presiona «Guardar operación».${lista(r.warnings, "w")}${prev}`);
+      });
+    };
+    reader.readAsDataURL(file);
+  });
+
+  document.getElementById("op-guardar").addEventListener("click", () => {
+    const btn = document.getElementById("op-guardar");
+    const conDatos = (f) => Object.values(f).some((v) => String(v || "").trim());
+    // row numbers in the errors are the table rows, so blank rows are dropped only at the end of the table
+    const recorta = (filas) => { const r = filas.slice(); while (r.length && !conDatos(r[r.length - 1])) r.pop(); return r; };
+    const args = {
+      slug: D.slug,
+      rutas: JSON.stringify(recorta(S.rutas)),
+      horario: JSON.stringify(S.horario.filter((h) => h.cerrado || h.apertura || h.cierre).map((h) => ({ ...h, cerrado: h.cerrado ? 1 : 0, _fila: S.horario.indexOf(h) + 1 }))),
+      cobertura: JSON.stringify(recorta(S.cobertura)),
+    };
+    btn.disabled = true;
+    document.getElementById("op-save-msg").textContent = "Guardando…";
+    frappe.call({ method: "enfa_marketplace.api.portal.guardar_operacion_transportista", type: "POST", args })
+      .then(({ message: r }) => {
+        Object.values(S.malas).forEach((m) => m.clear());
+        if (!r.ok) {
+          let html = "No guardamos nada: corrige estas filas.";
+          for (const [tipo, errs] of Object.entries(r.errors)) {
+            errs.forEach((x) => S.malas[tipo].add(x.fila));
+            html += `<div style="margin-top:6px"><b>${esc(NOMBRE[tipo])}</b>${lista(errs, "e")}</div>`;
+          }
+          pinta();
+          caja("op-save-result", "bad", html);
+          document.getElementById("op-save-msg").textContent = "";
+          return;
+        }
+        D.operacion.operacion_cargada = 1;
+        pinta();
+        document.getElementById("op-save-msg").textContent = "";
+        caja("op-save-result", "ok", `Operación guardada: ${r.vehiculos} unidad(es), ${r.rutas} ruta(s), ${r.horario} día(s) de horario, ${r.cobertura} zona(s) de cobertura.`);
+      })
+      .always(() => { btn.disabled = false; });
+  });
+
+  pinta();
+})();
+</script>
+{% endblock %}

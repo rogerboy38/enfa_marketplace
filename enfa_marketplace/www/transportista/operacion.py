@@ -1,0 +1,38 @@
+from urllib.parse import quote
+
+import frappe
+from frappe import _
+
+from enfa_marketplace.api.portal import COLUMNAS, DIAS, EJEMPLOS, get_operacion_transportista, supplier_del_usuario
+
+no_cache = 1
+
+
+def get_context(context):
+	"""/transportista/<slug>/operacion: the carrier loads its units, routes, schedule and coverage (own page only)."""
+	slug = (frappe.form_dict.get("slug") or "").strip().lower()
+	if frappe.session.user == "Guest":
+		frappe.local.flags.redirect_location = "/login?redirect-to=" + quote(f"/transportista/{slug}/operacion", safe="")
+		raise frappe.Redirect(302)
+	supplier = supplier_del_usuario(slug)  # PermissionError → 403 page for another carrier's page
+
+	context.no_cache = 1
+	context.slug = slug
+	context.supplier = supplier
+	context.nombre = frappe.db.get_value("Supplier", supplier, "supplier_name") or supplier
+	context.public_enabled = frappe.db.get_value("Supplier", supplier, "custom_public_enabled")
+	context.title = _("Operación · {0}").format(context.nombre)
+	context.datos = {
+		"slug": slug,
+		"operacion": get_operacion_transportista(slug),
+		"tipos": frappe.get_all("Tipo de Unidad", filters={"activo": 1}, pluck="name", order_by="name asc"),
+		"columnas": COLUMNAS,
+		"dias": DIAS,
+		"demo": {
+			# no plates in the demo: saving it must not register (or collide with) real vehicles
+			"rutas": [dict(zip(COLUMNAS["rutas"], fila), placas="") for fila in EJEMPLOS["rutas"]],
+			"horario": [dict(zip(COLUMNAS["horario"], fila)) for fila in EJEMPLOS["horario"]],
+			"cobertura": [dict(zip(COLUMNAS["cobertura"], fila)) for fila in EJEMPLOS["cobertura"]],
+		},
+	}
+	return context

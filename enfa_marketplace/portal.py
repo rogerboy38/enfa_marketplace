@@ -144,8 +144,17 @@ def viajes_del_cliente(cliente):
 			"Viaje", filters={"name": ["in", extra], "consolidado": 1}, fields=campos, order_by="fecha desc"
 		)
 	tasa = tasa_iva_informativa()
+	folios = dict(
+		frappe.get_all(
+			"Cotizacion Flete",
+			filters={"viaje": ["in", [v.name for v in viajes] or [""]], "custom_folio_publico": ["is", "set"]},
+			fields=["viaje", "custom_folio_publico"],
+			as_list=True,
+		)
+	)
 	for v in viajes:
 		v.es_propio = v.cliente == cliente
+		v.folio = folios.get(v.name) if v.es_propio else None
 		v.tasa_iva = tasa
 		v.update({f"precio_{k}": val for k, val in con_iva(v.precio_cliente, tasa).items()})
 		v.cotizaciones = []

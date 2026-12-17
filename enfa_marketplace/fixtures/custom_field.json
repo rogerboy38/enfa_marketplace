@@ -500,5 +500,93 @@
   "modified": "2026-12-17 09:00:00.000000",
   "module": "ENFA Marketplace",
   "name": "Lead-custom_transportista_slug"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_section_operacion",
+  "fieldtype": "Section Break",
+  "insert_after": "custom_whatsapp_publico",
+  "label": "Operación",
+  "modified": "2026-12-17 12:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_section_operacion",
+  "collapsible": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_operacion_cargada",
+  "fieldtype": "Check",
+  "insert_after": "custom_section_operacion",
+  "label": "Operación Cargada",
+  "modified": "2026-12-17 12:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_operacion_cargada",
+  "default": "0",
+  "read_only": 1,
+  "no_copy": 1,
+  "description": "El transportista guardó su operación en /transportista/<slug>/operacion."
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_plantilla_version",
+  "fieldtype": "Data",
+  "insert_after": "custom_operacion_cargada",
+  "label": "Versión de Plantilla",
+  "modified": "2026-12-17 12:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_plantilla_version",
+  "read_only": 1,
+  "no_copy": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_horario",
+  "fieldtype": "Table",
+  "insert_after": "custom_plantilla_version",
+  "label": "Horario",
+  "modified": "2026-12-17 12:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_horario",
+  "options": "Horario Transportista"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_cobertura",
+  "fieldtype": "Table",
+  "insert_after": "custom_horario",
+  "label": "Cobertura",
+  "modified": "2026-12-17 12:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_cobertura",
+  "options": "Cobertura Transportista"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Vehicle",
+  "fieldname": "custom_capacidad_ton",
+  "fieldtype": "Float",
+  "insert_after": "custom_tipo_de_unidad",
+  "label": "Capacidad (t)",
+  "modified": "2026-12-17 12:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Vehicle-custom_capacidad_ton",
+  "description": "Si está vacío se usa la capacidad del Tipo de Unidad."
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Vehicle",
+  "fieldname": "custom_ejes",
+  "fieldtype": "Int",
+  "insert_after": "custom_capacidad_ton",
+  "label": "Ejes",
+  "modified": "2026-12-17 12:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Vehicle-custom_ejes",
+  "description": "Si está vacío se usan los ejes del Tipo de Unidad."
  }
 ]

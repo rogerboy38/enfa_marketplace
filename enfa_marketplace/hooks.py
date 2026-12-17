@@ -307,6 +307,13 @@ fixtures = [
 					"Lead-custom_folio_cotizacion",
 					"Lead-custom_origen_widget",
 					"Lead-custom_transportista_slug",
+					"Supplier-custom_section_operacion",
+					"Supplier-custom_operacion_cargada",
+					"Supplier-custom_plantilla_version",
+					"Supplier-custom_horario",
+					"Supplier-custom_cobertura",
+					"Vehicle-custom_capacidad_ton",
+					"Vehicle-custom_ejes",
 				],
 			]
 		],
@@ -320,6 +327,7 @@ scheduler_events = {
 website_route_rules = [
 	{"from_route": "/mis-viajes", "to_route": "mis_viajes"},
 	{"from_route": "/viajes-abiertos", "to_route": "viajes_abiertos"},
+	{"from_route": "/transportista/<slug>/operacion", "to_route": "transportista/operacion"},
 	{"from_route": "/transportista/<slug>/landscape", "to_route": "transportista/landscape"},
 	{"from_route": "/transportista/<slug>", "to_route": "transportista/landscape"},
 ]

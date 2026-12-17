@@ -16,6 +16,7 @@ class Viaje(Document):
 			# portal request: the customer is always the logged-in user's Customer, open for carrier quotes
 			self.cliente = require_party("Customer")
 			self.status = "Abierto"
+			self.set_transportista_slug()
 			self.set_precio_estimado()
 		if not self.company:
 			# portal requests are marketplace trips; desk users get their default company
@@ -40,6 +41,10 @@ class Viaje(Document):
 			frappe.enqueue(
 				"enfa_marketplace.estimacion.estimar_viaje", queue="short", viaje=self.name, enqueue_after_commit=True
 			)
+		elif self.transportista_slug:
+			from enfa_marketplace.api.public import cotizacion_publica
+
+			cotizacion_publica(self)  # public folio for a request that came from a carrier's page
 
 	def on_update(self):
 		before = self.get_doc_before_save()
@@ -108,6 +113,13 @@ class Viaje(Document):
 		from enfa_marketplace.ordenes import crear_orden_compra
 
 		return crear_orden_compra(self)
+
+	def set_transportista_slug(self):
+		"""Portal request opened from /transportista/<slug>: keep the slug only if it is an enabled public carrier."""
+		from enfa_marketplace.api.public import supplier_por_slug
+
+		slug = (self.transportista_slug or "").strip().lower()
+		self.transportista_slug = slug if supplier_por_slug(slug) else None
 
 	def set_precio_estimado(self):
 		"""Server-side estimate (never the value shown in the browser): distance + Cotizacion Flete engine.
