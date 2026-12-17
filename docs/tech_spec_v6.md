@@ -870,6 +870,20 @@ Decisions confirmed by the owner (26121705):
 
 `buscar_folio_publico` accepts the 6-character folios in any case. Guests get no contact data.
 
+### 12.6 WhatsApp channel additions for carriers and folios (BUILT 2026-12-17, instructions-26121708)
+
+- **`viajes_abiertos_transportista`** (bot auth; caller must be a carrier; optional `tipo_de_unidad`, `limite` 1-50, default 10):
+  - Returns `{"viajes": [...]}`: trips with status `Abierto` whose bid deadline has not passed (the portal's rule), soonest deadline first.
+  - Each item: `{name, origen, destino, tipo_de_unidad, fecha (dd/mm/yyyy), fecha_limite_cotizacion (dd/mm/yyyy HH:mm or ""), status, distancia_km (whole km, text), carga, ya_cotizado}`. `ya_cotizado` means the caller has an `Enviada` bid on the trip.
+  - No trips returns `[]`; an unknown phone returns `no_autorizado`.
+- **`registrar_lead_folio`** (bot auth; body `folio` required, `nombre` optional; phone from the body root):
+  - The folio must belong to a non-cancelled Cotizacion Flete, otherwise `folio_no_encontrado {folio}`.
+  - A Lead whose `mobile_no` or `whatsapp_no` matches one of the phone's E.164 variants is updated (`created: false`; a placeholder "Prospecto …" name takes `nombre`). Otherwise a Lead is created.
+  - `custom_folio_cotizacion`, `custom_transportista_slug` and `custom_origen_widget` come from the quote (`custom_origen_publico`), never from the caller.
+  - Returns `{ok, lead, created, cotizacion, folio}`. Errors: `falta_campo folio|phone`.
+- **`identify_contact`** adds `supplier_slug` (the carrier's `custom_slug` or null) and `viajes_abiertos` (the carrier's open trips as objects, as above, first 10). `open_viajes` is unchanged: the customer's own trips as strings.
+- **Folio format:** generated as `KOR-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}`, which every `KOR-[A-Z0-9]{6}` check matches. Lookups are case-insensitive.
+
 Next: Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
 
 ---

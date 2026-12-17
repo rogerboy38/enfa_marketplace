@@ -205,7 +205,8 @@ class TestAuth(BaseWhatsApp):
 
 
 class TestIdentificar(BaseWhatsApp):
-	CLAVES = {"role", "customer", "supplier", "display_name", "open_bid_request", "open_viajes", "locale"}
+	CLAVES = {"role", "customer", "supplier", "display_name", "open_bid_request", "open_viajes", "locale",
+	          "supplier_slug", "viajes_abiertos"}
 
 	def contacto(self, telefono, *links):
 		c = frappe.get_doc({"doctype": "Contact", "first_name": f"{PREFIJO} Contacto",
@@ -453,3 +454,81 @@ class TestEmpresasExistentes(BaseWhatsApp):
 
 		empresas_existentes_reseller.execute()
 		self.assertEqual(comisiones.modelo_negocio(comisiones.company_plataforma()), comisiones.MODELO_MARKETPLACE)
+
+
+class TestCanalCarrierFolio(BaseWhatsApp):
+	"""instructions-26121708: viajes_abiertos_transportista, registrar_lead_folio, identify_contact additions."""
+
+	def folio(self, folio="KOR-ZZT2V8", slug="zz-slug-folio", origen="Widget"):
+		from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.test_cotizacion_flete import _doc
+
+		cf = _doc(cliente=self.cliente, origen="Saltillo, Coah.", destino="Monterrey, NL", tipo_de_unidad=self.unidad,
+		          tarifas_manuales=1)
+		cf.update({"custom_folio_publico": folio, "custom_transportista_slug": slug, "custom_origen_publico": origen})
+		return cf.insert()
+
+	def test_viajes_abiertos(self):
+		abierto, cerrado, asignado = self.crear_viaje(), self.crear_viaje(), self.crear_viaje(destino="Torreón, Coah.")
+		frappe.db.set_value("Viaje", cerrado.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), hours=-1))
+		frappe.db.set_value("Viaje", asignado.name, "status", "Asignado")
+		self.ofertar(abierto.name, self.t1, self.v1, 20000)
+		status, r = self.llamar("viajes_abiertos_transportista", TEL_T1, input={"limite": 50})
+		self.assertEqual(status, 200, r)
+		por_nombre = {v["name"]: v for v in r["viajes"]}
+		self.assertIn(abierto.name, por_nombre)
+		self.assertNotIn(cerrado.name, por_nombre)
+		self.assertNotIn(asignado.name, por_nombre)
+		v = por_nombre[abierto.name]
+		self.assertEqual(set(v), {"name", "origen", "destino", "tipo_de_unidad", "fecha", "fecha_limite_cotizacion",
+		                          "status", "distancia_km", "carga", "ya_cotizado"})
+		self.assertEqual((v["status"], v["ya_cotizado"]), ("Abierto", True))
+		self.assertRegex(v["fecha"], r"^\d{2}/\d{2}/\d{4}$")
+		otro = self.llamar("viajes_abiertos_transportista", TEL_T2, input={"limite": 50})[1]
+		self.assertFalse({x["name"]: x for x in otro["viajes"]}[abierto.name]["ya_cotizado"])
+		vacio = self.llamar("viajes_abiertos_transportista", TEL_T1, input={"tipo_de_unidad": "No Existe ZZ"})[1]
+		self.assertEqual(vacio, {"viajes": []})
+		self.assertEqual(self.llamar("viajes_abiertos_transportista", TEL_DESCONOCIDO)[1], {"error": "no_autorizado"})
+
+	def test_lead_desde_folio(self):
+		cf = self.folio()
+		tel = "+5215511110093"
+		status, r = self.llamar("registrar_lead_folio", tel, input={"folio": "kor-zzt2v8",
+		                                                             "custom_transportista_slug": "intento-ajeno",
+		                                                             "custom_origen_widget": "Portal"})
+		self.assertEqual(status, 200, r)
+		self.assertEqual((r["ok"], r["created"], r["cotizacion"], r["folio"]), (True, True, cf.name, "KOR-ZZT2V8"))
+		lead = frappe.get_doc("Lead", r["lead"])
+		self.assertEqual((lead.mobile_no, lead.custom_folio_cotizacion, lead.custom_transportista_slug, lead.custom_origen_widget),
+		                 (tel, "KOR-ZZT2V8", "zz-slug-folio", "Widget"))  # from the quote, never from the caller
+		self.assertTrue(lead.lead_name.startswith("Prospecto"))
+
+		# same subscriber, other format (without the legacy 1, digits only): attached, name filled in
+		otro = self.folio(folio="KOR-ZZT3W9", slug=None, origen="Portal")
+		r2 = self.llamar("registrar_lead_folio", "525511110093", input={"folio": "KOR-ZZT3W9", "nombre": "Ana ZZ"})[1]
+		self.assertEqual((r2["lead"], r2["created"], r2["cotizacion"]), (r["lead"], False, otro.name))
+		lead.reload()
+		self.assertEqual((lead.custom_folio_cotizacion, lead.custom_transportista_slug, lead.lead_name),
+		                 ("KOR-ZZT3W9", None, "Ana ZZ"))
+		self.assertEqual(frappe.db.count("Lead", {"mobile_no": tel}), 1)
+
+	def test_lead_folio_errores(self):
+		self.assertEqual(self.llamar("registrar_lead_folio", TEL_DESCONOCIDO, input={"folio": "KOR-NOEXIS"})[1],
+		                 {"error": "folio_no_encontrado", "folio": "KOR-NOEXIS"})
+		self.assertEqual(self.llamar("registrar_lead_folio", TEL_DESCONOCIDO, input={"folio": "x' or 1=1"})[1]["error"],
+		                 "folio_no_encontrado")
+		self.assertEqual(self.llamar("registrar_lead_folio", TEL_DESCONOCIDO)[1], {"error": "falta_campo", "campo": "folio"})
+		self.folio()
+		self.assertEqual(self.llamar("registrar_lead_folio", None, input={"folio": "KOR-ZZT2V8"})[1],
+		                 {"error": "falta_campo", "campo": "phone"})
+
+	def test_identify_carrier_slug_y_viajes(self):
+		frappe.db.set_value("Supplier", self.t1, "custom_slug", "zz-t1-slug")
+		viaje = self.crear_viaje()
+		# soonest deadline sorts first, so it is inside identify's first 10 whatever else is open on the site
+		frappe.db.set_value("Viaje", viaje.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), minutes=5))
+		r = self.llamar("identify_contact", TEL_T1)[1]
+		self.assertEqual((r["role"], r["supplier_slug"], r["open_viajes"]), ("carrier", "zz-t1-slug", []))
+		self.assertIn(viaje.name, [v["name"] for v in r["viajes_abiertos"]])
+		c = self.llamar("identify_contact", TEL_CLIENTE)[1]
+		self.assertEqual((c["supplier_slug"], c["viajes_abiertos"]), (None, []))
+		self.assertTrue(any(viaje.name in t for t in c["open_viajes"]))  # unchanged: the customer's strings

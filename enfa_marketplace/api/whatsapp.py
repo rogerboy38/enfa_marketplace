@@ -316,6 +316,10 @@ def identify_contact(telefono, args):
 		"open_bid_request": None,
 		"open_viajes": [],
 		"locale": None,
+		# carrier additions (instructions-26121708): its public slug and the open trips it can bid on, as objects;
+		# open_viajes above stays the customer's own trips as strings (existing prompts read it)
+		"supplier_slug": None,
+		"viajes_abiertos": [],
 	}
 	if cliente and transportista:
 		datos["role"] = "both"
@@ -335,9 +339,11 @@ def identify_contact(telefono, args):
 			locale=cli.language,
 		)
 	if transportista:
-		sup = frappe.db.get_value("Supplier", transportista, ["supplier_name", "language"], as_dict=True)
+		sup = frappe.db.get_value("Supplier", transportista, ["supplier_name", "language", "custom_slug"], as_dict=True)
 		datos["display_name"] = datos["display_name"] or sup.supplier_name
 		datos["locale"] = datos["locale"] or sup.language
+		datos["supplier_slug"] = sup.custom_slug or None
+		datos["viajes_abiertos"] = viajes_abiertos_para(transportista)
 	datos["locale"] = datos["locale"] or frappe.db.get_single_value("System Settings", "language") or "es"
 	return datos
 
@@ -643,6 +649,109 @@ def mis_vehiculos(telefono, args):
 			{"value": f.name, "label": " ".join(filter(None, [f.name, "·", f.make, f.model]))} for f in filas
 		]
 	}
+
+
+def viajes_abiertos_para(transportista, tipo_de_unidad=None, limite=10):
+	"""Open trips still taking bids (same rule as the portal's Viajes Abiertos: status Abierto, deadline not passed),
+	soonest deadline first (trips without a deadline last), pre-formatted like the new-load template."""
+	from enfa_marketplace.portal import cotizaciones_cerradas
+
+	filters = {"status": "Abierto"}
+	if tipo_de_unidad:
+		filters["tipo_de_unidad"] = tipo_de_unidad
+	filas = [
+		v
+		for v in frappe.get_all(
+			"Viaje",
+			filters=filters,
+			fields=["name", "origen", "destino", "tipo_de_unidad", "fecha", "fecha_limite_cotizacion", "status",
+			        "distancia_km", "carga", "peso_kg"],
+			order_by="fecha asc",
+		)
+		if not cotizaciones_cerradas(v.fecha_limite_cotizacion)
+	]
+	filas.sort(key=lambda v: (v.fecha_limite_cotizacion is None, str(v.fecha_limite_cotizacion or v.fecha or "")))
+	filas = filas[: max(1, min(cint(limite) or 10, 50))]
+	cotizados = set(
+		frappe.get_all(
+			"Cotizacion Transportista",
+			filters={"transportista": transportista, "status": "Enviada", "viaje": ["in", [v.name for v in filas] or [""]]},
+			pluck="viaje",
+		)
+	)
+	return [
+		{
+			"name": v.name,
+			"origen": v.origen or "",
+			"destino": v.destino or "",
+			"tipo_de_unidad": v.tipo_de_unidad or "",
+			"fecha": fmt_fecha(v.fecha),
+			"fecha_limite_cotizacion": fmt_fecha_hora(v.fecha_limite_cotizacion),
+			"status": v.status,
+			"distancia_km": f"{round(flt(v.distancia_km)):,}" if flt(v.distancia_km) else "",
+			"carga": fmt_carga(v),
+			"ya_cotizado": v.name in cotizados,
+		}
+		for v in filas
+	]
+
+
+@endpoint
+def viajes_abiertos_transportista(telefono, args):
+	"""Carrier: open trips it can still bid on (optional tipo_de_unidad, limite 1-50, default 10). None → []."""
+	transportista = _transportista(telefono)
+	return {"viajes": viajes_abiertos_para(transportista, args.get("tipo_de_unidad"), args.get("limite") or 10)}
+
+
+@endpoint
+def registrar_lead_folio(telefono, args):
+	"""Lead for the caller of a public quote folio: attach to the Lead with the same phone, else create one. The
+	carrier slug and the origin come from the folio's quote, never from the caller."""
+	from enfa_marketplace.api.public import FOLIO
+
+	_requerir(args, "folio")
+	folio = str(args.folio).strip().upper()
+	cf = (
+		frappe.db.get_value(
+			"Cotizacion Flete",
+			{"custom_folio_publico": folio, "docstatus": ["<", 2]},
+			["name", "custom_transportista_slug", "custom_origen_publico"],
+			as_dict=True,
+		)
+		if FOLIO.match(folio)
+		else None
+	)
+	if not cf:
+		raise ErrorCanal("folio_no_encontrado", folio=folio)
+	variantes = variantes_telefono(telefono)
+	if not variantes:
+		raise ErrorCanal("falta_campo", campo="phone")
+	valores = {
+		"custom_folio_cotizacion": folio,
+		"custom_origen_widget": cf.custom_origen_publico or "WhatsApp",
+		"custom_transportista_slug": cf.custom_transportista_slug,
+	}
+	nombre = (args.get("nombre") or "").strip()[:100]
+	lead = frappe.db.get_value("Lead", {"mobile_no": ["in", variantes]}, ["name", "lead_name"], as_dict=True) or frappe.db.get_value(
+		"Lead", {"whatsapp_no": ["in", variantes]}, ["name", "lead_name"], as_dict=True
+	)
+	if lead:
+		if nombre and (lead.lead_name or "").startswith(_("Prospecto")):
+			valores.update(first_name=nombre, lead_name=nombre)  # replace the placeholder name from the public form
+		frappe.db.set_value("Lead", lead.name, valores)
+		return {"ok": True, "lead": lead.name, "created": False, "cotizacion": cf.name, "folio": folio}
+	doc = frappe.get_doc(
+		{
+			"doctype": "Lead",
+			"first_name": nombre or _("Prospecto {0}").format(folio),
+			"mobile_no": variantes[0],
+			"whatsapp_no": variantes[0],
+			**valores,
+		}
+	)
+	doc.flags.ignore_permissions = True
+	doc.insert()
+	return {"ok": True, "lead": doc.name, "created": True, "cotizacion": cf.name, "folio": folio}
 
 
 @endpoint
