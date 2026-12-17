@@ -1,0 +1,166 @@
+"""Public (guest) endpoints: a carrier's landing page by slug and the status of a public quote folio.
+
+Guests only ever get public data. The carrier's private WhatsApp stays private when a public one is set, vehicle
+plates are not listed, and a folio lookup shows the customer / lead details only to the WhatsApp bot or desk staff.
+"""
+
+import re
+
+import frappe
+from frappe import _
+from frappe.rate_limiter import rate_limit
+
+from enfa_marketplace.api.whatsapp import E164, normalizar_whatsapp
+
+SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+FOLIO = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
+ROLES_DETALLE = {"ENFA WhatsApp Bot", "System Manager", "Sales User", "Sales Manager"}
+
+FEATURES_GRATIS = {
+	"pagina_publica": True,
+	"ver_viajes_abiertos": True,
+	"cotizar_viaje": True,
+	"avisos_whatsapp": True,
+	"historial_basico": True,
+	"multiples_vehiculos": False,
+	"carta_porte": False,
+	"insignia_verificada": False,
+	"estadisticas": False,
+	"widget_embebible": False,
+	"historial_completo": False,
+	"soporte_prioritario": False,
+	"api_acceso": False,
+	"reportes_avanzados": False,
+}
+FEATURES_PRO = {
+	"multiples_vehiculos": True,
+	"carta_porte": True,
+	"insignia_verificada": True,
+	"estadisticas": True,
+	"widget_embebible": True,
+	"historial_completo": True,
+	"soporte_prioritario": True,
+}
+FEATURES_PREMIUM = {"api_acceso": True, "reportes_avanzados": True}
+
+
+def features_por_plan(plan):
+	plan = (plan or "Gratis").strip().lower()
+	features = dict(FEATURES_GRATIS)
+	if plan in ("pro", "premium"):
+		features.update(FEATURES_PRO)
+	if plan == "premium":
+		features.update(FEATURES_PREMIUM)
+	return features
+
+
+def _imagen_publica(url):
+	"""Only public files or absolute URLs: a /private/files logo would be a broken image for guests."""
+	url = (url or "").strip()
+	return url if url.startswith(("/files/", "https://", "http://")) else None
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+@rate_limit(limit=120, seconds=60)
+def get_transportista_publico(slug):
+	"""Public landing data for a carrier with its page enabled: profile, vehicle types and plan features."""
+	slug = (slug or "").strip().lower()
+	if not slug or not SLUG.match(slug):
+		frappe.throw(_("Slug requerido."), frappe.ValidationError)
+
+	sup = frappe.db.get_value(
+		"Supplier",
+		{"custom_slug": slug, "custom_public_enabled": 1, "disabled": 0},
+		[
+			"name",
+			"supplier_name",
+			"custom_slug",
+			"custom_descripcion_publica",
+			"custom_logo",
+			"custom_color",
+			"custom_whatsapp",
+			"custom_whatsapp_publico",
+			"custom_plan",
+			"custom_modelo_operacion",
+		],
+		as_dict=True,
+	)
+	if not sup:
+		frappe.throw(_("Transportista no encontrado."), frappe.DoesNotExistError)
+
+	publico, privado = sup.pop("custom_whatsapp_publico"), sup.pop("custom_whatsapp")
+	sup.whatsapp = publico or privado or None
+	sup.custom_logo = _imagen_publica(sup.custom_logo)
+	sup.custom_plan = sup.custom_plan or "Gratis"
+
+	tipos = {}
+	vehiculos = []
+	for v in frappe.get_all(
+		"Vehicle",
+		filters={"custom_transportista": sup.name},
+		fields=["custom_tipo_de_unidad", "make", "model"],
+		order_by="name asc",
+	):
+		tipo = v.custom_tipo_de_unidad
+		if tipo and tipo not in tipos:
+			tipos[tipo] = frappe.db.get_value("Tipo de Unidad", tipo, ["capacidad_ton", "ejes"], as_dict=True) or {}
+		datos = tipos.get(tipo) or {}
+		vehiculos.append(
+			{
+				"tipo_de_unidad": tipo,
+				"capacidad_ton": datos.get("capacidad_ton"),
+				"ejes": datos.get("ejes"),
+				"marca": v.make,
+				"modelo": v.model,
+			}
+		)
+
+	return {"supplier": sup, "vehiculos": vehiculos, "features": features_por_plan(sup.custom_plan)}
+
+
+def _con_detalle():
+	return frappe.session.user != "Guest" and bool(ROLES_DETALLE & set(frappe.get_roles()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
+@rate_limit(limit=30, seconds=60)
+def buscar_folio_publico(folio):
+	"""Quote and/or lead behind a public folio (e.g. KOR-RF62). Guests see the quote's status, route and price;
+	the WhatsApp bot and desk staff also get the customer and the lead's contact data."""
+	folio = (folio or "").strip().upper()
+	if not FOLIO.match(folio):
+		return {"cotizacion": None, "lead": None}
+
+	detalle = _con_detalle()
+	campos = ["name", "estado", "precio_sugerido", "moneda", "origen", "destino", "tipo_de_unidad", "vigencia_hasta"]
+	if detalle:
+		campos += ["cliente", "viaje"]
+	cotizacion = frappe.db.get_value(
+		"Cotizacion Flete", {"custom_folio_publico": folio, "docstatus": ["<", 2]}, campos, as_dict=True
+	)
+	lead = frappe.db.get_value(
+		"Lead",
+		{"custom_folio_cotizacion": folio},
+		["name", "lead_name", "mobile_no", "email_id"] if detalle else ["name"],
+		as_dict=True,
+	)
+	return {"cotizacion": cotizacion, "lead": lead}
+
+
+def validar_pagina_publica(doc, method=None):
+	"""Supplier validate: slug in lowercase-hyphen form (required to enable the page), public WhatsApp in E.164."""
+	slug = (doc.get("custom_slug") or "").strip().lower() or None
+	if slug and not SLUG.match(slug):
+		frappe.throw(_("El slug {0} no es válido: use minúsculas, números y guiones, por ejemplo transportes-demo.").format(doc.custom_slug))
+	doc.custom_slug = slug
+	if doc.get("custom_public_enabled") and not slug:
+		frappe.throw(_("Para activar la página pública defina el slug."))
+
+	numero = normalizar_whatsapp(doc.get("custom_whatsapp_publico"))
+	if numero and not E164.match(numero):
+		frappe.throw(
+			_("WhatsApp público {0} no es válido: use formato E.164 con +, por ejemplo +5215512345678.").format(
+				doc.get("custom_whatsapp_publico")
+			)
+		)
+	doc.custom_whatsapp_publico = numero

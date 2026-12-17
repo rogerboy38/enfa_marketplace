@@ -8,6 +8,9 @@
  "engine": "InnoDB",
  "field_order": [
   "naming_series",
+  "custom_folio_publico",
+  "custom_origen_publico",
+  "custom_transportista_slug",
   "cliente",
   "fecha",
   "company",
@@ -70,6 +73,28 @@
    "options": "CPQ-.YYYY.-.#####",
    "print_hide": 1,
    "reqd": 1
+  },
+  {
+   "fieldname": "custom_folio_publico",
+   "fieldtype": "Data",
+   "label": "Folio Público",
+   "no_copy": 1,
+   "unique": 1,
+   "read_only": 1,
+   "description": "Folio que el cliente ve en la página pública o el widget (ej. KOR-RF62)."
+  },
+  {
+   "fieldname": "custom_origen_publico",
+   "fieldtype": "Select",
+   "label": "Origen Público",
+   "options": "Widget\nWhatsApp\nPortal",
+   "default": "Portal"
+  },
+  {
+   "fieldname": "custom_transportista_slug",
+   "fieldtype": "Data",
+   "label": "Slug del Transportista",
+   "read_only": 1
   },
   {
    "fieldname": "cliente",
@@ -414,7 +439,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-13 20:00:00.000000",
+ "modified": "2026-12-17 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Cotizacion Flete",

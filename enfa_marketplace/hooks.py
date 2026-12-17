@@ -294,6 +294,19 @@ fixtures = [
 					"Customer-custom_whatsapp",
 					"Supplier-custom_whatsapp",
 					"Supplier-custom_whatsapp_opt_out",
+					"Supplier-custom_section_pagina_publica",
+					"Supplier-custom_slug",
+					"Supplier-custom_plan",
+					"Supplier-custom_public_enabled",
+					"Supplier-custom_column_break_pagina_publica",
+					"Supplier-custom_descripcion_publica",
+					"Supplier-custom_logo",
+					"Supplier-custom_color",
+					"Supplier-custom_whatsapp_publico",
+					"Vehicle-custom_tipo_de_unidad",
+					"Lead-custom_folio_cotizacion",
+					"Lead-custom_origen_widget",
+					"Lead-custom_transportista_slug",
 				],
 			]
 		],
@@ -341,6 +354,9 @@ doc_events = {
 		"validate": "enfa_marketplace.api.whatsapp.validar_whatsapp",
 	},
 	"Supplier": {
-		"validate": "enfa_marketplace.api.whatsapp.validar_whatsapp",
+		"validate": [
+			"enfa_marketplace.api.whatsapp.validar_whatsapp",
+			"enfa_marketplace.api.public.validar_pagina_publica",
+		],
 	},
 }

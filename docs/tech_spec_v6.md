@@ -761,6 +761,31 @@ Fields needed (2.7): `custom_whatsapp` (Data, unique) on Customer and Supplier; 
 
 Checklist status from the owner (2026-12-14): workflows v2 "built, needs 3 checks"; Meta templates "ready to submit after `fecha_cierre`". With K2, the second item waits for `fecha_limite_cotizacion`, not `fecha_cierre`.
 
+### 12.3 Public carrier page and public quote folio (`enfa_marketplace/api/public.py`, BUILT 2026-12-17)
+
+Fields (fixtures, so fresh installs get them):
+
+| DocType | Fields |
+|---|---|
+| Supplier (section "Página Pública") | `custom_slug` (unique, lowercase-hyphen), `custom_plan` (Gratis / Pro / Premium), `custom_public_enabled`, `custom_descripcion_publica`, `custom_logo`, `custom_color`, `custom_whatsapp_publico` (E.164) |
+| Vehicle | `custom_tipo_de_unidad` (Link Tipo de Unidad): capacity and axles come from the type |
+| Lead | `custom_folio_cotizacion`, `custom_origen_widget` (Widget / WhatsApp / Portal), `custom_transportista_slug` |
+| Cotizacion Flete (doctype JSON) | `custom_folio_publico` (unique, read-only), `custom_origen_publico`, `custom_transportista_slug` |
+
+Guest endpoints (rate-limited per IP):
+
+- `get_transportista_publico(slug)` (GET): only Suppliers with the page enabled and not disabled; else 404. Returns
+  - `supplier`: name, description, logo (public files only), color, plan, operating model
+  - `whatsapp`: the public number, else `custom_whatsapp`. The private number is never sent when a public one is set.
+  - `vehiculos`: type, capacity, axles, make and model. No plates.
+  - `features`: the same keys for every plan.
+- `buscar_folio_publico(folio)`: folio is case-insensitive; cancelled quotes are excluded.
+  - Guests get the quote's status, route, unit type, price and validity, plus the lead's id only.
+  - The bot role and desk sales staff also get `cliente`, `viaje` and the lead's name, mobile and email.
+- Supplier validate: normalizes the slug, refuses an enabled page without a slug, and validates the public WhatsApp.
+
+Next: the `/transportista/<slug>` page, the widget that writes the folio, and Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
+
 ---
 
 ## 13. Accountant and legal sign-off (gate for PROD)
