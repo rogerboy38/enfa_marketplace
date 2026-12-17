@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 
 from enfa_marketplace.api.portal import COLUMNAS, DIAS, EJEMPLOS, get_operacion_transportista, supplier_del_usuario
+from enfa_marketplace.api.public import url_publica
 
 no_cache = 1
 
@@ -22,6 +23,11 @@ def get_context(context):
 	context.nombre = frappe.db.get_value("Supplier", supplier, "supplier_name") or supplier
 	context.public_enabled = frappe.db.get_value("Supplier", supplier, "custom_public_enabled")
 	context.title = _("Operación · {0}").format(context.nombre)
+	# "Comparte tu cotizador" (instructions-26121713): copy-paste embed code for the carrier's own site
+	base = url_publica()
+	context.widget_url = f"{base}/widget/cotizar?transportista={slug}&embed=1"
+	context.loader_url = f"{base}/api/method/enfa_marketplace.api.public.cotizador_js?transportista={slug}"
+	context.cotizar_url = f"{base}/cotizar-flete?transportista={slug}"
 	context.datos = {
 		"slug": slug,
 		"operacion": get_operacion_transportista(slug),

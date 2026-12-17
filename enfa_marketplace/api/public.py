@@ -22,6 +22,8 @@ FOLIO_PREFIJO = "KOR-"
 VIGENCIA_DIAS_PUBLICA = 7  # a public estimate is valid for a week (Cotizacion Flete expires it daily)
 FOLIO_ALFABETO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: read aloud or typed from a phone
 ROLES_DETALLE = {"ENFA WhatsApp Bot", "System Manager", "Sales User", "Sales Manager"}
+COLOR_HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+COLOR_DEFAULT = "#f97316"
 
 FEATURES_GRATIS = {
 	"pagina_publica": True,
@@ -34,6 +36,7 @@ FEATURES_GRATIS = {
 	"insignia_verificada": False,
 	"estadisticas": False,
 	"widget_embebible": False,
+	"marca_blanca": False,  # hides "Cotizador desarrollado por Kordinia" on the widget
 	"historial_completo": False,
 	"soporte_prioritario": False,
 	"api_acceso": False,
@@ -45,6 +48,7 @@ FEATURES_PRO = {
 	"insignia_verificada": True,
 	"estadisticas": True,
 	"widget_embebible": True,
+	"marca_blanca": True,
 	"historial_completo": True,
 	"soporte_prioritario": True,
 }
@@ -220,12 +224,15 @@ def datos_prefill(slug):
 def nuevo_folio():
 	for _intento in range(20):
 		folio = FOLIO_PREFIJO + "".join(secrets.choice(FOLIO_ALFABETO) for _ in range(6))
-		if not frappe.db.exists("Cotizacion Flete", {"custom_folio_publico": folio}):
+		# an unpriced widget request keeps its folio on the Lead only
+		if not frappe.db.exists("Cotizacion Flete", {"custom_folio_publico": folio}) and not frappe.db.exists(
+			"Lead", {"custom_folio_cotizacion": folio}
+		):
 			return folio
 	frappe.throw(_("No pudimos generar un folio; inténtelo de nuevo."))
 
 
-def crear_cotizacion_folio(valores, estimado, slug, origen_publico, aceptar=False):
+def crear_cotizacion_folio(valores, estimado, slug, origen_publico, aceptar=False, folio=None):
 	"""Submitted Cotizacion Flete with a new public folio, from a route estimate (calcular_estimado). aceptar=True also
 	sets it Aceptada (a trip is already linked through valores["viaje"], so no second Viaje is created)."""
 	cf = frappe.get_doc(
@@ -237,7 +244,7 @@ def crear_cotizacion_folio(valores, estimado, slug, origen_publico, aceptar=Fals
 			"distancia_km": flt(estimado.distancia_km, 1),
 			"duracion_horas": flt(estimado.duracion_horas, 2),
 			"casetas_ida_api": flt(estimado.get("casetas_api"), 2),
-			"custom_folio_publico": nuevo_folio(),
+			"custom_folio_publico": folio or nuevo_folio(),
 			"custom_origen_publico": origen_publico,
 			"custom_transportista_slug": slug,
 		}
@@ -367,7 +374,7 @@ def cotizar_publico(origen, destino, tipo_de_unidad, transportista=None, fecha=N
 		slug,
 		"Widget" if slug else "Portal",
 	)
-	lead = registrar_lead(cf, slug, nombre, telefono, email) if (nombre or telefono or email) else None
+	lead = registrar_lead(cf.custom_folio_publico, slug, nombre, telefono, email) if (nombre or telefono or email) else None
 
 	numero = whatsapp_destino(slug)
 	return {
@@ -385,7 +392,7 @@ def cotizar_publico(origen, destino, tipo_de_unidad, transportista=None, fecha=N
 	}
 
 
-def registrar_lead(cf, slug, nombre, telefono, email):
+def registrar_lead(folio, slug, nombre, telefono, email):
 	"""Lead for the public quote's contact data. A returning visitor (same WhatsApp or email) keeps one Lead, which
 	takes the newest folio: ERPNext refuses a second Lead with the same email."""
 	origen = "Widget" if slug else "Portal"
@@ -397,19 +404,218 @@ def registrar_lead(cf, slug, nombre, telefono, email):
 	if existente:
 		frappe.db.set_value(
 			"Lead", existente,
-			{"custom_folio_cotizacion": cf.custom_folio_publico, "custom_origen_widget": origen,
+			{"custom_folio_cotizacion": folio, "custom_origen_widget": origen,
 			 "custom_transportista_slug": slug},
 		)
 		return existente
 	return frappe.get_doc(
 		{
 			"doctype": "Lead",
-			"first_name": (nombre or "").strip()[:100] or _("Prospecto {0}").format(cf.custom_folio_publico),
+			"first_name": (nombre or "").strip()[:100] or _("Prospecto {0}").format(folio),
 			"mobile_no": telefono,
 			"whatsapp_no": telefono,
 			"email_id": email or None,
-			"custom_folio_cotizacion": cf.custom_folio_publico,
+			"custom_folio_cotizacion": folio,
 			"custom_origen_widget": origen,
 			"custom_transportista_slug": slug,
 		}
 	).insert(ignore_permissions=True).name
+
+
+# Embeddable widget (/widget/cotizar and the loader script, instructions-26121713/14): Victoria's approved widget,
+# lead-first, on the same engine and folio as /cotizar-flete. No Viaje: the trip is created when the customer
+# continues on WhatsApp (whatsapp.cotizar_y_crear_viaje converts the Lead).
+
+PESO_MAX_KG = 80000
+# Victoria's icon set, chosen by keywords of the Tipo de Unidad name (the catalog itself stays data: Tipo de Unidad)
+ICONOS_UNIDAD = (
+	("portacontenedor", ("portacontenedor", "contenedor")),
+	("lowboy", ("lowboy", "cama baja")),
+	("full", ("full", "doble remolque")),
+	("refrigerado", ("thermo", "termo", "refriger")),
+	("plataforma", ("plataforma",)),
+	("trailer48", ("48",)),
+	("trailer", ("trailer", "caja seca", "53")),
+	("torton", ("torton",)),
+	("rabon", ("rabon",)),
+)
+
+
+def _sin_acentos(texto):
+	import unicodedata
+
+	return "".join(c for c in unicodedata.normalize("NFD", texto or "") if unicodedata.category(c) != "Mn").lower()
+
+
+def icono_unidad(nombre):
+	"""Icon key for a unit type name; camionetas and anything unknown use the small truck (rabon)."""
+	texto = _sin_acentos(nombre)
+	for icono, claves in ICONOS_UNIDAD:
+		if any(clave in texto for clave in claves):
+			return icono
+	return "rabon"
+
+
+def unidades_widget(slug=None):
+	"""Active unit types, the carrier's own first: name, tab labels (split on " · ") and icon key."""
+	tipos = frappe.get_all("Tipo de Unidad", filters={"activo": 1}, pluck="name", order_by="name asc")
+	propios = [t for t in (datos_prefill(slug)["tipos_de_unidad"] if slug else []) if t in tipos]
+	unidades = []
+	for nombre in propios + [t for t in tipos if t not in propios]:
+		corto, _sep, sub = nombre.partition(" · ")
+		unidades.append({"name": nombre, "short": corto.strip(), "sub": sub.strip(), "icon": icono_unidad(nombre)})
+	return unidades
+
+
+def url_publica():
+	"""Public base URL for embed code: the site's host_name when set (get_url appends the bench port in developer
+	mode, e.g. https://enfa-test.ngrok.io:8002, which a carrier's site cannot reach), else get_url()."""
+	host = (frappe.local.conf.host_name or "").strip().rstrip("/")
+	if host.startswith(("http://", "https://")):
+		return host
+	return frappe.utils.get_url().rstrip("/")
+
+
+def fecha_larga(fecha):
+	"""18 de diciembre → "viernes, 18 de diciembre de 2026", as in Victoria's WhatsApp message."""
+	from babel.dates import format_date
+
+	return format_date(frappe.utils.getdate(fecha), format="full", locale="es_MX") if fecha else "fecha por confirmar"
+
+
+def mensaje_widget(nombre, origen, destino, unidad, fecha, folio):
+	"""Victoria's exact preloaded text: no price, km, email or postal codes."""
+	return (
+		f"Hola, soy {nombre}. Coticé la Ruta: {origen} → {destino} • Unidad: {unidad} • "
+		f"Fecha de carga: {fecha_larga(fecha)} • Folio: {folio} "
+		"¿Me pueden confirmar la tarifa final y disponibilidad por favor?"
+	)
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(limit=10, seconds=10 * 60)
+def cotizar_widget(nombre, email, origen, destino, tipo_de_unidad, transportista=None, fecha=None, notas=None,
+                   peso_kg=None, sitio_web=None):
+	"""Widget quote, lead-first: the Lead (name + email, one per email) is saved with the folio before any price is
+	returned. Priced route: submitted Cotizacion Flete with that folio (as /cotizar-flete). No price (route not found
+	or no cost data for the unit): the Lead keeps the folio and a comment with the request, priced false. Never
+	returns cost, commission or carrier prices. Guest, rate-limited per IP; sitio_web is a honeypot."""
+	from enfa_marketplace.estimacion import calcular_estimado
+
+	if sitio_web:
+		frappe.throw(_("Solicitud no válida."))
+	nombre = " ".join(str(nombre or "").split())[:100]
+	if len(nombre) < 2:
+		frappe.throw(_("Escribe tu nombre."))
+	email = (email or "").strip().lower()[:140]
+	if not email or not frappe.utils.validate_email_address(email):
+		frappe.throw(_("Escribe un correo válido, ej. nombre@empresa.com."))
+	origen, destino = " ".join((origen or "").split())[:140], " ".join((destino or "").split())[:140]
+	if not (origen and destino):
+		frappe.throw(_("Indica origen y destino."))
+	if origen.casefold() == destino.casefold():
+		frappe.throw(_("El destino debe ser distinto al origen."))
+	if not frappe.db.exists("Tipo de Unidad", {"name": tipo_de_unidad, "activo": 1}):
+		frappe.throw(_("Tipo de Unidad no válido."))
+	slug = (transportista or "").strip().lower()
+	slug = slug if supplier_por_slug(slug) else None
+	try:
+		fecha = frappe.utils.getdate(fecha) if fecha else None
+	except Exception:
+		frappe.throw(_("Fecha no válida."))
+	if fecha and fecha < frappe.utils.getdate():
+		frappe.throw(_("La fecha de carga ya pasó."))
+	peso = None
+	if peso_kg not in (None, ""):
+		try:
+			peso = float(peso_kg)
+		except (TypeError, ValueError):
+			peso = -1
+		if not 0 <= peso <= PESO_MAX_KG:
+			frappe.throw(_("Peso no válido."))
+	notas = (notas or "").strip()[:500]
+	carga = "; ".join(filter(None, [_("Peso aprox.: {0} kg").format(f"{peso:,.0f}") if peso else None, notas])) or None
+
+	folio = nuevo_folio()
+	lead = registrar_lead(folio, slug, nombre, None, email)  # lead-first: saved before the price is computed
+	estimado = calcular_estimado(origen, destino, tipo_de_unidad)
+	priced = bool(estimado and flt(estimado.distancia_km) and flt(estimado.precio_estimado) > 0)
+	cf = None
+	if priced:
+		cf = crear_cotizacion_folio(
+			{
+				"origen": origen,
+				"destino": destino,
+				"tipo_de_unidad": tipo_de_unidad,
+				"fecha_viaje": fecha,
+				"carga": carga,
+				"vigencia_hasta": frappe.utils.add_days(frappe.utils.today(), VIGENCIA_DIAS_PUBLICA),
+			},
+			estimado,
+			slug,
+			"Widget" if slug else "Portal",
+			folio=folio,
+		)
+	else:
+		frappe.get_doc("Lead", lead).add_comment(
+			"Comment",
+			frappe.utils.escape_html(
+				_("Solicitud sin tarifa {0}: {1} → {2} · {3} · {4}{5}").format(
+					folio, origen, destino, tipo_de_unidad, fecha_larga(fecha), f" · {carga}" if carga else ""
+				)
+			),
+		)
+	numero = whatsapp_destino(slug)
+	return {
+		"ok": True,
+		"priced": priced,
+		"folio": folio,
+		"cotizacion": cf.name if cf else None,
+		"viaje": None,
+		"precio_sugerido": flt(cf.precio_sugerido, 2) if cf else None,
+		"moneda": (cf.moneda if cf else None) or "MXN",
+		"distancia_km": round(flt(estimado.distancia_km)) if estimado and flt(estimado.distancia_km) else None,
+		"incluye_casetas": bool(estimado and estimado.incluye_casetas) if cf else None,
+		"origen": origen,
+		"destino": destino,
+		"tipo_de_unidad": tipo_de_unidad,
+		"fecha": str(fecha) if fecha else None,
+		"fecha_larga": fecha_larga(fecha),
+		"vigencia_hasta": str(cf.vigencia_hasta) if cf and cf.vigencia_hasta else None,
+		"whatsapp_url": whatsapp_url(numero, mensaje_widget(nombre, origen, destino, tipo_de_unidad, fecha, folio))
+		if numero
+		else None,
+	}
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+@rate_limit(limit=300, seconds=60)
+def cotizador_js(transportista=None):
+	"""Loader for carrier sites: <script src=".../api/method/enfa_marketplace.api.public.cotizador_js?transportista=
+	<slug>" async></script>. Puts the hero iframe in #enfa-cotizador (or data-hero) and the floating bubble (unless
+	data-burbuja="0"); the widget itself is always served from here, so updates reach every installed site."""
+	import json
+	import os
+
+	from werkzeug.wrappers import Response
+
+	slug = (transportista or "").strip().lower()
+	supplier = supplier_por_slug(slug)
+	config = None
+	if supplier:
+		datos = frappe.db.get_value("Supplier", supplier, ["supplier_name", "custom_color"], as_dict=True)
+		base = url_publica()
+		config = {
+			"slug": slug,
+			"base": base,
+			"origen": "/".join(base.split("/")[:3]),
+			"nombre": datos.supplier_name or supplier,
+			"color": datos.custom_color if COLOR_HEX.match(datos.custom_color or "") else COLOR_DEFAULT,
+		}
+	ruta = os.path.join(os.path.dirname(os.path.dirname(__file__)), "public", "js", "cotizador-loader.js")
+	with open(ruta, encoding="utf-8") as f:
+		codigo = f.read()
+	cuerpo = f"/* ENFA cotizador */\n(function(ENFA_COTIZADOR){{\n{codigo}\n}})({json.dumps(config, ensure_ascii=False)});\n"
+	resp = Response(cuerpo, mimetype="application/javascript")
+	resp.headers["Cache-Control"] = "public, max-age=300"
+	return resp

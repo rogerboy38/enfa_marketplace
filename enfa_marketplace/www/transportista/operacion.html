@@ -38,6 +38,12 @@
   .op-file { padding:10px; border:1px dashed #cbd5e1; border-radius:10px; background:#f8fafc; max-width:100%; }
   .op-save .op-result { max-height:40vh; overflow:auto; }
   .op-save { position:sticky; bottom:0; background:#fff; padding:12px 0; border-top:1px solid var(--line); margin-top:26px; }
+  .op-code { position:relative; margin-top:10px; }
+  .op-code pre { margin:0; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:#0f172a; color:#e2e8f0;
+                 font-size:12px; line-height:1.5; overflow-x:auto; white-space:pre; }
+  .op-code h4 { font-size:13px; font-weight:700; margin:0 0 4px; }
+  .op-share-grid { display:grid; gap:16px; margin-top:10px; }
+  .op-link { word-break:break-all; font-size:13px; }
 </style>
 
 <div class="op" id="op">
@@ -86,6 +92,37 @@
     <h3>5. Cobertura</h3>
     <div class="op-scroll"><table class="op-table" id="op-cobertura"></table></div>
     <div class="op-actions"><button type="button" class="op-btn small" data-add="cobertura">+ Agregar fila</button></div>
+  </div>
+
+  <div class="op-section" id="op-compartir">
+    <h3>6. Comparte tu cotizador</h3>
+    {% if public_enabled %}
+    <p class="op-muted">Pega uno de estos códigos en tu sitio web. Tus clientes cotizan con tu marca y te llegan por WhatsApp con su folio. Los cambios que hagamos al cotizador llegan solos; no tienes que volver a pegar el código.</p>
+    <div class="op-share-grid">
+      <div class="op-code">
+        <h4>Formulario en tu página (iframe)</h4>
+        <pre id="op-code-iframe">&lt;iframe
+  src="{{ widget_url | e }}"
+  style="width:100%;max-width:720px;height:900px;border:0;border-radius:12px;"
+  loading="lazy"&gt;&lt;/iframe&gt;</pre>
+        <div class="op-actions"><button type="button" class="op-btn small" data-copiar="op-code-iframe">Copiar código</button></div>
+      </div>
+      <div class="op-code">
+        <h4>Formulario + burbuja flotante «Cotiza aquí» (script)</h4>
+        <pre id="op-code-script">&lt;div id="enfa-cotizador"&gt;&lt;/div&gt;
+&lt;script src="{{ loader_url | e }}" async&gt;&lt;/script&gt;</pre>
+        <div class="op-muted">Sin el &lt;div&gt; solo aparece la burbuja. Para quitar la burbuja agrega data-burbuja="0" al &lt;script&gt;.</div>
+        <div class="op-actions"><button type="button" class="op-btn small" data-copiar="op-code-script">Copiar código</button></div>
+      </div>
+      <div>
+        <h4 style="font-size:13px;font-weight:700;margin:0 0 4px">Enlace directo</h4>
+        <a class="op-link" href="{{ cotizar_url | e }}" target="_blank" rel="noopener">{{ cotizar_url | e }}</a>
+        <div class="op-actions"><a class="op-btn small" href="{{ widget_url | e }}" target="_blank" rel="noopener">Ver el cotizador</a></div>
+      </div>
+    </div>
+    {% else %}
+    <p class="op-muted">Activa tu página pública para compartir tu cotizador.</p>
+    {% endif %}
   </div>
 
   <div class="op-save">
@@ -270,5 +307,21 @@
 
   pinta();
 })();
+</script>
+<script>
+// "Copiar código" (Comparte tu cotizador)
+document.querySelectorAll("[data-copiar]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const texto = document.getElementById(btn.dataset.copiar).textContent;
+    const hecho = () => { const t = btn.textContent; btn.textContent = "¡Copiado!"; setTimeout(() => { btn.textContent = t; }, 1600); };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(texto).then(hecho);
+    } else {
+      const area = document.createElement("textarea");
+      area.value = texto; document.body.appendChild(area); area.select();
+      document.execCommand("copy"); area.remove(); hecho();
+    }
+  });
+});
 </script>
 {% endblock %}

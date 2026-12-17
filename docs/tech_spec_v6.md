@@ -919,6 +919,34 @@ Next: Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
   - Returns `{ok, customer, created, lead, opportunity}`. Errors: `lead_no_encontrado`, `oportunidad_no_encontrada`, `falta_campo phone`.
 - **`cotizar_y_crear_viaje`:** a caller who is not a customer but has a Lead is converted first (Opportunity + Customer). The conversion is rolled back with the quote if the quote fails. Callers without a Lead still get `no_autorizado`. The response adds `customer` and `customer_created`, and a comment on the Opportunity names the Viaje.
 
+### 12.9 Embeddable quote widget (BUILT 2026-12-17, instructions-26121713 / 26121714)
+
+- **Decisions (26121714):**
+  - Folio only: the widget creates a Cotizacion Flete, a Lead and a folio, never a Viaje. The Viaje comes later on WhatsApp (`cotizar_y_crear_viaje` converts the Lead).
+  - Lead-first: Nombre + Correo are required before any price.
+  - Backend is enfa_marketplace; kordinia_b2a is not installed and no Lead/Carrier/Quote DocTypes are duplicated. Leads are ERPNext CRM Leads, linked to the carrier by `custom_transportista_slug`.
+  - Front end is Victoria's approved widget (mockup v30), wired to `cotizar_widget`.
+- **`/widget/cotizar?transportista=<slug>&embed=1[&modo=hero|popup]`:** a standalone page with no site header or footer.
+  - Carrier branding: name, color, logo, and the Kordinia credit (hidden when the plan's `marca_blanca` feature is on: Pro and Premium).
+  - Unit tabs come from active Tipo de Unidad, the carrier's own types first. Victoria's icons are chosen by keywords in the unit name; camionetas and unknown types use the small truck.
+  - City suggestions come from the carrier's routes.
+  - Unknown slug → 302 to /transportista-no-encontrado. No slug → a platform widget.
+  - The hero iframe reports its height to the loader; the popup's close button closes the bubble.
+- **`cotizar_widget`** (guest POST, 10 per 10 minutes per IP, honeypot `sitio_web`):
+  - Arguments: `nombre`, `email` (both required), `origen`, `destino`, `tipo_de_unidad` (active), optional `transportista`, `fecha` (not past), `notas`, `peso_kg` (0–80,000).
+  - The Lead (one per email; it takes the newest folio and slug) is saved with a new folio before the estimate.
+  - Priced: a submitted Cotizacion Flete with that folio (origin Widget/Portal, valid for 7 days).
+  - Unpriced (no route, or no cost data for the unit): no Cotizacion Flete; the Lead keeps the folio plus a comment "Solicitud sin tarifa …", and the response has `priced: false`.
+  - Returns `{ok, priced, folio, cotizacion, viaje: null, precio_sugerido, moneda, distancia_km, incluye_casetas, origen, destino, tipo_de_unidad, fecha, fecha_larga, vigencia_hasta, whatsapp_url}`. No cost, commission or carrier prices.
+  - `whatsapp_url` is `https://api.whatsapp.com/send/?phone=<n>&text=<msg>&type=phone_number&app_absent=0`. The number is `whatsapp_destino(slug)` at quote time: ENFA Settings `whatsapp_plataforma`, else the carrier's public WhatsApp. The message is Victoria's exact text: "Hola, soy {Nombre}. Coticé la Ruta: {Origen} → {Destino} • Unidad: {Unidad} • Fecha de carga: {fecha larga} • Folio: {folio} ¿Me pueden confirmar la tarifa final y disponibilidad por favor?"
+  - `buscar_folio_publico` finds both priced folios (cotizacion + lead) and unpriced ones (lead only).
+- **Loader `cotizador_js?transportista=<slug>`** (guest GET):
+  - Returns `public/js/cotizador-loader.js` wrapped with the carrier's config. It puts the hero iframe in `#enfa-cotizador` (or `data-hero`) and Victoria's floating bubble in a Shadow DOM (`data-burbuja="0"` turns it off).
+  - The widget is always served by the platform, so updates reach every site.
+  - Embed URLs use `url_publica()`: the site's host_name, because get_url appends the bench port in developer mode.
+- **/transportista/<slug>/operacion** section 6 "Comparte tu cotizador": the iframe snippet, the script snippet, "Copiar código" buttons and the direct /cotizar-flete link. Shown only when the public page is enabled.
+- `/cotizar-flete` and `cotizar_publico` are unchanged (`registrar_lead` now takes the folio instead of the quote).
+
 ---
 
 ## 13. Accountant and legal sign-off (gate for PROD)
