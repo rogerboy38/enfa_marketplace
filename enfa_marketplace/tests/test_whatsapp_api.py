@@ -667,3 +667,87 @@ class TestLeadWhatsApp(BaseWhatsApp):
 		self.assertEqual(self.llamar("actualizar_lead_whatsapp", None, input={"nombre": "Ana ZZ"})[1],
 		                 {"error": "falta_campo", "campo": "phone"})
 		self.assertEqual(self.llamar("get_lead_por_telefono", self.TEL, usuario="Guest")[0], 403)
+
+
+class TestCrmWhatsApp(BaseWhatsApp):
+	"""instructions-26121711: Lead → Opportunity (Quotation / Cotizar) → Customer → Viaje → Cotizacion Transportista."""
+
+	TEL = "+5215511110086"
+
+	def lead(self, nombre="Guadalupe ZZ"):
+		return self.llamar("registrar_lead_whatsapp", self.TEL, input={"nombre": nombre})[1]["lead"]
+
+	def test_lead_a_oportunidad(self):
+		self.assertEqual(self.llamar("convertir_lead_a_oportunidad", self.TEL)[1], {"error": "lead_no_encontrado"})
+		lead = self.lead()
+		status, r = self.llamar("convertir_lead_a_oportunidad", self.TEL)
+		self.assertEqual(status, 200, r)
+		self.assertEqual((r["ok"], r["lead"], r["created"], r["status"], r["sales_stage"], r["customer"]),
+		                 (True, lead, True, "Quotation", whatsapp.ETAPA_COTIZAR, None))
+		op = frappe.get_doc("Opportunity", r["opportunity"])
+		self.assertEqual((op.opportunity_from, op.party_name, op.contact_mobile), ("Lead", lead, self.TEL))
+		self.assertTrue(op.company)
+		again = self.llamar("convertir_lead_a_oportunidad", "525511110086")[1]
+		self.assertEqual((again["opportunity"], again["created"]), (op.name, False))
+		self.assertEqual(frappe.db.count("Opportunity", {"party_name": lead}), 1)
+
+	def test_oportunidad_a_customer(self):
+		lead = self.lead()
+		self.assertEqual(self.llamar("identify_contact", self.TEL)[1]["role"], "unknown")
+		status, r = self.llamar("oportunidad_a_customer", self.TEL)
+		self.assertEqual(status, 200, r)
+		self.assertEqual((r["ok"], r["created"], r["lead"]), (True, True, lead))
+		cliente = frappe.get_doc("Customer", r["customer"])
+		self.assertEqual((cliente.customer_name, cliente.lead_name, cliente.opportunity_name, cliente.custom_whatsapp),
+		                 ("Guadalupe ZZ", lead, r["opportunity"], self.TEL))
+		self.assertTrue(cliente.customer_group and cliente.territory)
+		self.assertEqual(frappe.db.get_value("Lead", lead, "status"), "Converted")
+		i = self.llamar("identify_contact", self.TEL[1:])[1]
+		self.assertEqual((i["role"], i["customer"], i["display_name"], i["lead"]), ("customer", cliente.name, "Guadalupe ZZ", lead))
+		# identity also through the Lead's Contact, now linked to the Customer
+		frappe.db.set_value("Customer", cliente.name, "custom_whatsapp", None)
+		self.assertEqual(self.llamar("identify_contact", self.TEL)[1]["customer"], cliente.name)
+		again = self.llamar("oportunidad_a_customer", self.TEL)[1]
+		self.assertEqual((again["customer"], again["created"], again["opportunity"]), (cliente.name, False, r["opportunity"]))
+		self.assertEqual(frappe.db.count("Customer", {"lead_name": lead}), 1)
+
+	def test_oportunidad_ajena_y_errores(self):
+		self.assertEqual(self.llamar("oportunidad_a_customer", self.TEL)[1], {"error": "lead_no_encontrado"})
+		self.assertEqual(self.llamar("oportunidad_a_customer", None)[1], {"error": "falta_campo", "campo": "phone"})
+		self.llamar("registrar_lead_whatsapp", "+5215511110085", input={"nombre": "Otro ZZ"})
+		ajena = self.llamar("convertir_lead_a_oportunidad", "+5215511110085")[1]["opportunity"]
+		self.lead()
+		self.assertEqual(self.llamar("oportunidad_a_customer", self.TEL, input={"opportunity": ajena})[1],
+		                 {"error": "oportunidad_no_encontrada"})
+		self.assertFalse(frappe.db.exists("Customer", {"customer_name": "Guadalupe ZZ"}))
+		# an existing customer gets its Customer back
+		r = self.llamar("oportunidad_a_customer", TEL_CLIENTE)[1]
+		self.assertEqual((r["customer"], r["created"]), (self.cliente, False))
+
+	def test_cotizar_desde_lead(self):
+		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=self.ruta(580)):
+			self.assertEqual(self.llamar("cotizar_y_crear_viaje", self.TEL, input={"origen": "A", "destino": "B"})[1],
+			                 {"error": "no_autorizado"})  # no Lead: still unknown
+			lead = self.lead()
+			cuerpo = {"origen": "Querétaro, Qro.", "destino": "Monterrey, N.L.", "tipo_de_unidad": self.unidad_con_costos(),
+			          "fecha": add_days(today(), 5)}
+			fallo = self.llamar("cotizar_y_crear_viaje", self.TEL, input={**cuerpo, "destino": "querétaro, qro."})[1]
+			self.assertEqual(fallo, {"error": "origen_igual_destino"})
+			self.assertFalse(frappe.db.exists("Customer", {"lead_name": lead}))  # rolled back with the quote
+			status, r = self.llamar("cotizar_y_crear_viaje", self.TEL, input=cuerpo)
+		self.assertEqual(status, 200, r)
+		self.assertTrue(r["ok"] and r["customer_created"])
+		viaje = frappe.get_doc("Viaje", r["viaje"])
+		self.assertEqual((viaje.cliente, viaje.status), (r["customer"], "Abierto"))
+		self.assertEqual(frappe.db.get_value("Customer", r["customer"], "lead_name"), lead)
+		op = frappe.db.get_value("Customer", r["customer"], "opportunity_name")
+		self.assertTrue(frappe.db.exists("Comment", {"reference_doctype": "Opportunity", "reference_name": op,
+		                                             "content": ["like", f"%{viaje.name}%"]}))
+		# carriers bid on it as on any open trip
+		ct = self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		self.assertEqual(ct.viaje, viaje.name)
+		ct.aceptar()
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "Asignado")
+		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=self.ruta(580)):
+			r2 = self.llamar("cotizar_y_crear_viaje", self.TEL, input=cuerpo)[1]
+		self.assertEqual((r2["customer"], r2["customer_created"]), (r["customer"], False))

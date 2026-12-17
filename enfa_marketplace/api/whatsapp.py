@@ -37,6 +37,7 @@ E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 ROL_BOT = "ENFA WhatsApp Bot"
 VENTANA_FIRMA_SEG = 300
 ESTADOS_CARGA = ("Asignado", "En Transito")
+ETAPA_COTIZAR = "Cotizar"  # Sales Stage of a WhatsApp lead's Opportunity (patch v1_2.etapa_venta_cotizar)
 
 
 class ErrorCanal(Exception):
@@ -388,7 +389,15 @@ def cotizar_y_crear_viaje(telefono, args):
 	The price returned is an ESTIMATE; the final price is the accepted carrier bid's precio_cliente (K1)."""
 	from enfa_marketplace import estimacion
 
-	cliente = _cliente(telefono)
+	cliente = cliente_de(telefono)
+	cliente_nuevo = None
+	if not cliente:
+		# instructions-26121711: a caller with a Lead becomes a Customer (Lead → Opportunity → Customer); rolled
+		# back with the rest when the quote fails
+		if not lead_de(telefono):
+			raise ErrorCanal("no_autorizado")
+		cliente_nuevo = convertir_a_customer(telefono)
+		cliente = cliente_nuevo["customer"]
 	_requerir(args, "origen", "destino")
 	origen, destino = str(args.origen).strip(), str(args.destino).strip()
 	if origen.casefold() == destino.casefold():
@@ -463,9 +472,15 @@ def cotizar_y_crear_viaje(telefono, args):
 		frappe.flags.mute_messages = mute
 	viaje = frappe.get_doc("Viaje", cf.viaje)
 	viaje.add_comment("Info", _("Solicitado por WhatsApp ({0}).").format(variantes_telefono(telefono)[0]))
+	if cliente_nuevo and cliente_nuevo["opportunity"]:
+		frappe.get_doc("Opportunity", cliente_nuevo["opportunity"]).add_comment(
+			"Info", _("Viaje {0} solicitado por WhatsApp.").format(viaje.name)
+		)
 	return {
 		"ok": True,
 		"viaje": viaje.name,
+		"customer": cliente,
+		"customer_created": bool(cliente_nuevo and cliente_nuevo["created"]),
 		"precio_sugerido": flt(cf.precio_sugerido, 2),
 		"es_estimado": True,
 		"moneda": cf.moneda,
@@ -1036,6 +1051,147 @@ def get_lead_por_telefono(telefono, args):
 		return {"lead": None}
 	datos = frappe.db.get_value("Lead", nombre, ("name",) + CAMPOS_LEAD_PUBLICOS, as_dict=True)
 	return {"lead": {"name": datos.pop("name"), **{k: datos.get(k) or None for k in CAMPOS_LEAD_PUBLICOS}}}
+
+
+# Lead → Opportunity → Customer (instructions-26121711, ENFA CRM flow D1/D2). The customer's quote stays Cotizacion
+# Flete + Viaje and carriers keep bidding with Cotizacion Transportista; Buying > Request for Quotation is not used.
+
+
+def oportunidad_de_lead(lead):
+	"""The Lead's open Opportunity (status Quotation, Sales Stage Cotizar), made with ERPNext's Lead → Opportunity
+	mapping when there is none. An Open one is moved to Quotation. Returns (name, created)."""
+	from erpnext.crm.doctype.lead.lead import _set_missing_values
+	from frappe.model.mapper import get_mapped_doc
+
+	etapa = ETAPA_COTIZAR if frappe.db.exists("Sales Stage", ETAPA_COTIZAR) else None
+	existente = frappe.db.get_value(
+		"Opportunity",
+		{"opportunity_from": "Lead", "party_name": lead.name, "status": ["not in", ("Lost", "Closed")]},
+		["name", "status"],
+		as_dict=True,
+		order_by="creation desc",
+	)
+	if existente:
+		if existente.status == "Open":
+			frappe.db.set_value("Opportunity", existente.name, {"status": "Quotation", "sales_stage": etapa})
+		return existente.name, False
+	# erpnext.crm.doctype.lead.lead.make_opportunity's mapping, without its read-permission check on the Lead
+	op = get_mapped_doc(
+		"Lead",
+		lead.name,
+		{
+			"Lead": {
+				"doctype": "Opportunity",
+				"field_map": {
+					"doctype": "opportunity_from",
+					"name": "party_name",
+					"lead_name": "contact_display",
+					"company_name": "customer_name",
+					"email_id": "contact_email",
+					"mobile_no": "contact_mobile",
+					"lead_owner": "opportunity_owner",
+					"notes": "notes",
+				},
+			}
+		},
+		None,
+		lambda source, target: _set_missing_values(source, target),
+		ignore_permissions=True,
+	)
+	op.update(
+		{
+			"status": "Quotation",
+			"sales_stage": etapa,
+			"opportunity_type": "Sales" if frappe.db.exists("Opportunity Type", "Sales") else None,
+			"company": lead.company or _empresa_por_defecto(),
+			"contact_mobile": lead.mobile_no,
+			"whatsapp": lead.whatsapp_no or lead.mobile_no,
+			"utm_source": lead.utm_source,
+		}
+	)
+	op.flags.ignore_permissions = True
+	op.insert()
+	return op.name, True
+
+
+def _lead_del_llamante(telefono):
+	nombre = lead_de(telefono)
+	if not nombre:
+		raise ErrorCanal("lead_no_encontrado")
+	return frappe.get_doc("Lead", nombre)
+
+
+def convertir_a_customer(telefono, oportunidad=None):
+	"""Customer for the caller's Lead: the one already made from it (Customer.lead_name), else ERPNext's Lead →
+	Customer mapping with opportunity_name, custom_whatsapp and the platform's default group / territory. The Lead's
+	Contact (with the caller's Contact Phone) is linked to the Customer by ERPNext, so identify_contact sees a
+	customer from then on. `oportunidad`, when given, must be the caller's Lead's."""
+	from erpnext.crm.doctype.lead.lead import _make_customer
+
+	from enfa_marketplace.comisiones import _grupo_clientes, _hoja
+
+	lead = _lead_del_llamante(telefono)
+	if oportunidad:
+		if frappe.db.get_value("Opportunity", oportunidad, ["opportunity_from", "party_name"]) != ("Lead", lead.name):
+			raise ErrorCanal("oportunidad_no_encontrada")
+		op_nombre = oportunidad
+	else:
+		op_nombre = oportunidad_de_lead(lead)[0]
+	numero = variantes_telefono(telefono)[0]
+	_contacto_del_lead(lead, numero)
+	cliente = frappe.db.get_value("Customer", {"lead_name": lead.name, "disabled": 0}, "name", order_by="creation")
+	created = not cliente
+	if created:
+		customer = _make_customer(lead.name, ignore_permissions=True)
+		ocupado = frappe.db.exists("Customer", {"custom_whatsapp": ["in", variantes_telefono(telefono)]})
+		customer.update(
+			{
+				"opportunity_name": op_nombre,
+				"customer_group": customer.customer_group or _grupo_clientes(),
+				"territory": customer.territory
+				or frappe.db.get_single_value("Selling Settings", "territory")
+				or _hoja("Territory"),
+				"custom_whatsapp": None if ocupado else numero,
+			}
+		)
+		customer.flags.ignore_permissions = True
+		customer.insert()
+		cliente = customer.name
+	return {"ok": True, "customer": cliente, "created": created, "lead": lead.name, "opportunity": op_nombre}
+
+
+@endpoint
+def convertir_lead_a_oportunidad(telefono, args):
+	"""The caller's Lead → Opportunity (Quotation / Cotizar). Idempotent: an open Opportunity is returned."""
+	lead = _lead_del_llamante(telefono)
+	nombre, created = oportunidad_de_lead(lead)
+	op = frappe.db.get_value("Opportunity", nombre, ["status", "sales_stage"], as_dict=True)
+	return {
+		"ok": True,
+		"lead": lead.name,
+		"opportunity": nombre,
+		"created": created,
+		"status": op.status,
+		"sales_stage": op.sales_stage,
+		"customer": frappe.db.get_value("Customer", {"lead_name": lead.name, "disabled": 0}, "name"),
+	}
+
+
+@endpoint
+def oportunidad_a_customer(telefono, args):
+	"""The caller's Lead (and Opportunity, optional `opportunity`) → Customer. Idempotent. A caller who already is a
+	customer gets that Customer back (created false, lead / opportunity null when not from a Lead)."""
+	existente = cliente_de(telefono)
+	if existente:
+		lead = frappe.db.get_value("Customer", existente, "lead_name")
+		op = lead and frappe.db.get_value(
+			"Opportunity", {"opportunity_from": "Lead", "party_name": lead, "status": ["not in", ("Lost", "Closed")]},
+			"name", order_by="creation desc",
+		)
+		return {"ok": True, "customer": existente, "created": False, "lead": lead or None, "opportunity": op or None}
+	if not variantes_telefono(telefono):
+		raise ErrorCanal("falta_campo", campo="phone")
+	return convertir_a_customer(telefono, args.get("opportunity"))
 
 
 @endpoint

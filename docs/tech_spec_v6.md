@@ -905,6 +905,20 @@ Next: Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
   - Errors: `falta_campo phone|nombre` (neither field given), `nombre_invalido`, `email_invalido`, `email_en_uso` (another Lead has the email, unless CRM Settings allows duplicates), `no_procesado`.
 - **`get_lead_por_telefono`** (bot auth): the caller's own Lead as `{"lead": {name, lead_name, email_id, custom_folio_cotizacion, custom_origen_widget, custom_transportista_slug}}`, or `{"lead": null}`.
 
+### 12.8 CRM flow: Lead → Opportunity → Customer → Viaje → Cotizacion Transportista (BUILT 2026-12-17, instructions-26121711)
+
+- **Decision:** the customer's quote stays Cotizacion Flete + Viaje, and carriers keep bidding with Cotizacion Transportista on the Viaje (it plays the Supplier Quotation role). Buying > Request for Quotation and Supplier Quotation are not used. The Customer is created right before the Viaje (the D2 "create Customer immediately" variant), so a Viaje always has a cliente.
+- **Sales Stage "Cotizar"** is created by patch `v1_2.etapa_venta_cotizar` and by after_install.
+- **`convertir_lead_a_oportunidad`** (bot auth; the caller's own Lead, which must exist):
+  - Returns the Lead's open Opportunity (any status except Lost / Closed; an Open one is moved to Quotation / Cotizar), else creates one with ERPNext's Lead → Opportunity mapping: status Quotation, sales_stage Cotizar, opportunity_type Sales, the Lead's company or the default company, contact_mobile and whatsapp.
+  - Returns `{ok, lead, opportunity, created, status, sales_stage, customer}`. Error: `lead_no_encontrado`.
+- **`oportunidad_a_customer`** (bot auth; optional `opportunity`, which must belong to the caller's Lead):
+  - A caller who already is a customer gets that Customer back.
+  - Otherwise the Customer already made from the Lead (`Customer.lead_name`) is returned, or one is created with ERPNext's Lead → Customer mapping: customer_name from lead_name, lead_name, opportunity_name, custom_whatsapp (unless another Customer holds the number), and the default group and territory.
+  - ERPNext links the Lead's Contact (with the caller's Contact Phone) to the Customer and marks the Lead Converted, so `identify_contact` returns `role: "customer"` from then on.
+  - Returns `{ok, customer, created, lead, opportunity}`. Errors: `lead_no_encontrado`, `oportunidad_no_encontrada`, `falta_campo phone`.
+- **`cotizar_y_crear_viaje`:** a caller who is not a customer but has a Lead is converted first (Opportunity + Customer). The conversion is rolled back with the quote if the quote fails. Callers without a Lead still get `no_autorizado`. The response adds `customer` and `customer_created`, and a comment on the Opportunity names the Viaje.
+
 ---
 
 ## 13. Accountant and legal sign-off (gate for PROD)
