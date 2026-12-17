@@ -65,6 +65,7 @@
         <a class="t-btn wa" href="{{ whatsapp_url | e }}" target="_blank" rel="noopener">Cotizar por WhatsApp</a>
         {% endif %}
         <a class="t-btn primary" href="{{ cotizar_url | e }}">Cotizar flete</a>
+        {% if editar_url %}<a class="t-btn" href="{{ editar_url | e }}">Editar mi operación</a>{% endif %}
       </div>
     </div>
   </div>

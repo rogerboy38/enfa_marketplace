@@ -5,6 +5,7 @@ import frappe
 from frappe import _
 
 from enfa_marketplace.api.public import transportista_publico
+from enfa_marketplace.portal import get_party
 
 no_cache = 1
 
@@ -58,6 +59,8 @@ def get_context(context):
 			quote(context.whatsapp.lstrip("+")), quote(texto)
 		)
 	# the Solicitar Viaje web form needs a customer login (a guest gets 403) until the public quote form exists
+	# the carrier itself, signed in, gets a link to edit its operation (units, routes, schedule)
+	context.editar_url = f"/transportista/{quote(slug)}/operacion" if get_party("Supplier") == sup.name else ""
 	context.cotizar_url = f"/solicitar-viaje/new?transportista={quote(slug)}"
 	if frappe.session.user == "Guest":
 		context.cotizar_url = "/login?redirect-to=" + quote(context.cotizar_url, safe="")

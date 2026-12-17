@@ -2,7 +2,7 @@
 preview, and an all-or-nothing save of vehicles, frequent routes, weekly schedule and coverage.
 
 Upload only parses and validates (nothing is written). Save re-validates everything it receives and writes nothing
-if any row has an error. Every endpoint except the template downloads needs the carrier's portal user.
+if any row has an error. Every endpoint needs the carrier's portal user (System Manager: any carrier).
 """
 
 import base64
@@ -96,29 +96,32 @@ def csv_texto(tipo, filas):
 	return buf.getvalue()
 
 
-@frappe.whitelist(allow_guest=True, methods=["GET"])
+@frappe.whitelist(methods=["GET"])
 @rate_limit(limit=60, seconds=60)
 def download_plantilla_transportista(tipo="rutas"):
-	"""CSV template with the exact upload columns and example rows. UTF-8 with BOM so Excel shows the accents."""
+	"""CSV template with the exact upload columns and example rows. UTF-8 with BOM so Excel shows the accents.
+	Signed-in carriers only (instructions-26121704 prefers portal auth over guest)."""
+	if ROL_ADMIN not in frappe.get_roles():
+		supplier_del_usuario()
 	if tipo not in COLUMNAS:
 		frappe.throw(_("Plantilla no válida."))
 	frappe.local.response.filename = ARCHIVOS[tipo]
 	frappe.local.response.filecontent = csv_texto(tipo, EJEMPLOS[tipo]).encode("utf-8-sig")
 	frappe.local.response.type = "download"
-	frappe.local.response.content_type = "text/csv; charset=utf-8"
+	frappe.local.response.content_type = "text/csv"  # Frappe appends the charset
 
 
-@frappe.whitelist(allow_guest=True, methods=["GET"])
+@frappe.whitelist(methods=["GET"])
 def download_plantilla_rutas_transportista():
 	return download_plantilla_transportista("rutas")
 
 
-@frappe.whitelist(allow_guest=True, methods=["GET"])
+@frappe.whitelist(methods=["GET"])
 def download_plantilla_horario_transportista():
 	return download_plantilla_transportista("horario")
 
 
-@frappe.whitelist(allow_guest=True, methods=["GET"])
+@frappe.whitelist(methods=["GET"])
 def download_plantilla_cobertura_transportista():
 	return download_plantilla_transportista("cobertura")
 
@@ -262,9 +265,9 @@ def validar_rutas(filas, supplier):
 		n = fila.get("_fila")
 		mal = []
 
-		def error(msg):
+		def error(campo, msg):
 			mal.append(msg)
-			errores.append({"fila": n, "mensaje": msg})
+			errores.append({"row": n, "field": campo, "message": msg})
 
 		r = {"_fila": n}
 		r["origen"] = (fila.get("origen") or "").strip()
@@ -276,44 +279,44 @@ def validar_rutas(filas, supplier):
 		r["notas"] = (fila.get("notas") or "").strip()
 
 		if not r["tipo_de_unidad"]:
-			error(_("tipo_de_unidad es obligatorio."))
+			error("tipo_de_unidad", _("tipo_de_unidad es obligatorio."))
 		elif r["tipo_de_unidad"] not in tipos:
-			error(_("Tipo de unidad «{0}» no existe o no está activo.").format(r["tipo_de_unidad"]))
+			error("tipo_de_unidad", _("Tipo de unidad «{0}» no existe o no está activo.").format(r["tipo_de_unidad"]))
 		if bool(r["origen"]) != bool(r["destino"]):
-			error(_("Indique origen y destino, o deje ambos vacíos para registrar solo la unidad."))
+			error("destino" if r["origen"] else "origen", _("Indique origen y destino, o deje ambos vacíos para registrar solo la unidad."))
 		if not r["origen"] and not r["placas"]:
-			error(_("Sin origen/destino la fila registra una unidad: indique las placas."))
+			error("placas", _("Sin origen/destino la fila registra una unidad: indique las placas."))
 		for campo, entero in (("capacidad_ton", False), ("ejes", True), ("tarifa_base", False)):
 			try:
 				r[campo] = _numero(fila.get(campo), entero)
 			except ValueError:
-				error(_("{0} debe ser un número{1}.").format(campo, _(" entero") if entero else ""))
+				error(campo, _("{0} debe ser un número{1}.").format(campo, _(" entero") if entero else ""))
 		try:
 			r["dias_disponibles"] = _dias(fila.get("dias_disponibles"))
 		except ValueError:
-			error(_("dias_disponibles solo admite L,M,X,J,V,S,D."))
+			error("dias_disponibles", _("dias_disponibles solo admite L,M,X,J,V,S,D."))
 		for campo in ("disponible_desde", "disponible_hasta"):
 			try:
 				r[campo] = _fecha(fila.get(campo))
 			except ValueError:
-				error(_("{0} debe ser una fecha AAAA-MM-DD.").format(campo))
+				error(campo, _("{0} debe ser una fecha AAAA-MM-DD.").format(campo))
 		if r.get("disponible_desde") and r.get("disponible_hasta") and r["disponible_desde"] > r["disponible_hasta"]:
-			error(_("disponible_desde es posterior a disponible_hasta."))
+			error("disponible_hasta", _("disponible_desde es posterior a disponible_hasta."))
 
 		if r["placas"]:
 			dueno = frappe.db.get_value("Vehicle", r["placas"], "custom_transportista")
 			if frappe.db.exists("Vehicle", r["placas"]) and dueno != supplier:
-				error(_("Las placas {0} ya están registradas por otro transportista.").format(r["placas"]))
+				error("placas", _("Las placas {0} ya están registradas por otro transportista.").format(r["placas"]))
 			anterior = placas_vistas.get(r["placas"])
 			if anterior and anterior != (r["tipo_de_unidad"], r["marca"], r["modelo"]):
-				avisos.append({"fila": n, "mensaje": _("Placas {0} repetidas con otros datos de unidad: se usa la última fila.").format(r["placas"])})
+				avisos.append({"row": n, "field": "placas", "message": _("Placas {0} repetidas con otros datos de unidad: se usa la última fila.").format(r["placas"])})
 			placas_vistas[r["placas"]] = (r["tipo_de_unidad"], r["marca"], r["modelo"])
 		elif r["origen"]:
-			avisos.append({"fila": n, "mensaje": _("Ruta sin placas: no se registra vehículo.")})
+			avisos.append({"row": n, "field": "placas", "message": _("Ruta sin placas: no se registra vehículo.")})
 		if not mal:
 			validas.append(r)
 	if len(filas) > MAX_FILAS:
-		errores.append({"fila": None, "mensaje": _("Máximo {0} filas por archivo.").format(MAX_FILAS)})
+		errores.append({"row": None, "field": None, "message": _("Máximo {0} filas por archivo.").format(MAX_FILAS)})
 	return validas, errores, avisos
 
 
@@ -324,30 +327,30 @@ def validar_horario(filas):
 		n = fila.get("_fila")
 		mal = False
 
-		def error(msg):
+		def error(campo, msg):
 			nonlocal mal
 			mal = True
-			errores.append({"fila": n, "mensaje": msg})
+			errores.append({"row": n, "field": campo, "message": msg})
 
 		dia = por_clave.get(_clave(fila.get("dia")))
 		if not dia:
-			error(_("Día «{0}» no válido (Lunes a Domingo).").format(fila.get("dia") or ""))
+			error("dia", _("Día «{0}» no válido (Lunes a Domingo).").format(fila.get("dia") or ""))
 		elif dia in vistos:
-			error(_("{0} aparece dos veces.").format(dia))
+			error("dia", _("{0} aparece dos veces.").format(dia))
 		cerrado_txt = str(fila.get("cerrado") or "").strip().lower()
 		if cerrado_txt not in VERDADERO | FALSO:
-			error(_("cerrado debe ser true o false."))
+			error("cerrado", _("cerrado debe ser true o false."))
 		cerrado = cerrado_txt in VERDADERO
 		try:
 			apertura, cierre = _hora(fila.get("apertura")), _hora(fila.get("cierre"))
 		except ValueError:
-			error(_("apertura y cierre deben ser horas HH:MM."))
+			error("apertura", _("apertura y cierre deben ser horas HH:MM."))
 			apertura = cierre = None
 		if not cerrado and not mal:
 			if not (apertura and cierre):
-				error(_("Indique apertura y cierre, o marque cerrado."))
+				error("apertura", _("Indique apertura y cierre, o marque cerrado."))
 			elif apertura >= cierre:
-				error(_("La apertura debe ser antes del cierre."))
+				error("cierre", _("La apertura debe ser antes del cierre."))
 		if not mal:
 			vistos.add(dia)
 			validas.append({
@@ -365,7 +368,7 @@ def validar_cobertura(filas):
 		r = {k: (fila.get(k) or "").strip() for k in ("estado", "ciudad", "notas")}
 		r["_fila"] = fila.get("_fila")
 		if not (r["estado"] or r["ciudad"]):
-			errores.append({"fila": r["_fila"], "mensaje": _("Indique estado o ciudad.")})
+			errores.append({"row": r["_fila"], "field": "estado", "message": _("Indique estado o ciudad.")})
 			continue
 		validas.append(r)
 	return validas, errores, []
@@ -424,8 +427,9 @@ def upload_operacion_transportista(slug=None, nombre_archivo=None, contenido_bas
 		filas = [dict(f, _fila=f.get("_fila") or i) for i, f in enumerate(_json(filas), start=1)]
 
 	validas, errores, avisos = validar(tipo, filas, supplier)
-	avisos = [{"fila": None, "mensaje": m} for m in avisos_columnas] + avisos
+	avisos = [{"row": None, "field": None, "message": m} for m in avisos_columnas] + avisos
 	return {
+		"ok": not errores,
 		"tipo": tipo,
 		"total_rows": len(filas),
 		"valid_rows": len(validas),

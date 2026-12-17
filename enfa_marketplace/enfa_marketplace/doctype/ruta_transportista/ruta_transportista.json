@@ -5,7 +5,7 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "links": [],
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-17 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "owner": "Administrator",
@@ -15,7 +15,7 @@
  "states": [],
  "track_changes": 1,
  "name": "Ruta Transportista",
- "autoname": "hash",
+ "autoname": "format:RUTA-{#####}",
  "description": "Ruta frecuente u oferta de unidad de un transportista (página /transportista/<slug>/operacion).",
  "title_field": "origen",
  "search_fields": "supplier,origen,destino,tipo_de_unidad",
@@ -134,5 +134,6 @@
   "disponible_desde",
   "disponible_hasta",
   "notas"
- ]
+ ],
+ "naming_rule": "Expression"
 }

@@ -803,15 +803,16 @@ Public page (BUILT 2026-12-17): `/transportista/<slug>` and `/transportista/<slu
 - Viaje: `transportista_slug`.
 
 **`api/portal.py`:**
-- `download_plantilla_transportista(tipo)` plus `download_plantilla_{rutas,horario,cobertura}_transportista`: guest, 60/min. The CSV is UTF-8 with a BOM, with the exact upload columns and example rows.
+- `download_plantilla_transportista(tipo)` plus `download_plantilla_{rutas,horario,cobertura}_transportista`: signed-in carrier (26121704 prefers portal auth), 60/min. The CSV is UTF-8 with a BOM, with the exact upload columns and example rows.
 - `upload_operacion_transportista`: a base64 .csv (`,` or `;`, UTF-8 or CP1252) or .xlsx, or JSON rows.
   - The template type is detected from the headers, which are case-, accent- and space-insensitive.
-  - Returns `valid_rows`, `errors` (row and message), `warnings`, `preview` (5 rows) and the normalized `rows`. Writes nothing.
+  - Returns `ok`, `valid_rows`, `errors` (`{row, field, message}`), `warnings`, `preview` (5 rows) and the normalized `rows`. Writes nothing.
+  - The page accepts the three files in one upload.
 - `guardar_operacion_transportista`: re-validates every table. Any error returns `{ok: false, errors: {tabla: [...]}}` and nothing is written.
   - Otherwise vehicles are upserted per plate (never deleted), the carrier's routes are replaced, and the schedule and coverage tables are replaced.
   - It then sets `custom_operacion_cargada = 1` and the template version.
 - `get_operacion_transportista`.
-- Access: every endpoint except the downloads needs the Supplier's portal user, and the slug must be the user's own Supplier. System Manager can act on any slug.
+- Access: every endpoint, downloads included, needs the Supplier's portal user, and the slug must be the user's own Supplier. System Manager can act on any slug.
 - Plates: a plate registered to another carrier (or to none) is an error, never a takeover.
 
 **Validation:**
@@ -822,7 +823,7 @@ Public page (BUILT 2026-12-17): `/transportista/<slug>` and `/transportista/<slu
 - At most 500 rows and 1 MB.
 - Schedule: Lunes to Domingo with no duplicates. A day is either open (apertura before cierre) or marked cerrado.
 
-**Page `/transportista/<slug>/operacion`:**
+**Page `/transportista/<slug>/operacion`:** the public landing page shows an "Editar mi operación" link to the carrier's own signed-in user.
 - Guests are sent to login; another carrier's page returns 403.
 - Contents: the downloads, "Prueba con datos demo" (fills the tables with no plates and saves nothing), an upload with an error list or preview, editable route/vehicle, schedule and coverage tables, and a "Guardar operación" button whose errors highlight the table rows.
 

@@ -65,8 +65,8 @@
 
   <div class="op-section">
     <h3>2. Subir archivo</h3>
-    <input type="file" class="op-file" id="op-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
-    <p class="op-muted">CSV (UTF-8) o Excel (.xlsx), máximo 1 MB. Detectamos la plantilla por sus columnas. Nada se guarda hasta que presiones «Guardar operación».</p>
+    <input type="file" class="op-file" id="op-file" multiple accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <p class="op-muted">CSV (UTF-8) o Excel (.xlsx), máximo 1 MB cada uno. Puedes subir los tres archivos a la vez: detectamos la plantilla por sus columnas. Nada se guarda hasta que presiones «Guardar operación».</p>
     <div id="op-upload-result"></div>
   </div>
 
@@ -187,27 +187,38 @@
     document.getElementById(id).innerHTML = html ? `<div class="op-result ${clase}">${html}</div>` : "";
   }
   const lista = (items, clase) => items.length
-    ? `<ul>${items.map((x) => `<li class="${clase}">${x.fila ? "Fila " + esc(x.fila) + ": " : ""}${esc(x.mensaje)}</li>`).join("")}</ul>` : "";
+    ? `<ul>${items.map((x) => `<li class="${clase}">${x.row ? "Fila " + esc(x.row) + (x.field ? " (" + esc(x.field) + ")" : "") + ": " : ""}${esc(x.message)}</li>`).join("")}</ul>` : "";
   const NOMBRE = { rutas: "Rutas y unidades", horario: "Horario", cobertura: "Cobertura" };
 
-  document.getElementById("op-file").addEventListener("change", (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (file.size > 1024 * 1024) { caja("op-upload-result", "bad", "El archivo supera 1 MB."); return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const b64 = String(reader.result).split(",")[1] || "";
-      caja("op-upload-result", "", "Validando archivo…");
-      frappe.call({
-        method: "enfa_marketplace.api.portal.upload_operacion_transportista",
-        type: "POST",
-        args: { slug: D.slug, nombre_archivo: file.name, contenido_base64: b64 },
-      }).then(({ message: r }) => {
-        e.target.value = "";
-        const resumen = `<b>${esc(NOMBRE[r.tipo])}</b>: ${r.valid_rows} de ${r.total_rows} filas válidas.`;
-        if (r.errors.length) {
-          caja("op-upload-result", "bad", `${resumen} Corrige el archivo y súbelo de nuevo; no cargamos nada.${lista(r.errors, "e")}${lista(r.warnings, "w")}`);
-          return;
+  const leer = (file) => new Promise((ok) => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(",")[1] || ""); rd.readAsDataURL(file); });
+  const bloques = [];
+  const pintaBloques = () => { document.getElementById("op-upload-result").innerHTML = bloques.map(([c, h]) => `<div class="op-result ${c}">${h}</div>`).join(""); };
+
+  document.getElementById("op-file").addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files);
+    e.target.value = "";
+    bloques.length = 0;
+    for (const file of files) {
+      const nombre = `<b>${esc(file.name)}</b> · `;
+      if (file.size > 1024 * 1024) { bloques.push(["bad", nombre + "El archivo supera 1 MB."]); pintaBloques(); continue; }
+      bloques.push(["", nombre + "Validando…"]); pintaBloques();
+      const b64 = await leer(file);
+      let r;
+      try {
+        r = (await frappe.call({
+          method: "enfa_marketplace.api.portal.upload_operacion_transportista",
+          type: "POST",
+          args: { slug: D.slug, nombre_archivo: file.name, contenido_base64: b64 },
+        })).message;
+      } catch (err) {
+        bloques[bloques.length - 1] = ["bad", nombre + "No pudimos leer este archivo."]; pintaBloques(); continue;
+      }
+      {
+        const resumen = `${nombre}<b>${esc(NOMBRE[r.tipo])}</b>: ${r.valid_rows} de ${r.total_rows} filas válidas.`;
+        if (!r.ok) {
+          bloques[bloques.length - 1] = ["bad", `${resumen} Corrige el archivo y súbelo de nuevo; no cargamos nada.${lista(r.errors, "e")}${lista(r.warnings, "w")}`];
+          pintaBloques();
+          continue;
         }
         if (r.tipo === "horario") S.horario = horarioDe(r.rows);
         else S[r.tipo] = r.rows.map((f) => limpia(f, r.tipo));
@@ -216,10 +227,10 @@
         const cols = D.columnas[r.tipo];
         const prev = r.preview.length ? `<div class="op-scroll" style="margin-top:8px"><table class="op-table"><tr>${cols.map((c) => `<th>${esc(ETIQUETAS[c] || c)}</th>`).join("")}</tr>
           ${r.preview.map((f) => `<tr>${cols.map((c) => `<td>${esc(f[c])}</td>`).join("")}</tr>`).join("")}</table></div>` : "";
-        caja("op-upload-result", "ok", `${resumen} Las cargamos en la tabla «${esc(NOMBRE[r.tipo])}»: revisa y presiona «Guardar operación».${lista(r.warnings, "w")}${prev}`);
-      });
-    };
-    reader.readAsDataURL(file);
+        bloques[bloques.length - 1] = ["ok", `${resumen} Las cargamos en la tabla «${esc(NOMBRE[r.tipo])}»: revisa y presiona «Guardar operación».${lista(r.warnings, "w")}${prev}`];
+        pintaBloques();
+      }
+    }
   });
 
   document.getElementById("op-guardar").addEventListener("click", () => {
@@ -241,7 +252,7 @@
         if (!r.ok) {
           let html = "No guardamos nada: corrige estas filas.";
           for (const [tipo, errs] of Object.entries(r.errors)) {
-            errs.forEach((x) => S.malas[tipo].add(x.fila));
+            errs.forEach((x) => S.malas[tipo].add(x.row));
             html += `<div style="margin-top:6px"><b>${esc(NOMBRE[tipo])}</b>${lista(errs, "e")}</div>`;
           }
           pinta();

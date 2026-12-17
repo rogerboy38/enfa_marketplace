@@ -61,9 +61,10 @@ class BaseOperacion(BasePublico):
 
 class TestPlantillas(BaseOperacion):
 	def test_descarga_csv_con_bom(self):
-		self.assertIn(portal.download_plantilla_rutas_transportista, frappe.guest_methods)
+		self.assertNotIn(portal.download_plantilla_rutas_transportista, frappe.guest_methods)
+		self.assertRaises(frappe.PermissionError, self.como, "Guest", "download_plantilla_transportista", tipo="rutas")
 		for tipo in ("rutas", "horario", "cobertura"):
-			portal.download_plantilla_transportista(tipo)
+			self.como(USUARIO_T1, "download_plantilla_transportista", tipo=tipo)
 			r = frappe.local.response
 			self.assertEqual(r.filename, portal.ARCHIVOS[tipo])
 			self.assertTrue(r.filecontent.startswith(b"\xef\xbb\xbf"))
@@ -76,7 +77,7 @@ class TestPlantillas(BaseOperacion):
 		filas = [f[:2] + [self.unidad] + f[3:9] + ["ZZ-OP-EJEMPLO"] + f[10:] for f in portal.EJEMPLOS["rutas"]]
 		r = self.como(USUARIO_T1, "upload_operacion_transportista", slug=SLUG, nombre_archivo="r.csv",
 		              contenido_base64=csv_b64(portal.csv_texto("rutas", filas)))
-		self.assertEqual((r["tipo"], r["valid_rows"], r["errors"]), ("rutas", 2, []))
+		self.assertEqual((r["ok"], r["tipo"], r["valid_rows"], r["errors"]), (True, "rutas", 2, []))
 
 
 class TestSubirYGuardar(BaseOperacion):
@@ -117,14 +118,17 @@ class TestSubirYGuardar(BaseOperacion):
 		)
 		r = self.como(USUARIO_T1, "upload_operacion_transportista", slug=SLUG, nombre_archivo="rutas.csv",
 		              contenido_base64=csv_b64(texto))
-		self.assertEqual(r["valid_rows"], 1)
-		self.assertEqual(sorted({e["fila"] for e in r["errors"]}), [3, 4, 5, 6, 7])
+		self.assertEqual((r["ok"], r["valid_rows"]), (False, 1))
+		self.assertEqual(sorted({e["row"] for e in r["errors"]}), [3, 4, 5, 6, 7])
+		campos = {(e["row"], e["field"]) for e in r["errors"]}
+		self.assertTrue({(3, "tipo_de_unidad"), (4, "ejes"), (4, "dias_disponibles"), (5, "disponible_hasta"),
+		                 (6, "destino"), (7, "placas")} <= campos, campos)
 
 		filas = [dict(zip(portal.COLUMNAS["rutas"], f)) for f in (self.fila(), self.fila(ejes="dos"))]
 		g = self.como(USUARIO_T1, "guardar_operacion_transportista", slug=SLUG, rutas=json.dumps(filas),
 		              horario=json.dumps([{"dia": "Lunes", "apertura": "08:00", "cierre": "18:00"}]))
 		self.assertFalse(g["ok"])
-		self.assertEqual([e["fila"] for e in g["errors"]["rutas"]], [2])
+		self.assertEqual([e["row"] for e in g["errors"]["rutas"]], [2])
 		self.assertFalse(frappe.db.exists("Vehicle", PLACAS))
 		self.assertFalse(frappe.db.count("Ruta Transportista", {"supplier": self.t1}))
 		self.assertFalse(frappe.get_doc("Supplier", self.t1).custom_horario)
@@ -137,7 +141,7 @@ class TestSubirYGuardar(BaseOperacion):
 		).insert()
 		r = self.como(USUARIO_T1, "upload_operacion_transportista", slug=SLUG, nombre_archivo="r.csv",
 		              contenido_base64=csv_b64(self.csv_rutas(self.fila())))
-		self.assertIn("otro transportista", r["errors"][0]["mensaje"])
+		self.assertIn("otro transportista", r["errors"][0]["message"])
 		g = self.como(USUARIO_T1, "guardar_operacion_transportista", slug=SLUG,
 		              rutas=json.dumps([dict(zip(portal.COLUMNAS["rutas"], self.fila()))]))
 		self.assertFalse(g["ok"])
@@ -156,7 +160,7 @@ class TestSubirYGuardar(BaseOperacion):
 		              contenido_base64=base64.b64encode(buf.getvalue()).decode())
 		self.assertEqual((r["tipo"], r["valid_rows"], r["errors"]), ("rutas", 1, []))
 		self.assertEqual((r["rows"][0]["placas"], r["rows"][0]["disponible_desde"]), (PLACAS, "2026-12-20"))
-		self.assertTrue(any("Extra" in w["mensaje"] for w in r["warnings"]))
+		self.assertTrue(any("Extra" in w["message"] for w in r["warnings"]))
 
 	def test_horario_y_cobertura(self):
 		horario = portal.csv_texto("horario", [["Lunes", "08:00", "18:00", "false"], ["miercoles", "09:00", "08:00", ""],
@@ -164,7 +168,7 @@ class TestSubirYGuardar(BaseOperacion):
 		r = self.como(USUARIO_T1, "upload_operacion_transportista", slug=SLUG, nombre_archivo="h.csv",
 		              contenido_base64=csv_b64(horario))
 		self.assertEqual(r["tipo"], "horario")
-		self.assertEqual([e["fila"] for e in r["errors"]], [3, 5])  # apertura after cierre, Lunes twice
+		self.assertEqual([e["row"] for e in r["errors"]], [3, 5])  # apertura after cierre, Lunes twice
 
 		g = self.como(
 			USUARIO_T1, "guardar_operacion_transportista", slug=SLUG,
@@ -216,6 +220,12 @@ class TestPermisos(BaseOperacion):
 		self.assertIn("download_plantilla_rutas_transportista", html)
 		self.assertIn("Prueba con datos demo", html)
 		self.assertEqual(self.pagina(USUARIO_T2, ruta).status_code, 403)
+
+	def test_landing_enlaza_operacion_solo_al_dueno(self):
+		enlace = f'href="/transportista/{SLUG}/operacion"'
+		self.assertIn(enlace, self.pagina(USUARIO_T1, f"/transportista/{SLUG}").get_data(as_text=True))
+		self.assertNotIn(enlace, self.pagina(USUARIO_T2, f"/transportista/{SLUG}").get_data(as_text=True))
+		self.assertNotIn(enlace, self.pagina("Guest", f"/transportista/{SLUG}").get_data(as_text=True))
 
 
 class TestWidget(BaseOperacion):
