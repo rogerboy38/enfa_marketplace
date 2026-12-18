@@ -4,6 +4,9 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
+# the pricing tests build their own documents; auto-generated ERPNext records (Customer -> Loyalty Program ->
+# Payment Gateway...) are not needed and break on benches without the payments app
+IGNORE_TEST_RECORD_DEPENDENCIES = ["Customer", "Company", "Viaje", "Tipo de Unidad", "Currency"]
 
 def _doc(**kw):
 	"""Spec 2.4 worked example: Camioneta 3.5 t, 300 km, 5 h, 10 h/day, 5 h maneuver, Cv 6.50, Cf 1,800,

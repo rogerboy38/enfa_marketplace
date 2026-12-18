@@ -9,18 +9,29 @@
   "naming_series",
   "cliente",
   "fecha",
+  "fecha_limite_cotizacion",
   "company",
+  "tier",
   "column_break_estado",
   "status",
+  "fecha_cierre",
+  "fecha_entrega",
   "tipo_de_unidad",
+  "consolidado",
   "section_ruta",
   "origen",
   "destino",
   "column_break_ruta",
   "distancia_km",
   "carga",
+  "peso_kg",
+  "precio_estimado",
+  "fuente_estimado",
   "section_asignacion",
+  "transportista_slug",
   "cotizacion_flete",
+  "precio_cotizado",
+  "costo_cotizado",
   "cotizacion_aceptada",
   "tarifa",
   "moneda",
@@ -28,10 +39,17 @@
   "transportista",
   "vehiculo",
   "precio_cliente",
+  "modelo_transportista",
   "section_evaluacion",
   "rating",
   "comentario",
   "enfa_legacy_id",
+  "section_comision",
+  "comision_porcentaje",
+  "comision_monto",
+  "column_break_comision",
+  "factura_comision",
+  "cfdi_transportista_uuid",
   "section_ordenes",
   "sales_order",
   "column_break_ordenes",
@@ -65,11 +83,28 @@
    "reqd": 1
   },
   {
+   "fieldname": "fecha_limite_cotizacion",
+   "fieldtype": "Datetime",
+   "label": "Cierre de Cotizaciones",
+   "no_copy": 1,
+   "description": "Fecha límite para recibir cotizaciones de transportistas (Spec v6 K2). Se fija al abrir el viaje: ahora + Horas para Cotizar (Configuracion Plataforma). Después de esta hora no se aceptan cotizaciones nuevas ni cambios de tarifa."
+  },
+  {
    "fieldname": "company",
    "fieldtype": "Link",
    "label": "Compañía",
    "options": "Company",
-   "remember_last_selected_value": 1
+   "remember_last_selected_value": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "tier",
+   "fieldtype": "Select",
+   "label": "Modelo de Negocio (Tier)",
+   "options": "Marketplace\nReseller",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "description": "Modelo de negocio de la empresa del viaje (Company.custom_modelo_negocio). Marketplace: el transportista factura el flete al cliente y la plataforma solo cobra comisión. Reseller: la empresa compra el flete (Orden de Compra) y lo revende (Orden de Venta). Se fija al aceptar una cotización."
   },
   {
    "fieldname": "column_break_estado",
@@ -83,8 +118,24 @@
    "in_standard_filter": 1,
    "label": "Estado",
    "no_copy": 1,
-   "options": "Borrador\nAbierto\nAsignado\nEn Transito\nEntregado\nCancelado",
+   "options": "Borrador\nAbierto\nAsignado\nEn Transito\nEntregado\nCerrado\nCancelado",
    "reqd": 1
+  },
+  {
+   "depends_on": "eval:doc.status=='Cerrado'",
+   "description": "Se fija al cerrar el viaje (costos completos)",
+   "fieldname": "fecha_cierre",
+   "fieldtype": "Date",
+   "label": "Fecha de Cierre",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_entrega",
+   "fieldtype": "Date",
+   "label": "Fecha de Entrega",
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "tipo_de_unidad",
@@ -92,6 +143,13 @@
    "in_standard_filter": 1,
    "label": "Tipo de Unidad",
    "options": "Tipo de Unidad"
+  },
+  {
+   "fieldname": "consolidado",
+   "fieldtype": "Check",
+   "label": "Consolidado",
+   "default": "0",
+   "description": "Carga consolidada: varias Órdenes de Venta (una por cliente) comparten este viaje y su estado de seguimiento."
   },
   {
    "fieldname": "section_ruta",
@@ -127,9 +185,38 @@
    "label": "Carga"
   },
   {
+   "fieldname": "peso_kg",
+   "fieldtype": "Float",
+   "label": "Peso (kg)",
+   "non_negative": 1,
+   "description": "D-016: el peso se captura en kilogramos (el agente de WhatsApp convierte toneladas a kg)."
+  },
+  {
+   "description": "Precio de referencia calculado por el servidor; nunca fija el importe de una orden.",
+   "fieldname": "precio_estimado",
+   "fieldtype": "Currency",
+   "label": "Precio Estimado",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "fuente_estimado",
+   "fieldtype": "Data",
+   "label": "Fuente del Estimado",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "section_asignacion",
    "fieldtype": "Section Break",
    "label": "Asignación"
+  },
+  {
+   "fieldname": "transportista_slug",
+   "fieldtype": "Data",
+   "label": "Slug del Transportista (origen)",
+   "no_copy": 1,
+   "description": "El cliente llegó desde la página pública de este transportista (/transportista/<slug>)."
   },
   {
    "fieldname": "cotizacion_flete",
@@ -138,6 +225,22 @@
    "no_copy": 1,
    "options": "Cotizacion Flete",
    "read_only": 1
+  },
+  {
+   "fieldname": "precio_cotizado",
+   "fieldtype": "Currency",
+   "label": "Precio Cotizado",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "precio_sugerido de la Cotizacion Flete que creó el viaje (línea base de rentabilidad)."
+  },
+  {
+   "fieldname": "costo_cotizado",
+   "fieldtype": "Currency",
+   "label": "Costo Cotizado",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "costo_total de la Cotizacion Flete que creó el viaje."
   },
   {
    "fieldname": "cotizacion_aceptada",
@@ -195,7 +298,16 @@
    "label": "Precio al Cliente",
    "no_copy": 1,
    "options": "moneda",
-   "read_only": 1
+   "read_only": 1,
+   "description": "Marketplace: la tarifa aceptada (sin margen); el cliente la paga al transportista."
+  },
+  {
+   "fieldname": "modelo_transportista",
+   "fieldtype": "Select",
+   "label": "Modelo del Transportista",
+   "options": "\nTransportista Propio\nAgente de Carga",
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "collapsible": 1,
@@ -225,6 +337,47 @@
    "unique": 1
   },
   {
+   "fieldname": "section_comision",
+   "fieldtype": "Section Break",
+   "label": "Comisión Plataforma",
+   "depends_on": "eval:doc.tier=='Marketplace'"
+  },
+  {
+   "fieldname": "comision_porcentaje",
+   "fieldtype": "Percent",
+   "label": "% Comisión",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "comision_monto",
+   "fieldtype": "Currency",
+   "label": "Monto de Comisión",
+   "options": "moneda",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_comision",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "factura_comision",
+   "fieldtype": "Link",
+   "label": "Factura de Comisión",
+   "options": "Sales Invoice",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "cfdi_transportista_uuid",
+   "fieldtype": "Data",
+   "label": "UUID CFDI del Transportista",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Folio fiscal del CFDI de flete que el transportista emite al cliente (registro Carta Porte)."
+  },
+  {
    "collapsible": 1,
    "fieldname": "section_ordenes",
    "fieldtype": "Section Break",
@@ -248,7 +401,8 @@
    "label": "Orden de Compra",
    "no_copy": 1,
    "options": "Purchase Order",
-   "read_only": 1
+   "read_only": 1,
+   "description": "Solo modelo Reseller: la Orden de Compra de la empresa al transportista, creada al aceptar. Siempre vacío en Marketplace."
   }
  ],
  "index_web_pages_for_search": 1,
@@ -274,7 +428,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-14 10:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

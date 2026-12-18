@@ -12,7 +12,13 @@
   "column_break_defaults",
   "costo_fijo_dia_default",
   "section_ordenes",
-  "item_servicio_flete"
+  "item_servicio_flete",
+  "umbral_aviso_precio",
+  "section_whatsapp",
+  "whatsapp_plataforma",
+  "whatsapp_secreto_firma",
+  "section_widget",
+  "dominios_correo_desechable"
  ],
  "fields": [
   {
@@ -51,17 +57,52 @@
    "label": "Órdenes del Marketplace"
   },
   {
-   "description": "Se usa en la Orden de Compra al transportista y la Orden de Venta al cliente",
+   "description": "Se usa en la Orden de Venta de seguimiento (Marketplace) y en la del Tenant.",
    "fieldname": "item_servicio_flete",
    "fieldtype": "Link",
    "label": "Artículo de Servicio de Flete",
    "options": "Item"
+  },
+  {
+   "default": "25",
+   "fieldname": "umbral_aviso_precio",
+   "fieldtype": "Percent",
+   "label": "Umbral de Aviso de Precio",
+   "description": "Al aceptar, si la tarifa supera el precio estimado en más de este %, el cliente ve un aviso informativo (no bloquea)."
+  },
+  {
+   "fieldname": "section_whatsapp",
+   "fieldtype": "Section Break",
+   "label": "WhatsApp (Kapso)"
+  },
+  {
+   "fieldname": "whatsapp_plataforma",
+   "fieldtype": "Data",
+   "label": "WhatsApp de la Plataforma (Kapso)",
+   "description": "E.164 con +. Número del canal de WhatsApp de ENFA (Kapso). El botón «Quiero que me atiendan por WhatsApp» del cotizador público escribe aquí; si está vacío usa el WhatsApp público del transportista."
+  },
+  {
+   "fieldname": "whatsapp_secreto_firma",
+   "fieldtype": "Password",
+   "label": "Secreto de Firma (HMAC)",
+   "description": "Si se captura, cada llamada a enfa_marketplace.api.whatsapp.* debe traer X-ENFA-Timestamp (segundos Unix) y X-ENFA-Signature = HMAC-SHA256 hex de \"<timestamp>.<cuerpo>\" con este secreto (Spec v6 K3). Vacío = solo autenticación por token del usuario API."
+  },
+  {
+   "fieldname": "section_widget",
+   "fieldtype": "Section Break",
+   "label": "Cotizador público (widget)"
+  },
+  {
+   "fieldname": "dominios_correo_desechable",
+   "fieldtype": "Small Text",
+   "label": "Dominios de correo desechable",
+   "description": "Uno por línea. El cotizador rechaza estos dominios y sus subdominios (correos temporales). Las líneas que empiezan con # se ignoran."
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-14 10:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

@@ -123,10 +123,15 @@ class CotizacionFlete(Document):
 			frappe.throw(_("No se puede aceptar una cotización con precio 0."))
 
 	def crear_viaje(self):
+		"""The accepted quote opens its Viaje. flags.valores_viaje adds trip fields the quote does not carry
+		(e.g. peso_kg from the WhatsApp channel); flags.ignore_permissions also applies to the new Viaje."""
+		if not self.cliente:
+			frappe.throw(_("Asigne el cliente a la cotización {0} antes de crear el viaje.").format(self.name))
 		viaje = frappe.get_doc(
 			{
 				"doctype": "Viaje",
 				"cliente": self.cliente,
+				"company": self.company,
 				"fecha": self.fecha_viaje or self.fecha or today(),
 				"status": "Abierto",
 				"origen": self.origen,
@@ -135,8 +140,11 @@ class CotizacionFlete(Document):
 				"tipo_de_unidad": self.tipo_de_unidad,
 				"carga": self.carga,
 				"cotizacion_flete": self.name,
+				"precio_cotizado": self.precio_sugerido,
+				"costo_cotizado": self.costo_total,
+				**(self.flags.valores_viaje or {}),
 			}
-		).insert()
+		).insert(ignore_permissions=bool(self.flags.ignore_permissions))
 		self.db_set("viaje", viaje.name)
 		frappe.msgprint(_("Viaje {0} creado.").format(frappe.bold(viaje.name)), alert=True)
 

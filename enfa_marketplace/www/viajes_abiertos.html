@@ -10,7 +10,7 @@
 {% if not viajes %}<p class="text-muted">{{ _("No hay viajes abiertos en este momento.") }}</p>{% else %}
 <div class="table-responsive">
 <table class="table table-sm">
-	<thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Unidad") }}</th><th>{{ _("Km") }}</th><th>{{ _("Carga") }}</th><th></th></tr></thead>
+	<thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Unidad") }}</th><th>{{ _("Km") }}</th><th>{{ _("Carga") }}</th><th>{{ _("Cierre de cotizaciones") }}</th><th></th></tr></thead>
 	<tbody>
 	{% for v in viajes %}
 	<tr>
@@ -20,8 +20,10 @@
 		<td>{{ (v.tipo_de_unidad or "") | e }}</td>
 		<td>{{ v.distancia_km or "" }}</td>
 		<td>{{ (v.carga or "") | e }}</td>
+		<td>{{ v.cierre }}</td>
 		<td class="text-right">
 			{% if v.mi_cotizacion %}<span class="indicator-pill blue">{{ _("Cotizado") }}: {{ frappe.format_value(v.mi_cotizacion.tarifa, {"fieldtype": "Currency"}) }}</span>
+			{% elif v.cerrado %}<span class="indicator-pill gray enfa-cerrado">{{ _("Cerrado") }}</span>
 			{% else %}<a class="btn btn-sm btn-primary" href="/cotizar-viaje/new?viaje={{ v.name | urlencode }}">{{ _("Cotizar") }}</a>{% endif %}
 		</td>
 	</tr>
@@ -30,17 +32,63 @@
 </table>
 </div>
 {% endif %}
+<h4 class="mt-5">{{ _("Mis viajes asignados") }}</h4>
+{% if not asignados %}<p class="text-muted">{{ _("No tiene viajes asignados en curso.") }}</p>{% else %}
+<div class="table-responsive">
+<table class="table table-sm">
+	<thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Tarifa") }}</th>{% if mostrar_comision %}<th>{{ _("Comisión plataforma") }}</th><th>{{ _("Neto") }}</th>{% endif %}<th>{{ _("Estado") }}</th><th></th></tr></thead>
+	<tbody>
+	{% for v in asignados %}
+	<tr>
+		<td>{{ v.name }}</td>
+		<td>{{ v.origen | e }} → {{ v.destino | e }}</td>
+		<td>{{ frappe.format_date(v.fecha) }}</td>
+		<td>{{ frappe.format_value(v.tarifa, {"fieldtype": "Currency"}) }}</td>
+		{% if mostrar_comision %}<td>{{ frappe.format_value(v.comision_monto, {"fieldtype": "Currency"}) }}</td>
+		<td>{{ frappe.format_value(v.neto, {"fieldtype": "Currency"}) }}</td>{% endif %}
+		<td><span class="indicator-pill {{ 'green' if v.status == 'Entregado' else 'blue' }}">{{ _(v.status) }}</span></td>
+		<td class="text-right">
+			{% if v.siguiente %}<button class="btn btn-sm btn-primary enfa-estado" data-viaje="{{ v.name | e }}" data-status="{{ v.siguiente | e }}">{{ _("Marcar {0}").format(_(v.siguiente)) }}</button>{% endif %}
+		</td>
+	</tr>
+	{% endfor %}
+	</tbody>
+</table>
+</div>
+<p class="small text-muted">{% if mostrar_comision %}{{ _("Usted factura el flete directamente al cliente. La plataforma le factura solo su comisión.") }}{% else %}{{ _("Su tarifa es el precio sin impuestos neto que el cliente le paga a usted; usted le factura el flete.") }}{% endif %}</p>
+{% endif %}
 <h4 class="mt-5">{{ _("Mis cotizaciones") }}</h4>
 {% if not mis_cotizaciones %}<p class="text-muted">{{ _("Aún no ha enviado cotizaciones.") }}</p>{% else %}
 <table class="table table-sm">
-	<thead><tr><th>{{ _("Cotización") }}</th><th>{{ _("Viaje") }}</th><th>{{ _("Tarifa") }}</th><th>{{ _("Estado") }}</th></tr></thead>
+	<thead><tr><th>{{ _("Cotización") }}</th><th>{{ _("Viaje") }}</th><th>{{ _("Tarifa") }}</th>{% if mostrar_comision %}<th>{{ _("Comisión plataforma") }}</th>{% endif %}<th>{{ _("Estado") }}</th></tr></thead>
 	<tbody>
 	{% for c in mis_cotizaciones %}
 	<tr><td>{{ c.name }}</td><td>{{ c.viaje }}</td><td>{{ frappe.format_value(c.tarifa, {"fieldtype": "Currency"}) }}</td>
+		{% if mostrar_comision %}<td>{{ frappe.format_value(c.comision_estimada, {"fieldtype": "Currency"}) }}</td>{% endif %}
 		<td><span class="indicator-pill {{ 'green' if c.status == 'Aceptada' else ('red' if c.status == 'Rechazada' else 'blue') }}">{{ _(c.status) }}</span></td></tr>
 	{% endfor %}
 	</tbody>
 </table>
 {% endif %}
 {% endif %}
+<script>
+frappe.ready(() => {
+	document.querySelectorAll(".enfa-estado").forEach((btn) => {
+		btn.addEventListener("click", () => {
+			if (!window.confirm(btn.innerText + "?")) return;
+			btn.disabled = true;
+			frappe
+				.call({
+					method: "enfa_marketplace.portal.actualizar_estado_viaje",
+					args: { viaje: btn.dataset.viaje, status: btn.dataset.status },
+					freeze: true,
+				})
+				.then(() => window.location.reload())
+				.catch(() => {
+					btn.disabled = false;
+				});
+		});
+	});
+});
+</script>
 {% endblock %}

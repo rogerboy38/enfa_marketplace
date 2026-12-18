@@ -207,6 +207,7 @@ app_license = "mit"
 # ----------------
 # before_request = ["enfa_marketplace.utils.before_request"]
 # after_request = ["enfa_marketplace.utils.after_request"]
+after_request = ["enfa_marketplace.encabezados.encabezados_marco"]
 
 # Job Events
 # ----------
@@ -260,6 +261,7 @@ app_license = "mit"
 required_apps = ["erpnext"]
 
 after_install = "enfa_marketplace.install.after_install"
+setup_wizard_complete = "enfa_marketplace.install.setup_wizard_complete"
 
 fixtures = [
 	{
@@ -268,7 +270,52 @@ fixtures = [
 			[
 				"name",
 				"in",
-				["Vehicle-custom_transportista", "Purchase Order-custom_viaje", "Sales Order-custom_viaje"],
+				[
+					"Vehicle-custom_transportista",
+					"Purchase Order-custom_viaje",
+					"Sales Order-custom_viaje",
+					"Sales Order-custom_orden_de_terceros",
+					"Sales Order-custom_estado_viaje",
+					"Sales Invoice-custom_viaje",
+					"Sales Invoice-custom_tipo_factura",
+					"Supplier-custom_modelo_operacion",
+					"Supplier-custom_regimen_fiscal",
+					"Supplier-custom_curp",
+					"Supplier-custom_clabe",
+					"Supplier-custom_cliente_comision",
+					"Customer-custom_regimen_fiscal",
+					"Company-custom_regimen_fiscal",
+					"Company-custom_tipo_tenant",
+					"Company-custom_modelo_negocio",
+					"Purchase Invoice-custom_viaje",
+					"Sales Invoice-custom_regla_fiscal",
+					"Sales Invoice-custom_revision_fiscal",
+					"Purchase Invoice-custom_regla_fiscal",
+					"Purchase Invoice-custom_revision_fiscal",
+					"Customer-custom_whatsapp",
+					"Supplier-custom_whatsapp",
+					"Supplier-custom_whatsapp_opt_out",
+					"Supplier-custom_section_pagina_publica",
+					"Supplier-custom_slug",
+					"Supplier-custom_plan",
+					"Supplier-custom_public_enabled",
+					"Supplier-custom_column_break_pagina_publica",
+					"Supplier-custom_descripcion_publica",
+					"Supplier-custom_logo",
+					"Supplier-custom_color",
+					"Supplier-custom_whatsapp_publico",
+					"Vehicle-custom_tipo_de_unidad",
+					"Lead-custom_folio_cotizacion",
+					"Lead-custom_origen_widget",
+					"Lead-custom_transportista_slug",
+					"Supplier-custom_section_operacion",
+					"Supplier-custom_operacion_cargada",
+					"Supplier-custom_plantilla_version",
+					"Supplier-custom_horario",
+					"Supplier-custom_cobertura",
+					"Vehicle-custom_capacidad_ton",
+					"Vehicle-custom_ejes",
+				],
 			]
 		],
 	},
@@ -281,6 +328,10 @@ scheduler_events = {
 website_route_rules = [
 	{"from_route": "/mis-viajes", "to_route": "mis_viajes"},
 	{"from_route": "/viajes-abiertos", "to_route": "viajes_abiertos"},
+	{"from_route": "/cotizar-flete", "to_route": "cotizar_flete"},
+	{"from_route": "/transportista/<slug>/operacion", "to_route": "transportista/operacion"},
+	{"from_route": "/transportista/<slug>/landscape", "to_route": "transportista/landscape"},
+	{"from_route": "/transportista/<slug>", "to_route": "transportista/landscape"},
 ]
 
 standard_portal_menu_items = [
@@ -289,3 +340,35 @@ standard_portal_menu_items = [
 	{"title": "Viajes Abiertos", "route": "/viajes-abiertos", "reference_doctype": "Viaje", "role": "Supplier"},
 	{"title": "Cotizar Viaje", "route": "/cotizar-viaje", "reference_doctype": "Cotizacion Transportista", "role": "Supplier"},
 ]
+
+doc_events = {
+	"Sales Order": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos",
+		"validate": "enfa_marketplace.ordenes.validar_orden_consolidada",
+	},
+	"Sales Invoice": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos",
+		"validate": "enfa_marketplace.ordenes.validar_orden_de_terceros",
+	},
+	"Delivery Note": {
+		"validate": "enfa_marketplace.ordenes.validar_orden_de_terceros",
+	},
+	"Purchase Order": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos_compra",
+	},
+	"Purchase Invoice": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos_compra",
+	},
+	"Viaje": {
+		"on_update": "enfa_marketplace.api.whatsapp.on_viaje_abierto",
+	},
+	"Customer": {
+		"validate": "enfa_marketplace.api.whatsapp.validar_whatsapp",
+	},
+	"Supplier": {
+		"validate": [
+			"enfa_marketplace.api.whatsapp.validar_whatsapp",
+			"enfa_marketplace.api.public.validar_pagina_publica",
+		],
+	},
+}

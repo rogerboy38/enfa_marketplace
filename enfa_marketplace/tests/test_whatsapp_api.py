@@ -1,0 +1,753 @@
+# Copyright (c) 2026, AMB WELLNESS and contributors
+# For license information, please see license.txt
+
+"""Spec v6 final build (instructions-26121327): bid deadline (fecha_limite_cotizacion), WhatsApp opt-out, the 12.1
+WhatsApp endpoints and the existing-Companies → Reseller patch. Every test rolls back its records."""
+
+import json
+import time
+from unittest.mock import patch
+
+import frappe
+import requests
+from frappe.utils import add_days, add_to_date, flt, get_datetime, now_datetime, today
+
+from enfa_marketplace import comisiones
+from enfa_marketplace.api import whatsapp
+from enfa_marketplace.tests.test_plataforma_v5 import PREFIJO, BaseV5
+
+TEL_CLIENTE = "+5215511110001"
+TEL_T1 = "+5215511110002"
+TEL_T2 = "+5215511110003"
+TEL_DESCONOCIDO = "+5215599999999"
+BOT = "enfa-whatsapp-bot@test.enfa"
+
+
+class BaseWhatsApp(BaseV5):
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Customer", self.cliente, "custom_whatsapp", TEL_CLIENTE)
+		frappe.db.set_value("Supplier", self.t1, "custom_whatsapp", TEL_T1)
+		frappe.db.set_value("Supplier", self.t2, "custom_whatsapp", TEL_T2)
+		if not frappe.db.exists("User", BOT):
+			frappe.get_doc(
+				{"doctype": "User", "email": BOT, "first_name": "Bot WhatsApp", "user_type": "System User",
+				 "send_welcome_email": 0, "roles": [{"role": whatsapp.ROL_BOT}]}
+			).insert(ignore_permissions=True)
+
+	def llamar(self, metodo, telefono=None, usuario=BOT, **cuerpo):
+		"""Call an endpoint as the bot user; returns (HTTP status, JSON body)."""
+		if telefono:
+			cuerpo["phone"] = telefono
+		frappe.set_user(usuario)
+		try:
+			resp = getattr(whatsapp, metodo)(**cuerpo)
+		finally:
+			frappe.set_user("Administrator")
+		return resp.status_code, json.loads(resp.get_data())
+
+	def ruta(self, km=300):
+		return frappe._dict(distancia_km=km, duracion_horas=km / 60, casetas_api=0, incluye_casetas=False,
+		                    fuente="OpenStreetMap (sin casetas)")
+
+	def unidad_con_costos(self):
+		nombre = f"{PREFIJO} Unidad con Costos"
+		if not frappe.db.exists("Tipo de Unidad", nombre):
+			frappe.get_doc({"doctype": "Tipo de Unidad", "tipo_de_unidad": nombre, "activo": 1,
+			                "precio_diesel": 25, "rendimiento_km_l": 2.5, "operador_dia": 800}).insert()
+		return nombre
+
+
+class TestFechaLimite(BaseWhatsApp):
+	def test_se_fija_al_abrir(self):
+		antes = now_datetime()
+		viaje = self.crear_viaje()
+		limite = get_datetime(viaje.fecha_limite_cotizacion)
+		self.assertTrue(add_to_date(antes, hours=24, seconds=-5) <= limite <= add_to_date(now_datetime(), hours=24))
+		borrador = self.crear_viaje(status="Borrador")
+		self.assertFalse(borrador.fecha_limite_cotizacion)
+		borrador.status = "Abierto"
+		borrador.save()
+		self.assertTrue(borrador.fecha_limite_cotizacion)
+		fijada = add_to_date(now_datetime(), hours=2)
+		self.assertEqual(get_datetime(self.crear_viaje(fecha_limite_cotizacion=fijada).fecha_limite_cotizacion), fijada)
+
+	def test_cero_horas_sin_limite(self):
+		frappe.db.set_single_value("Configuracion Plataforma", "horas_limite_cotizacion", 0)
+		frappe.clear_cache(doctype="Configuracion Plataforma")
+		self.assertFalse(self.crear_viaje().fecha_limite_cotizacion)
+
+	def test_no_se_cotiza_despues_del_limite(self):
+		viaje = self.crear_viaje()
+		previa = self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		frappe.db.set_value("Viaje", viaje.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), hours=-1))
+		self.assertRaises(frappe.ValidationError, self.ofertar, viaje.name, self.t2, self.v2, 19000)
+		previa.reload()
+		previa.tarifa = 18000
+		self.assertRaises(frappe.ValidationError, previa.save)
+		previa.reload()
+		previa.observaciones = "solo una nota"
+		previa.save()  # no price change: allowed
+		previa.aceptar()  # the customer still chooses after the deadline
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "Asignado")
+
+	def test_portal_muestra_cerrado(self):
+		# instructions-26121605: past the deadline the carrier list shows Cerrado and the form no longer offers it
+		from enfa_marketplace import portal
+
+		abierto, cerrado, cotizado = self.crear_viaje(), self.crear_viaje(), self.crear_viaje()
+		self.ofertar(cotizado.name, self.t1, self.v1, 20000)
+		for v in (cerrado, cotizado):
+			frappe.db.set_value("Viaje", v.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), hours=-1))
+		filas = {v.name: v for v in portal.viajes_para_transportista(self.t1)[0]}
+		self.assertFalse(filas[abierto.name].cerrado)
+		self.assertTrue(filas[abierto.name].cierre)
+		self.assertTrue(filas[cerrado.name].cerrado and not filas[cerrado.name].mi_cotizacion)
+		self.assertTrue(filas[cotizado.name].cerrado and filas[cotizado.name].mi_cotizacion)
+		with patch("enfa_marketplace.portal.require_party", return_value=self.t1):
+			opciones = {o["value"] for o in portal.viajes_abiertos_options()}
+		self.assertIn(abierto.name, opciones)
+		self.assertNotIn(cerrado.name, opciones)
+		self.assertNotIn(cotizado.name, opciones)
+		# the form calls the options method over HTTP; the helper is not an endpoint
+		self.assertIn(portal.viajes_abiertos_options, frappe.whitelisted)
+		self.assertNotIn(portal.cotizaciones_cerradas, frappe.whitelisted)
+
+
+class TestFanout(BaseWhatsApp):
+	def test_opt_out_excluido(self):
+		viaje = self.crear_viaje()
+		frappe.db.set_value("Supplier", self.t2, "custom_whatsapp_opt_out", 1)
+		nombres = [d.name for d in whatsapp.destinatarios_nueva_carga(viaje)]
+		self.assertIn(self.t1, nombres)
+		self.assertNotIn(self.t2, nombres)
+
+	def test_parametros_plantilla(self):
+		viaje = self.crear_viaje(distancia_km=579.6, peso_kg=18000, carga="carga seca", tipo_de_unidad=self.unidad,
+		                         fecha="2026-12-20", fecha_limite_cotizacion="2026-12-18 17:30:00")
+		p = whatsapp.parametros_nueva_carga(viaje)
+		self.assertEqual(len(p), 7)
+		self.assertEqual(p[2:], ["580", self.unidad, "18 toneladas, carga seca", "20/12/2026", "18/12/2026 17:30"])
+
+	def test_sender_recibe_plantilla_y_variables(self):
+		viaje = self.crear_viaje()
+		llamadas = []
+		original = frappe.get_hooks
+
+		def hooks(nombre=None, *a, **kw):
+			return ["enfa_marketplace.tests.test_whatsapp_api.sender_prueba"] if nombre == "enfa_whatsapp_sender" else original(nombre, *a, **kw)
+
+		with patch("frappe.get_hooks", side_effect=hooks), patch(
+			"enfa_marketplace.tests.test_whatsapp_api.sender_prueba", side_effect=lambda **kw: llamadas.append(kw)
+		):
+			whatsapp.fanout_nueva_carga(viaje.name)
+			self.assertIn(self.t1, [c["destinatario"].name for c in llamadas])
+			c = llamadas[0]
+			self.assertEqual(c["plantilla"], "enfa_nueva_carga")
+			self.assertEqual(c["variables"]["fecha_limite_cotizacion"], c["parametros"][6])
+			self.assertTrue(0 < c["variables"]["segundos_para_cierre"] <= 24 * 3600)
+			llamadas.clear()
+			frappe.db.set_value("Viaje", viaje.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), hours=-1))
+			whatsapp.fanout_nueva_carga(viaje.name)  # past the deadline: nobody is invited
+			self.assertEqual(llamadas, [])
+
+
+def sender_prueba(**kw):
+	pass
+
+
+class TestAuth(BaseWhatsApp):
+	def test_solo_usuario_bot(self):
+		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE, usuario="Guest")[0], 403)
+		otro = frappe.get_doc({"doctype": "User", "email": "sin-rol@test.enfa", "first_name": "Sin Rol",
+		                       "send_welcome_email": 0}).insert(ignore_permissions=True)
+		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE, usuario=otro.name)[0], 403)
+		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE)[0], 200)
+
+	def test_firma_hmac(self):
+		cuerpo = b'{"phone":"+5215511110001"}'
+		ts = int(time.time())
+		import hashlib
+		import hmac
+
+		firma = hmac.new(b"s3creto", f"{ts}.".encode() + cuerpo, hashlib.sha256).hexdigest()
+		self.assertTrue(whatsapp.firma_valida("s3creto", str(ts), cuerpo, firma))
+		self.assertFalse(whatsapp.firma_valida("otro", str(ts), cuerpo, firma))
+		self.assertFalse(whatsapp.firma_valida("s3creto", str(ts), cuerpo + b" ", firma))
+		self.assertFalse(whatsapp.firma_valida("s3creto", str(ts - 301), cuerpo, firma, ahora=ts))
+		settings = frappe.get_single("ENFA Settings")
+		settings.whatsapp_secreto_firma = "s3creto"
+		settings.save()
+		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE)[0], 403)  # secret set, unsigned call
+
+	def test_sin_rol_403_con_mensaje(self):
+		status, r = self.llamar("cotizar_y_crear_viaje", TEL_CLIENTE, usuario="Guest", input={})
+		self.assertEqual((status, r["error"]), (403, "no_autorizado"))
+		self.assertTrue(r["mensaje"])
+
+	def test_telefono_del_contexto(self):
+		# instructions-26121404: Kapso may send the caller only in the workflow context
+		self.assertEqual(whatsapp.telefono_del_cuerpo({"context": {"contact": {"wa_id": "5215511110001"}}}), "5215511110001")
+		self.assertEqual(whatsapp.telefono_del_cuerpo({"context": json.dumps({"phone_number": "+1"})}), "+1")
+		self.assertEqual(whatsapp.telefono_del_cuerpo({"phone": "+2", "context": {"contact": {"wa_id": "3"}}}), "+2")
+		r = self.llamar("identify_contact", context={"contact": {"wa_id": TEL_CLIENTE[1:]}})[1]
+		self.assertEqual((r["role"], r["customer"]), ("customer", self.cliente))
+		# no phone anywhere: the endpoint answers no_autorizado (HTTP 200), before any routing call
+		with patch("enfa_marketplace.estimacion.calcular_ruta") as ruta:
+			self.assertEqual(self.llamar("cotizar_y_crear_viaje", input={"origen": "A", "destino": "B"}),
+			                 (200, {"error": "no_autorizado"}))
+			ruta.assert_not_called()
+
+	def test_telefono_solo_de_la_raiz(self):
+		# the agent's tool arguments cannot choose the caller
+		status, r = self.llamar("mis_vehiculos", TEL_DESCONOCIDO, input={"phone": TEL_T1})
+		self.assertEqual(r, {"error": "no_autorizado"})
+
+
+class TestIdentificar(BaseWhatsApp):
+	CLAVES = {"role", "customer", "supplier", "display_name", "open_bid_request", "open_viajes", "locale",
+	          "supplier_slug", "viajes_abiertos", "lead", "whatsapp_registered"}
+
+	def contacto(self, telefono, *links):
+		c = frappe.get_doc({"doctype": "Contact", "first_name": f"{PREFIJO} Contacto",
+		                    "phone_nos": [{"phone": telefono, "is_primary_mobile_no": 1}],
+		                    "links": [{"link_doctype": dt, "link_name": n} for dt, n in links]})
+		return c.insert(ignore_permissions=True)
+
+	def test_roles(self):
+		r = self.llamar("identify_contact", TEL_DESCONOCIDO)[1]
+		self.assertEqual(set(r), self.CLAVES)
+		self.assertEqual((r["role"], r["customer"], r["supplier"], r["open_viajes"]), ("unknown", None, None, []))
+		viaje = self.crear_viaje()
+		r = self.llamar("identify_contact", TEL_CLIENTE)[1]
+		self.assertEqual(set(r), self.CLAVES)
+		self.assertEqual((r["role"], r["customer"], r["supplier"]), ("customer", self.cliente, None))
+		self.assertTrue(any(v.startswith(viaje.name) for v in r["open_viajes"]))
+		self.assertTrue(r["locale"])
+		r = self.llamar("identify_contact", TEL_T1)[1]
+		self.assertEqual((r["role"], r["customer"], r["supplier"]), ("carrier", None, self.t1))
+		self.assertEqual(r["display_name"], frappe.db.get_value("Supplier", self.t1, "supplier_name"))
+		frappe.db.set_value("Customer", self.cliente, "custom_whatsapp", TEL_T1)
+		self.assertEqual(self.llamar("identify_contact", TEL_T1)[1]["role"], "both")
+
+	def test_variantes_de_numero(self):
+		# WhatsApp wa_id without the +, and Mexican numbers with or without the legacy 1
+		self.assertEqual(self.llamar("identify_contact", TEL_CLIENTE[1:])[1]["role"], "customer")
+		self.assertEqual(self.llamar("identify_contact", "+525511110001")[1]["role"], "customer")
+		self.assertEqual(self.llamar("identify_contact", "no es número")[1]["role"], "unknown")
+
+	def test_telefono_del_contacto(self):
+		# instructions-26121401: the Contact Phone identifies the caller even without custom_whatsapp
+		frappe.db.set_value("Customer", self.cliente, "custom_whatsapp", None)
+		frappe.db.set_value("Supplier", self.t1, "custom_whatsapp", None)
+		self.contacto("+52 551-111-0077", ("Customer", self.cliente))
+		for llega in ("525511110077", "+525511110077", "5215511110077", "+52 1 551 111 0077"):
+			r = self.llamar("identify_contact", llega)[1]
+			self.assertEqual((r["role"], r["customer"]), ("customer", self.cliente), llega)
+			self.assertEqual(r["display_name"], frappe.db.get_value("Customer", self.cliente, "customer_name"))
+		# stored without country code / with the legacy 1
+		self.contacto("(55) 1111-0099", ("Supplier", self.t1))
+		self.assertEqual(self.llamar("identify_contact", "5215511110099")[1]["supplier"], self.t1)
+		# the same Contact linked to both sides
+		self.contacto("5215511110088", ("Customer", self.cliente), ("Supplier", self.t1))
+		r = self.llamar("identify_contact", "525511110088")[1]
+		self.assertEqual((r["role"], r["customer"], r["supplier"]), ("both", self.cliente, self.t1))
+		# the other endpoints authorise the caller the same way
+		self.assertNotEqual(self.llamar("mis_vehiculos", "525511110099")[1].get("error"), "no_autorizado")
+		# disabled parties and unrelated numbers do not match
+		frappe.db.set_value("Customer", self.cliente, "disabled", 1)
+		self.assertEqual(self.llamar("identify_contact", "525511110077")[1]["role"], "unknown")
+		self.assertEqual(self.llamar("identify_contact", "525511110076")[1]["role"], "unknown")
+
+	def test_rogelio_test(self):
+		# the site's own data, when present (enfa-test): Contact mobile 528701686414 → Customer Rogelio Test
+		if not frappe.db.exists("Customer", {"name": "Rogelio Test", "disabled": 0}):
+			self.skipTest("Customer Rogelio Test not on this site")
+		r = self.llamar("identify_contact", "528701686414")[1]
+		self.assertEqual((r["role"], r["customer"]), ("customer", "Rogelio Test"))
+
+
+class TestCliente(BaseWhatsApp):
+	def cotizar(self, **kw):
+		cuerpo = {"origen": "Querétaro, Qro.", "destino": "Monterrey, N.L.", "tipo_de_unidad": self.unidad_con_costos(),
+		          "fecha": add_days(today(), 5), "peso_kg": 18000, "carga": "carga seca"}
+		cuerpo.update(kw)
+		return self.llamar("cotizar_y_crear_viaje", TEL_CLIENTE, input=cuerpo)
+
+	def test_cotizar_y_crear_viaje(self):
+		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=self.ruta(580)):
+			status, r = self.cotizar()
+		self.assertEqual(status, 200, r)
+		self.assertTrue(r["ok"] and r["es_estimado"] and r["precio_sugerido"] > 0)
+		viaje = frappe.get_doc("Viaje", r["viaje"])
+		self.assertEqual((viaje.cliente, viaje.status, viaje.company), (self.cliente, "Abierto", comisiones.company_plataforma()))
+		self.assertEqual((flt(viaje.peso_kg), flt(viaje.precio_estimado)), (18000, r["precio_sugerido"]))
+		self.assertTrue(viaje.fecha_limite_cotizacion)
+		cf = frappe.get_doc("Cotizacion Flete", viaje.cotizacion_flete)
+		self.assertEqual((cf.docstatus, cf.estado, cf.viaje), (1, "Aceptada", viaje.name))
+		self.assertEqual(flt(viaje.precio_cotizado), flt(cf.precio_sugerido))
+
+	def test_errores_de_cotizacion(self):
+		antes = frappe.db.count("Cotizacion Flete")
+		r = self.cotizar(tipo_de_unidad="Nave espacial")[1]
+		self.assertEqual((r["error"], r["campo"]), ("falta_campo", "tipo_de_unidad"))
+		self.assertIn(self.unidad_con_costos(), r["opciones"])
+		self.assertEqual(self.cotizar(destino="querétaro, qro. ")[1], {"error": "origen_igual_destino"})
+		self.assertEqual(self.cotizar(fecha=add_days(today(), -1))[1], {"error": "fecha_pasada"})
+		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=None):
+			self.assertEqual(self.cotizar()[1], {"error": "ruta_no_encontrada"})
+		# route errors log to Error Log; muted here so test runs leave no misleading "Timeout" entries
+		with patch("frappe.log_error"):
+			with patch("enfa_marketplace.estimacion.calcular_ruta", side_effect=requests.Timeout()):
+				self.assertEqual(self.cotizar(), (200, {"error": "ruta_demorada"}))
+			with patch("enfa_marketplace.estimacion.calcular_ruta", side_effect=requests.ConnectionError()):
+				self.assertEqual(self.cotizar(), (200, {"error": "ruta_demorada"}))
+			# the provider refused the key: a configuration error, not a delay
+			for codigo, error in ((403, "ruta_no_configurada"), (401, "ruta_no_configurada"), (500, "ruta_demorada")):
+				respuesta = requests.Response()
+				respuesta.status_code = codigo
+				fallo = requests.HTTPError(response=respuesta)
+				with patch("enfa_marketplace.estimacion.calcular_ruta", side_effect=fallo):
+					self.assertEqual(self.cotizar(), (200, {"error": error}), codigo)
+		self.assertEqual(self.llamar("cotizar_y_crear_viaje", TEL_T1, input={})[1], {"error": "no_autorizado"})
+		self.assertEqual(frappe.db.count("Cotizacion Flete"), antes)
+
+	def test_listar_sin_tarifa_ni_comision(self):
+		viaje = self.crear_viaje()
+		self.assertEqual(self.llamar("listar_cotizaciones", TEL_CLIENTE, viaje=viaje.name)[1], {"error": "sin_cotizaciones"})
+		self.ofertar(viaje.name, self.t1, self.v1, 21000)
+		self.ofertar(viaje.name, self.t2, self.v2, 19000)
+		frappe.db.set_value("Viaje", self.viaje_aceptado(tarifa=1)[0].name, "rating", 0.8)  # t1 rated 4 stars
+		status, r = self.llamar("listar_cotizaciones", TEL_CLIENTE, input={"viaje": viaje.name, "limite": 3})
+		self.assertEqual((status, r["total_cotizaciones"]), (200, 2))
+		self.assertEqual([c["precio_cliente"] for c in r["cotizaciones"]], [19000, 21000])
+		self.assertEqual(r["cotizaciones"][1]["calificacion"], 4.0)
+		texto = json.dumps(r)
+		self.assertNotIn("tarifa", texto)
+		self.assertNotIn("comision", texto)
+		self.assertNotIn("whatsapp", texto)
+		otro = self.crear_cliente(f"{PREFIJO} Otro Cliente")
+		frappe.db.set_value("Customer", otro, "custom_whatsapp", TEL_DESCONOCIDO)
+		self.assertEqual(self.llamar("listar_cotizaciones", TEL_DESCONOCIDO, viaje=viaje.name)[1], {"error": "viaje_no_encontrado"})
+
+	def test_aceptar_llama_aceptar_e_idempotente(self):
+		viaje = self.crear_viaje()
+		gana = self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		pierde = self.ofertar(viaje.name, self.t2, self.v2, 21000)
+		with patch.object(
+			type(gana), "aceptar", autospec=True, side_effect=type(gana).aceptar
+		) as aceptar:
+			status, r = self.llamar("aceptar_cotizacion", TEL_CLIENTE, input={"viaje": viaje.name, "cotizacion": gana.name})
+			self.assertEqual(aceptar.call_count, 1)
+		self.assertEqual((status, r["ok"], r["precio_cliente"]), (200, True, 20000))
+		doc = frappe.get_doc("Viaje", viaje.name)
+		self.assertEqual((doc.status, doc.cotizacion_aceptada), ("Asignado", gana.name))
+		self.assertTrue(doc.sales_order and doc.factura_comision)
+		self.assertTrue(self.llamar("aceptar_cotizacion", TEL_CLIENTE, cotizacion=gana.name)[1]["ok"])  # again
+		self.assertEqual(
+			self.llamar("aceptar_cotizacion", TEL_CLIENTE, cotizacion=pierde.name)[1],
+			{"error": "viaje_no_adjudicable", "status": "Asignado"},
+		)
+		self.assertNotIn("tarifa", json.dumps(r))
+
+	def test_aceptar_de_otro_cliente(self):
+		viaje = self.crear_viaje()
+		cot = self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		otro = self.crear_cliente(f"{PREFIJO} Otro Cliente")
+		frappe.db.set_value("Customer", otro, "custom_whatsapp", TEL_DESCONOCIDO)
+		self.assertEqual(self.llamar("aceptar_cotizacion", TEL_DESCONOCIDO, cotizacion=cot.name)[1], {"error": "viaje_no_encontrado"})
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "Abierto")
+
+	def test_estado_viaje(self):
+		viaje = self.crear_viaje()
+		r = self.llamar("estado_viaje", TEL_CLIENTE, viaje=viaje.name)[1]
+		self.assertEqual((r["puede_ver"], r["status"], r["cotizaciones_cerradas"]), (True, "Abierto", False))
+		self.assertEqual(self.llamar("estado_viaje", TEL_T1, viaje=viaje.name)[1], {"puede_ver": False})
+		self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		self.assertTrue(self.llamar("estado_viaje", TEL_T1, viaje=viaje.name)[1]["puede_ver"])
+		self.assertEqual(self.llamar("estado_viaje", TEL_DESCONOCIDO, viaje=viaje.name)[1], {"puede_ver": False})
+		self.assertEqual(self.llamar("estado_viaje", TEL_CLIENTE, viaje="VIA-NO-EXISTE")[1], {"puede_ver": False})
+
+
+class TestTransportista(BaseWhatsApp):
+	def test_registrar_neto_y_actualizar(self):
+		viaje = self.crear_viaje()
+		status, r = self.llamar("registrar_cotizacion", TEL_T1, input={"viaje": viaje.name, "tarifa": 23200,
+		                                                               "vehiculo": self.v1, "tarifa_incluye_iva": True})
+		self.assertEqual(status, 200, r)
+		self.assertEqual((r["tarifa"], r["actualizada"], r["modelo"]), (20000, False, "Marketplace"))
+		# display off (sandbox MVP): the fee is still computed on the bid but never sent to the carrier
+		self.assertNotIn("comision_estimada", r)
+		self.assertTrue(flt(frappe.db.get_value("Cotizacion Transportista", r["cotizacion"], "comision_estimada")) > 0)
+		self.mostrar_comision()
+		r2 = self.llamar("registrar_cotizacion", TEL_T1, input={"viaje": viaje.name, "tarifa": 19500, "vehiculo": self.v1})[1]
+		self.assertEqual((r2["cotizacion"], r2["tarifa"], r2["actualizada"]), (r["cotizacion"], 19500, True))
+		self.assertTrue(r2["comision_estimada"] > 0)
+		self.assertEqual(frappe.db.count("Cotizacion Transportista", {"viaje": viaje.name}), 1)
+
+	def test_registrar_errores(self):
+		viaje = self.crear_viaje()
+		cuerpo = {"viaje": viaje.name, "tarifa": 20000, "vehiculo": self.v2}
+		self.assertEqual(self.llamar("registrar_cotizacion", TEL_T1, input=cuerpo)[1], {"error": "vehiculo_ajeno"})
+		self.assertEqual(self.llamar("registrar_cotizacion", TEL_T1, input={**cuerpo, "vehiculo": self.v1, "tarifa": 0})[1],
+		                 {"error": "tarifa_invalida"})
+		self.assertEqual(self.llamar("registrar_cotizacion", TEL_T1, input={"tarifa": 1})[1],
+		                 {"error": "falta_campo", "campo": "viaje"})
+		frappe.db.set_value("Viaje", viaje.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), hours=-1))
+		self.assertEqual(self.llamar("registrar_cotizacion", TEL_T1, input={**cuerpo, "vehiculo": self.v1})[1]["error"],
+		                 "cotizaciones_cerradas")
+		asignado = self.viaje_aceptado()[0]
+		self.assertEqual(
+			self.llamar("registrar_cotizacion", TEL_T2, input={"viaje": asignado.name, "tarifa": 1, "vehiculo": self.v2})[1],
+			{"error": "viaje_no_abierto", "status": "Asignado"},
+		)
+		self.assertEqual(self.llamar("registrar_cotizacion", TEL_CLIENTE, input=cuerpo)[1], {"error": "no_autorizado"})
+
+	def test_reseller_sin_comision(self):
+		self.mostrar_comision()  # even when fees are shown, a Reseller trip has none
+		frappe.db.set_value("Company", self.company, "custom_modelo_negocio", comisiones.MODELO_RESELLER)
+		viaje = self.crear_viaje()
+		r = self.llamar("registrar_cotizacion", TEL_T1, input={"viaje": viaje.name, "tarifa": 20000, "vehiculo": self.v1})[1]
+		self.assertEqual(r["modelo"], "Reseller")
+		self.assertNotIn("comision_estimada", r)
+
+	def test_datos_carga_solo_ganador(self):
+		viaje, gana, pierde = self.viaje_aceptado()
+		status, r = self.llamar("datos_carga", TEL_T1, viaje=viaje.name, cotizacion=gana.name)
+		self.assertEqual((status, r["existe"]), (200, False))
+		self.assertIn(viaje.origen, r["mensaje"])
+		self.assertIn(viaje.name, r["mensaje"])
+		self.assertEqual(self.llamar("datos_carga", TEL_T2, viaje=viaje.name)[1], {"error": "no_autorizado"})
+		self.assertEqual(self.llamar("datos_carga", TEL_T1, viaje=viaje.name, cotizacion=pierde.name)[1], {"error": "no_autorizado"})
+
+	def test_mis_vehiculos(self):
+		r = self.llamar("mis_vehiculos", TEL_T1)[1]
+		self.assertEqual([v["value"] for v in r["vehiculos"]], [self.v1])
+		frappe.db.set_value("Vehicle", self.v2, "custom_transportista", self.t1)
+		self.assertEqual(self.llamar("mis_vehiculos", TEL_T2)[1], {"error": "sin_vehiculos"})
+
+	def test_baja_y_alta(self):
+		viaje = self.crear_viaje()
+		r = self.llamar("baja_notificaciones", TEL_T1, input={"motivo": "ya no cubro esa ruta"})[1]
+		self.assertEqual((r["supplier"], r["whatsapp_opt_out"]), (self.t1, True))
+		self.assertNotIn(self.t1, [d.name for d in whatsapp.destinatarios_nueva_carga(viaje)])
+		self.assertEqual(self.llamar("baja_notificaciones", TEL_T1, input={"supplier": self.t2})[1], {"error": "no_autorizado"})
+		self.assertFalse(self.llamar("baja_notificaciones", TEL_T1, input={"reactivar": True})[1]["whatsapp_opt_out"])
+		self.assertIn(self.t1, [d.name for d in whatsapp.destinatarios_nueva_carga(viaje)])
+
+
+class TestEmpresasExistentes(BaseWhatsApp):
+	def test_patch_mueve_empresas_no_plataforma_a_reseller(self):
+		from enfa_marketplace.patches.v1_2 import empresas_existentes_reseller
+
+		abierto = self.crear_viaje()
+		aceptado = self.viaje_aceptado()[0]
+		# treat the test site's only Company as an existing non-platform Company
+		with patch.object(comisiones, "company_plataforma", return_value="_Test Sin Plataforma"):
+			empresas_existentes_reseller.execute()
+		self.assertEqual(comisiones.modelo_negocio(self.company), comisiones.MODELO_RESELLER)
+		self.assertEqual(frappe.db.get_value("Viaje", abierto.name, "tier"), comisiones.TIER_RESELLER)
+		self.assertEqual(frappe.db.get_value("Viaje", aceptado.name, "tier"), comisiones.TIER_MARKETPLACE)
+
+	def test_patch_respeta_plataforma(self):
+		from enfa_marketplace.patches.v1_2 import empresas_existentes_reseller
+
+		empresas_existentes_reseller.execute()
+		self.assertEqual(comisiones.modelo_negocio(comisiones.company_plataforma()), comisiones.MODELO_MARKETPLACE)
+
+
+class TestCanalCarrierFolio(BaseWhatsApp):
+	"""instructions-26121708: viajes_abiertos_transportista, registrar_lead_folio, identify_contact additions."""
+
+	def folio(self, folio="KOR-ZZT2V8", slug="zz-slug-folio", origen="Widget"):
+		from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.test_cotizacion_flete import _doc
+
+		cf = _doc(cliente=self.cliente, origen="Saltillo, Coah.", destino="Monterrey, NL", tipo_de_unidad=self.unidad,
+		          tarifas_manuales=1)
+		cf.update({"custom_folio_publico": folio, "custom_transportista_slug": slug, "custom_origen_publico": origen})
+		return cf.insert()
+
+	def test_viajes_abiertos(self):
+		abierto, cerrado, asignado = self.crear_viaje(), self.crear_viaje(), self.crear_viaje(destino="Torreón, Coah.")
+		frappe.db.set_value("Viaje", cerrado.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), hours=-1))
+		frappe.db.set_value("Viaje", asignado.name, "status", "Asignado")
+		self.ofertar(abierto.name, self.t1, self.v1, 20000)
+		status, r = self.llamar("viajes_abiertos_transportista", TEL_T1, input={"limite": 50})
+		self.assertEqual(status, 200, r)
+		por_nombre = {v["name"]: v for v in r["viajes"]}
+		self.assertIn(abierto.name, por_nombre)
+		self.assertNotIn(cerrado.name, por_nombre)
+		self.assertNotIn(asignado.name, por_nombre)
+		v = por_nombre[abierto.name]
+		self.assertEqual(set(v), {"name", "origen", "destino", "tipo_de_unidad", "fecha", "fecha_limite_cotizacion",
+		                          "status", "distancia_km", "carga", "ya_cotizado"})
+		self.assertEqual((v["status"], v["ya_cotizado"]), ("Abierto", True))
+		self.assertRegex(v["fecha"], r"^\d{2}/\d{2}/\d{4}$")
+		otro = self.llamar("viajes_abiertos_transportista", TEL_T2, input={"limite": 50})[1]
+		self.assertFalse({x["name"]: x for x in otro["viajes"]}[abierto.name]["ya_cotizado"])
+		vacio = self.llamar("viajes_abiertos_transportista", TEL_T1, input={"tipo_de_unidad": "No Existe ZZ"})[1]
+		self.assertEqual(vacio, {"viajes": []})
+		self.assertEqual(self.llamar("viajes_abiertos_transportista", TEL_DESCONOCIDO)[1], {"error": "no_autorizado"})
+
+	def test_lead_desde_folio(self):
+		cf = self.folio()
+		tel = "+5215511110093"
+		status, r = self.llamar("registrar_lead_folio", tel, input={"folio": "kor-zzt2v8",
+		                                                             "custom_transportista_slug": "intento-ajeno",
+		                                                             "custom_origen_widget": "Portal"})
+		self.assertEqual(status, 200, r)
+		self.assertEqual((r["ok"], r["created"], r["cotizacion"], r["folio"]), (True, True, cf.name, "KOR-ZZT2V8"))
+		lead = frappe.get_doc("Lead", r["lead"])
+		self.assertEqual((lead.mobile_no, lead.custom_folio_cotizacion, lead.custom_transportista_slug, lead.custom_origen_widget),
+		                 (tel, "KOR-ZZT2V8", "zz-slug-folio", "Widget"))  # from the quote, never from the caller
+		self.assertTrue(lead.lead_name.startswith("Prospecto"))
+
+		# same subscriber, other format (without the legacy 1, digits only): attached, name filled in
+		otro = self.folio(folio="KOR-ZZT3W9", slug=None, origen="Portal")
+		r2 = self.llamar("registrar_lead_folio", "525511110093", input={"folio": "KOR-ZZT3W9", "nombre": "Ana ZZ"})[1]
+		self.assertEqual((r2["lead"], r2["created"], r2["cotizacion"]), (r["lead"], False, otro.name))
+		lead.reload()
+		self.assertEqual((lead.custom_folio_cotizacion, lead.custom_transportista_slug, lead.lead_name),
+		                 ("KOR-ZZT3W9", None, "Ana ZZ"))
+		self.assertEqual(frappe.db.count("Lead", {"mobile_no": tel}), 1)
+
+	def test_lead_folio_errores(self):
+		self.assertEqual(self.llamar("registrar_lead_folio", TEL_DESCONOCIDO, input={"folio": "KOR-NOEXIS"})[1],
+		                 {"error": "folio_no_encontrado", "folio": "KOR-NOEXIS"})
+		self.assertEqual(self.llamar("registrar_lead_folio", TEL_DESCONOCIDO, input={"folio": "x' or 1=1"})[1]["error"],
+		                 "folio_no_encontrado")
+		self.assertEqual(self.llamar("registrar_lead_folio", TEL_DESCONOCIDO)[1], {"error": "falta_campo", "campo": "folio"})
+		self.folio()
+		self.assertEqual(self.llamar("registrar_lead_folio", None, input={"folio": "KOR-ZZT2V8"})[1],
+		                 {"error": "falta_campo", "campo": "phone"})
+
+	def test_identify_carrier_slug_y_viajes(self):
+		frappe.db.set_value("Supplier", self.t1, "custom_slug", "zz-t1-slug")
+		viaje = self.crear_viaje()
+		# soonest deadline sorts first, so it is inside identify's first 10 whatever else is open on the site
+		frappe.db.set_value("Viaje", viaje.name, "fecha_limite_cotizacion", add_to_date(now_datetime(), minutes=5))
+		r = self.llamar("identify_contact", TEL_T1)[1]
+		self.assertEqual((r["role"], r["supplier_slug"], r["open_viajes"]), ("carrier", "zz-t1-slug", []))
+		self.assertIn(viaje.name, [v["name"] for v in r["viajes_abiertos"]])
+		c = self.llamar("identify_contact", TEL_CLIENTE)[1]
+		self.assertEqual((c["supplier_slug"], c["viajes_abiertos"]), (None, []))
+		self.assertTrue(any(viaje.name in t for t in c["open_viajes"]))  # unchanged: the customer's strings
+
+
+class TestLeadWhatsApp(BaseWhatsApp):
+	"""instructions-26121709: registrar_lead_whatsapp for unknown numbers, identify_contact lead keys."""
+
+	TEL = "+5215511110091"
+	folio = TestCanalCarrierFolio.folio
+
+	def registrar(self, telefono=TEL, **entrada):
+		return self.llamar("registrar_lead_whatsapp", telefono, input=entrada)
+
+	def test_crea_y_es_idempotente(self):
+		r = self.llamar("identify_contact", self.TEL)[1]
+		self.assertEqual((r["role"], r["lead"], r["whatsapp_registered"]), ("unknown", None, False))
+		status, r = self.registrar()
+		self.assertEqual(status, 200, r)
+		self.assertEqual((r["ok"], r["created"], r["updated"], r["folio"], r["cotizacion"], r["origen_widget"],
+		                  r["transportista_slug"], r["lead_name"]),
+		                 (True, True, False, None, None, "WhatsApp", None, "WhatsApp 0091"))
+		lead = frappe.get_doc("Lead", r["lead"])
+		self.assertEqual((lead.mobile_no, lead.phone, lead.whatsapp_no, lead.custom_origen_widget, lead.status),
+		                 (self.TEL, self.TEL, self.TEL, "WhatsApp", "Open"))
+		self.assertTrue(lead.company)
+		contacto = frappe.get_doc("Contact", r["contact"])
+		self.assertIn(("Lead", lead.name), [(l.link_doctype, l.link_name) for l in contacto.links])
+		self.assertIn(self.TEL, [p.phone for p in contacto.phone_nos if p.is_primary_mobile_no])
+		# same subscriber in other formats: the same Lead, nothing changes
+		for llega in (self.TEL, self.TEL[1:], "+525511110091"):
+			r2 = self.llamar("registrar_lead_whatsapp", llega)[1]
+			self.assertEqual((r2["lead"], r2["created"], r2["updated"]), (lead.name, False, False), llega)
+		self.assertEqual(frappe.db.count("Lead", {"mobile_no": self.TEL}), 1)
+		r = self.llamar("identify_contact", "525511110091")[1]
+		self.assertEqual((r["role"], r["customer"], r["lead"], r["whatsapp_registered"]), ("unknown", None, lead.name, True))
+
+	def test_nombre_reemplaza_solo_el_automatico(self):
+		lead = self.registrar(nombre="12")[1]["lead"]  # not a name: the made-up one is used
+		self.assertEqual(frappe.db.get_value("Lead", lead, "lead_name"), "WhatsApp 0091")
+		r = self.registrar(nombre="  Guadalupe   Hernández ")[1]
+		self.assertEqual((r["lead"], r["created"], r["updated"], r["lead_name"]), (lead, False, True, "Guadalupe Hernández"))
+		self.assertEqual(frappe.db.get_value("Contact", r["contact"], "first_name"), "Guadalupe Hernández")
+		r = self.registrar(nombre="Otra Persona")[1]
+		self.assertEqual((r["updated"], r["lead_name"]), (False, "Guadalupe Hernández"))  # a real name is never overwritten
+
+	def test_folio_slug_y_mensaje(self):
+		frappe.db.set_value("Supplier", self.t1, {"custom_slug": "zz-t1-slug", "custom_public_enabled": 1})
+		cf = self.folio(folio="KOR-ZZW4X5", slug=None)
+		r = self.registrar(folio="kor-zzw4x5", transportista_slug="ZZ-T1-SLUG", origen="Inventado", mensaje="Hola <b>Kapso</b>")[1]
+		self.assertEqual((r["created"], r["folio"], r["folio_error"], r["cotizacion"], r["transportista_slug"], r["origen_widget"]),
+		                 (True, "KOR-ZZW4X5", None, cf.name, "zz-t1-slug", "WhatsApp"))
+		lead = frappe.get_doc("Lead", r["lead"])
+		self.assertEqual((lead.custom_folio_cotizacion, lead.custom_transportista_slug), ("KOR-ZZW4X5", "zz-t1-slug"))
+		comentario = frappe.db.get_value("Comment", {"reference_doctype": "Lead", "reference_name": lead.name,
+		                                             "comment_type": "Comment"}, "content")
+		self.assertIn("Hola &lt;b&gt;Kapso&lt;/b&gt;", comentario)
+		# filled fields are kept; an unknown folio does not fail
+		otro = self.folio(folio="KOR-ZZW5X6", slug="otro-slug")
+		r = self.registrar(folio="KOR-ZZW5X6")[1]
+		self.assertEqual((r["created"], r["updated"], r["cotizacion"]), (False, False, otro.name))
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, "custom_folio_cotizacion"), "KOR-ZZW4X5")
+		r = self.registrar(folio="KOR-NOEXIS")[1]
+		self.assertEqual((r["ok"], r["folio"], r["folio_error"], r["cotizacion"]), (True, None, "folio_no_encontrado", None))
+
+	def test_slug_del_folio_y_desconocido(self):
+		cf = self.folio(folio="KOR-ZZW6X7", slug="zz-slug-folio")
+		r = self.registrar(folio="KOR-ZZW6X7", transportista_slug="no-existe-zz")[1]
+		self.assertEqual((r["cotizacion"], r["transportista_slug"]), (cf.name, "zz-slug-folio"))
+
+	def test_lead_del_formulario_sin_telefono(self):
+		self.folio(folio="KOR-ZZW7X8")
+		previo = frappe.get_doc({"doctype": "Lead", "first_name": "Prospecto KOR-ZZW7X8", "email_id": "zz.w7x8@example.com",
+		                         "custom_folio_cotizacion": "KOR-ZZW7X8", "custom_origen_widget": "Portal"}).insert()
+		ajeno = frappe.get_doc({"doctype": "Lead", "first_name": "Ajeno ZZ", "mobile_no": "+5215511110089",
+		                        "custom_folio_cotizacion": "KOR-ZZW7X8"}).insert()
+		r = self.registrar(folio="KOR-ZZW7X8", nombre="Ana Prospecto")[1]
+		self.assertEqual((r["lead"], r["created"], r["updated"], r["lead_name"], r["origen_widget"]),
+		                 (previo.name, False, True, "Ana Prospecto", "Portal"))
+		self.assertEqual(frappe.db.get_value("Lead", previo.name, "mobile_no"), self.TEL)
+		self.assertNotEqual(r["lead"], ajeno.name)
+		# the Lead already has another phone: a second number with the same folio gets its own Lead
+		r = self.registrar(telefono="+5215511110088", folio="KOR-ZZW7X8")[1]
+		self.assertTrue(r["created"])
+
+	def test_existente_por_contacto(self):
+		lead = frappe.get_doc({"doctype": "Lead", "first_name": "Por Contacto ZZ", "email_id": "zz.contacto@example.com"}).insert()
+		frappe.get_doc({"doctype": "Contact", "first_name": "Por Contacto ZZ",
+		                "phone_nos": [{"phone": "55 1111 0091", "is_primary_mobile_no": 1}],
+		                "links": [{"link_doctype": "Lead", "link_name": lead.name}]}).insert(ignore_permissions=True)
+		self.assertEqual(self.llamar("identify_contact", self.TEL)[1]["lead"], lead.name)
+		r = self.registrar()[1]
+		self.assertEqual((r["lead"], r["created"], r["updated"]), (lead.name, False, True))  # mobile_no filled in
+
+	def test_errores_y_partes_existentes(self):
+		self.assertEqual(self.llamar("registrar_lead_whatsapp", None)[1], {"error": "falta_campo", "campo": "phone"})
+		self.assertEqual(self.registrar(telefono="12345")[1], {"error": "falta_campo", "campo": "phone"})
+		with patch("enfa_marketplace.api.whatsapp.lead_de", side_effect=RuntimeError("falla")), patch("frappe.log_error") as log:
+			antes = frappe.db.count("Lead")
+			self.assertEqual(self.registrar(nombre="Nadie ZZ")[1], {"error": "no_procesado"})
+			self.assertEqual(frappe.db.count("Lead"), antes)
+		log.assert_called_once()  # mocked: a real Error Log is written outside the test's rollback
+		self.assertEqual(self.llamar("registrar_lead_whatsapp", self.TEL, usuario="Guest")[0], 403)
+		c = self.llamar("identify_contact", TEL_CLIENTE)[1]
+		self.assertEqual((c["role"], c["customer"], c["whatsapp_registered"]), ("customer", self.cliente, True))
+		t = self.llamar("identify_contact", TEL_T1)[1]
+		self.assertEqual((t["role"], t["supplier"], t["whatsapp_registered"]), ("carrier", self.t1, True))
+
+	def test_actualizar_datos(self):
+		# instructions-26121710: "Quiero darte mis datos" overwrites a real name and sets the email
+		lead = self.registrar(nombre="Guadalupe Hernández")[1]["lead"]
+		r = self.llamar("actualizar_lead_whatsapp", self.TEL[1:], input={"nombre": "Lupita Hernández", "email": "ZZ.Lupita@Example.com"})[1]
+		self.assertEqual((r["ok"], r["lead"], r["created"], r["updated"], r["lead_name"], r["email_id"]),
+		                 (True, lead, False, True, "Lupita Hernández", "zz.lupita@example.com"))
+		contacto = frappe.get_doc("Contact", r["contact"])
+		self.assertEqual(contacto.first_name, "Lupita Hernández")
+		self.assertIn("zz.lupita@example.com", [e.email_id for e in contacto.email_ids if e.is_primary])
+		again = self.llamar("actualizar_lead_whatsapp", self.TEL, input={"email_id": "zz.lupita@example.com"})[1]
+		self.assertEqual((again["updated"], again["created"]), (False, False))
+		g = self.llamar("get_lead_por_telefono", "+525511110091")[1]
+		self.assertEqual(g, {"lead": {"name": lead, "lead_name": "Lupita Hernández", "email_id": "zz.lupita@example.com",
+		                              "custom_folio_cotizacion": None, "custom_origen_widget": "WhatsApp",
+		                              "custom_transportista_slug": None}})
+		self.assertEqual(self.llamar("get_lead_por_telefono", "+5215511110087")[1], {"lead": None})
+
+	def test_actualizar_crea_y_errores(self):
+		r = self.llamar("actualizar_lead_whatsapp", self.TEL, input={"nombre": "Nuevo Prospecto"})[1]
+		self.assertEqual((r["created"], r["lead_name"]), (True, "Nuevo Prospecto"))
+		frappe.get_doc({"doctype": "Lead", "first_name": "Otro ZZ", "email_id": "zz.ocupado@example.com"}).insert()
+		for entrada, error in (({}, {"error": "falta_campo", "campo": "nombre"}),
+		                       ({"nombre": "123"}, {"error": "nombre_invalido"}),
+		                       ({"email": "no-es-correo"}, {"error": "email_invalido"}),
+		                       ({"email": "zz.ocupado@example.com", "nombre": "Cambio ZZ"}, {"error": "email_en_uso"})):
+			self.assertEqual(self.llamar("actualizar_lead_whatsapp", self.TEL, input=entrada)[1], error, entrada)
+		self.assertEqual(frappe.db.get_value("Lead", r["lead"], "lead_name"), "Nuevo Prospecto")  # rolled back
+		self.assertEqual(self.llamar("actualizar_lead_whatsapp", None, input={"nombre": "Ana ZZ"})[1],
+		                 {"error": "falta_campo", "campo": "phone"})
+		self.assertEqual(self.llamar("get_lead_por_telefono", self.TEL, usuario="Guest")[0], 403)
+
+
+class TestCrmWhatsApp(BaseWhatsApp):
+	"""instructions-26121711: Lead → Opportunity (Quotation / Cotizar) → Customer → Viaje → Cotizacion Transportista."""
+
+	TEL = "+5215511110086"
+
+	def lead(self, nombre="Guadalupe ZZ"):
+		return self.llamar("registrar_lead_whatsapp", self.TEL, input={"nombre": nombre})[1]["lead"]
+
+	def test_lead_a_oportunidad(self):
+		self.assertEqual(self.llamar("convertir_lead_a_oportunidad", self.TEL)[1], {"error": "lead_no_encontrado"})
+		lead = self.lead()
+		status, r = self.llamar("convertir_lead_a_oportunidad", self.TEL)
+		self.assertEqual(status, 200, r)
+		self.assertEqual((r["ok"], r["lead"], r["created"], r["status"], r["sales_stage"], r["customer"]),
+		                 (True, lead, True, "Quotation", whatsapp.ETAPA_COTIZAR, None))
+		op = frappe.get_doc("Opportunity", r["opportunity"])
+		self.assertEqual((op.opportunity_from, op.party_name, op.contact_mobile), ("Lead", lead, self.TEL))
+		self.assertTrue(op.company)
+		again = self.llamar("convertir_lead_a_oportunidad", "525511110086")[1]
+		self.assertEqual((again["opportunity"], again["created"]), (op.name, False))
+		self.assertEqual(frappe.db.count("Opportunity", {"party_name": lead}), 1)
+
+	def test_oportunidad_a_customer(self):
+		lead = self.lead()
+		self.assertEqual(self.llamar("identify_contact", self.TEL)[1]["role"], "unknown")
+		status, r = self.llamar("oportunidad_a_customer", self.TEL)
+		self.assertEqual(status, 200, r)
+		self.assertEqual((r["ok"], r["created"], r["lead"]), (True, True, lead))
+		cliente = frappe.get_doc("Customer", r["customer"])
+		self.assertEqual((cliente.customer_name, cliente.lead_name, cliente.opportunity_name, cliente.custom_whatsapp),
+		                 ("Guadalupe ZZ", lead, r["opportunity"], self.TEL))
+		self.assertTrue(cliente.customer_group and cliente.territory)
+		self.assertEqual(frappe.db.get_value("Lead", lead, "status"), "Converted")
+		i = self.llamar("identify_contact", self.TEL[1:])[1]
+		self.assertEqual((i["role"], i["customer"], i["display_name"], i["lead"]), ("customer", cliente.name, "Guadalupe ZZ", lead))
+		# identity also through the Lead's Contact, now linked to the Customer
+		frappe.db.set_value("Customer", cliente.name, "custom_whatsapp", None)
+		self.assertEqual(self.llamar("identify_contact", self.TEL)[1]["customer"], cliente.name)
+		again = self.llamar("oportunidad_a_customer", self.TEL)[1]
+		self.assertEqual((again["customer"], again["created"], again["opportunity"]), (cliente.name, False, r["opportunity"]))
+		self.assertEqual(frappe.db.count("Customer", {"lead_name": lead}), 1)
+
+	def test_oportunidad_ajena_y_errores(self):
+		self.assertEqual(self.llamar("oportunidad_a_customer", self.TEL)[1], {"error": "lead_no_encontrado"})
+		self.assertEqual(self.llamar("oportunidad_a_customer", None)[1], {"error": "falta_campo", "campo": "phone"})
+		self.llamar("registrar_lead_whatsapp", "+5215511110085", input={"nombre": "Otro ZZ"})
+		ajena = self.llamar("convertir_lead_a_oportunidad", "+5215511110085")[1]["opportunity"]
+		self.lead()
+		self.assertEqual(self.llamar("oportunidad_a_customer", self.TEL, input={"opportunity": ajena})[1],
+		                 {"error": "oportunidad_no_encontrada"})
+		self.assertFalse(frappe.db.exists("Customer", {"customer_name": "Guadalupe ZZ"}))
+		# an existing customer gets its Customer back
+		r = self.llamar("oportunidad_a_customer", TEL_CLIENTE)[1]
+		self.assertEqual((r["customer"], r["created"]), (self.cliente, False))
+
+	def test_cotizar_desde_lead(self):
+		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=self.ruta(580)):
+			self.assertEqual(self.llamar("cotizar_y_crear_viaje", self.TEL, input={"origen": "A", "destino": "B"})[1],
+			                 {"error": "no_autorizado"})  # no Lead: still unknown
+			lead = self.lead()
+			cuerpo = {"origen": "Querétaro, Qro.", "destino": "Monterrey, N.L.", "tipo_de_unidad": self.unidad_con_costos(),
+			          "fecha": add_days(today(), 5)}
+			fallo = self.llamar("cotizar_y_crear_viaje", self.TEL, input={**cuerpo, "destino": "querétaro, qro."})[1]
+			self.assertEqual(fallo, {"error": "origen_igual_destino"})
+			self.assertFalse(frappe.db.exists("Customer", {"lead_name": lead}))  # rolled back with the quote
+			status, r = self.llamar("cotizar_y_crear_viaje", self.TEL, input=cuerpo)
+		self.assertEqual(status, 200, r)
+		self.assertTrue(r["ok"] and r["customer_created"])
+		viaje = frappe.get_doc("Viaje", r["viaje"])
+		self.assertEqual((viaje.cliente, viaje.status), (r["customer"], "Abierto"))
+		self.assertEqual(frappe.db.get_value("Customer", r["customer"], "lead_name"), lead)
+		op = frappe.db.get_value("Customer", r["customer"], "opportunity_name")
+		self.assertTrue(frappe.db.exists("Comment", {"reference_doctype": "Opportunity", "reference_name": op,
+		                                             "content": ["like", f"%{viaje.name}%"]}))
+		# carriers bid on it as on any open trip
+		ct = self.ofertar(viaje.name, self.t1, self.v1, 20000)
+		self.assertEqual(ct.viaje, viaje.name)
+		ct.aceptar()
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "Asignado")
+		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=self.ruta(580)):
+			r2 = self.llamar("cotizar_y_crear_viaje", self.TEL, input=cuerpo)[1]
+		self.assertEqual((r2["customer"], r2["customer_created"]), (r["customer"], False))

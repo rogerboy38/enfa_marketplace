@@ -9,6 +9,7 @@ readme = "README.md"
 dynamic = ["version"]
 dependencies = [
     # "frappe~=16.0.0" # Installed and managed by bench.
+    "dnspython>=2.6,<3",  # widget email MX check (api.public.dominio_recibe_correo)
 ]
 
 [build-system]

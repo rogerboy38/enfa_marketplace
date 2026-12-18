@@ -1,0 +1,1307 @@
+"""WhatsApp (Kapso) channel on the Frappe side (Spec v6 12): identity, the 9 endpoints of 12.1 and the carrier fan-out.
+
+Identity (instructions-26121401): the Customer / Supplier linked to a Contact whose Contact Phone matches the caller,
+digits only on both sides (+, spaces, dashes, dots and parentheses dropped). custom_whatsapp on Customer / Supplier,
+when the field is installed, is the fallback. The caller's phone is read only
+from the request root (`phone`, set by Kapso from the WhatsApp context), never from the agent's tool arguments
+(`input`), so a model cannot act for another number.
+
+Auth (K3): every endpoint needs a logged-in API user with the role ROL_BOT (header
+`Authorization: token <api_key>:<api_secret>` of a dedicated user, which has no other role and no DocType
+permission), plus, when ENFA Settings.whatsapp_secreto_firma is set, an HMAC-SHA256 signature of the body
+(X-ENFA-Timestamp, X-ENFA-Signature). Endpoints act on the caller's own records only, with ignore_permissions.
+
+Responses are plain JSON bodies (no Frappe "message" wrapper), as the Kapso workflows read them. Business errors
+are HTTP 200 with {"error": "<code>", ...}; auth failures are HTTP 403.
+
+Fan-out: on_viaje_abierto (Viaje on_update) queues fanout_nueva_carga on the transition into Abierto. The messages
+(template enfa_nueva_carga, parameters from parametros_nueva_carga) are sent by the sender registered with the
+`enfa_whatsapp_sender` hook; until one is registered the fan-out only logs its recipients.
+"""
+
+import hashlib
+import hmac
+import json
+import re
+import time
+
+import frappe
+import requests
+from frappe import _
+from frappe.utils import cint, flt, get_datetime, getdate, now_datetime, sbool, today
+from werkzeug.wrappers import Response
+
+from enfa_marketplace import comisiones
+
+E164 = re.compile(r"^\+[1-9]\d{7,14}$")
+ROL_BOT = "ENFA WhatsApp Bot"
+VENTANA_FIRMA_SEG = 300
+ESTADOS_CARGA = ("Asignado", "En Transito")
+ETAPA_COTIZAR = "Cotizar"  # Sales Stage of a WhatsApp lead's Opportunity (patch v1_2.etapa_venta_cotizar)
+
+
+class ErrorCanal(Exception):
+	"""A business error returned to the workflow as {"error": codigo, **datos} (HTTP 200)."""
+
+	def __init__(self, codigo, **datos):
+		super().__init__(codigo)
+		self.datos = {"error": codigo, **datos}
+
+
+# phone numbers
+
+
+def normalizar_whatsapp(numero):
+	"""Drop spaces, dashes, dots and parentheses; keep the leading +. Never guesses a missing country code."""
+	return re.sub(r"[\s\-().]", "", numero or "") or None
+
+
+def validar_whatsapp(doc, method=None):
+	"""Customer / Supplier validate: custom_whatsapp must be E.164 with the + (unique per DocType)."""
+	numero = normalizar_whatsapp(doc.get("custom_whatsapp"))
+	if numero and not E164.match(numero):
+		frappe.throw(
+			_("WhatsApp {0} no es válido: use formato E.164 con +, por ejemplo +5215512345678.").format(
+				doc.get("custom_whatsapp")
+			)
+		)
+	doc.custom_whatsapp = numero
+
+
+def variantes_telefono(telefono):
+	"""Stored forms that match an incoming number. WhatsApp sends wa_id digits without the +; Mexican mobiles may
+	arrive with or without the legacy 1 after +52 (+521XXXXXXXXXX / +52XXXXXXXXXX), both the same subscriber."""
+	numero = normalizar_whatsapp(str(telefono or ""))
+	if not numero:
+		return []
+	if not numero.startswith("+") and numero.isdigit():
+		numero = "+" + numero
+	if not E164.match(numero):
+		return []
+	variantes = [numero]
+	if re.fullmatch(r"\+521\d{10}", numero):
+		variantes.append("+52" + numero[4:])
+	elif re.fullmatch(r"\+52\d{10}", numero):
+		variantes.append("+521" + numero[3:])
+	return variantes
+
+
+def variantes_digitos(telefono):
+	"""Digit-only forms of an incoming number, matched against digit-only Contact Phones: as sent, and for Mexico
+	with or without the legacy 1 after 52 and the bare 10-digit national number (stored without country code)."""
+	digitos = re.sub(r"\D", "", str(telefono or ""))
+	if len(digitos) < 10 or len(digitos) > 15:
+		return []
+	variantes = {digitos}
+	if re.fullmatch(r"521\d{10}", digitos):
+		variantes |= {"52" + digitos[3:], digitos[3:]}
+	elif re.fullmatch(r"52\d{10}", digitos):
+		variantes |= {"521" + digitos[2:], digitos[2:]}
+	elif len(digitos) == 10:
+		variantes |= {"52" + digitos, "521" + digitos}
+	return sorted(variantes)
+
+
+def _sql_digitos(columna):
+	"""A stored phone with +, spaces, dashes, dots and parentheses dropped (SQL side of the digit-only match)."""
+	return f"replace(replace(replace(replace(replace(replace({columna}, '+', ''), ' ', ''), '-', ''), '.', ''), '(', ''), ')', '')"
+
+
+_TELEFONO_LIMPIO = _sql_digitos("cp.phone")
+
+
+def _parte_por_contacto(doctype, telefono):
+	"""Enabled Customer / Supplier linked to a Contact with a matching Contact Phone. Several matches: the one whose
+	matching number is the Contact's primary mobile, then the most recently changed Contact."""
+	variantes = variantes_digitos(telefono)
+	if not variantes:
+		return None
+	filas = frappe.db.sql(
+		f"""
+		select dl.link_name
+		from `tabContact Phone` cp
+		join `tabDynamic Link` dl
+			on dl.parent = cp.parent and dl.parenttype = 'Contact' and dl.link_doctype = %(doctype)s
+		join `tab{doctype}` parte on parte.name = dl.link_name and parte.disabled = 0
+		where cp.parenttype = 'Contact' and {_TELEFONO_LIMPIO} in %(variantes)s
+		order by cp.is_primary_mobile_no desc, cp.modified desc, dl.link_name
+		limit 1
+		""",
+		{"doctype": doctype, "variantes": tuple(variantes)},
+	)
+	return filas[0][0] if filas else None
+
+
+def _parte(doctype, telefono):
+	parte = _parte_por_contacto(doctype, telefono)
+	if parte or not frappe.db.has_column(doctype, "custom_whatsapp"):
+		return parte
+	variantes = variantes_telefono(telefono)
+	if not variantes:
+		return None
+	return frappe.db.get_value(doctype, {"custom_whatsapp": ["in", variantes], "disabled": 0}, "name")
+
+
+def lead_de(telefono):
+	"""Lead of a caller (instructions-26121709): mobile_no / phone / whatsapp_no matching digit-only, else a Contact
+	linked to a Lead with a matching Contact Phone. Several: the oldest."""
+	variantes = variantes_digitos(telefono)
+	if not variantes:
+		return None
+	campos = " or ".join(f"{_sql_digitos('l.' + c)} in %(variantes)s" for c in ("mobile_no", "phone", "whatsapp_no"))
+	filas = frappe.db.sql(
+		f"select l.name from `tabLead` l where {campos} order by l.creation, l.name limit 1",
+		{"variantes": tuple(variantes)},
+	) or frappe.db.sql(
+		f"""
+		select l.name
+		from `tabContact Phone` cp
+		join `tabDynamic Link` dl on dl.parent = cp.parent and dl.parenttype = 'Contact' and dl.link_doctype = 'Lead'
+		join `tabLead` l on l.name = dl.link_name
+		where cp.parenttype = 'Contact' and {_TELEFONO_LIMPIO} in %(variantes)s
+		order by cp.is_primary_mobile_no desc, l.creation, l.name
+		limit 1
+		""",
+		{"variantes": tuple(variantes)},
+	)
+	return filas[0][0] if filas else None
+
+
+def cliente_de(telefono):
+	return _parte("Customer", telefono)
+
+
+def transportista_de(telefono):
+	return _parte("Supplier", telefono)
+
+
+# auth and plumbing
+
+
+def firma_valida(secreto, timestamp, cuerpo, firma, ahora=None):
+	"""HMAC-SHA256 hex of "<timestamp>.<body>" with the shared secret, within VENTANA_FIRMA_SEG of now."""
+	try:
+		ts = int(timestamp)
+	except (TypeError, ValueError):
+		return False
+	if abs((ahora or time.time()) - ts) > VENTANA_FIRMA_SEG:
+		return False
+	if isinstance(cuerpo, str):
+		cuerpo = cuerpo.encode()
+	esperada = hmac.new(secreto.encode(), f"{ts}.".encode() + (cuerpo or b""), hashlib.sha256).hexdigest()
+	return hmac.compare_digest(esperada, str(firma or ""))
+
+
+def _autenticar():
+	if frappe.session.user == "Guest" or ROL_BOT not in frappe.get_roles():
+		raise frappe.PermissionError(_("Solo el usuario API de WhatsApp."))
+	secreto = frappe.get_single("ENFA Settings").get_password("whatsapp_secreto_firma", raise_exception=False)
+	if not secreto:
+		return
+	request = getattr(frappe, "request", None)
+	if not request or not firma_valida(
+		secreto,
+		request.headers.get("X-ENFA-Timestamp"),
+		request.get_data(),
+		request.headers.get("X-ENFA-Signature"),
+	):
+		raise frappe.PermissionError(_("Firma de WhatsApp inválida."))
+
+
+def _json(datos, status=200):
+	return Response(json.dumps(datos, default=str, ensure_ascii=False), status=status, mimetype="application/json")
+
+
+def _dict(valor):
+	if isinstance(valor, str):
+		try:
+			valor = json.loads(valor)
+		except ValueError:
+			return {}
+	return valor if isinstance(valor, dict) else {}
+
+
+def telefono_del_cuerpo(cuerpo):
+	"""The caller's phone from the request root, set by the workflow from the WhatsApp context: `phone`,
+	`phone_number`, `context.phone_number` or `context.contact.wa_id` (instructions-26121404). Never from `input`."""
+	contexto = _dict(cuerpo.get("context"))
+	contacto = _dict(contexto.get("contact"))
+	return cuerpo.get("phone") or cuerpo.get("phone_number") or contexto.get("phone_number") or contacto.get("wa_id")
+
+
+def endpoint(fn):
+	"""Whitelisted POST endpoint: auth, then fn(telefono, args) → dict. args = the body plus the agent's tool
+	arguments (`input`); the caller's phone comes from the body root only."""
+
+	def wrapper(**kwargs):
+		try:
+			_autenticar()
+		except frappe.PermissionError as e:
+			return _json({"error": "no_autorizado", "mensaje": str(e)}, status=403)
+		kwargs.pop("cmd", None)
+		entrada = kwargs.get("input")
+		if isinstance(entrada, str):
+			try:
+				entrada = json.loads(entrada)
+			except ValueError:
+				entrada = None
+		args = frappe._dict({k: v for k, v in kwargs.items() if k != "input"})
+		if isinstance(entrada, dict):
+			args.update({k: v for k, v in entrada.items() if k not in ("phone", "phone_number")})
+		telefono = telefono_del_cuerpo(kwargs)
+		frappe.db.savepoint("enfa_whatsapp")
+		try:
+			return _json(fn(telefono, args))
+		except ErrorCanal as e:
+			frappe.db.rollback(save_point="enfa_whatsapp")
+			return _json(e.datos)
+		except frappe.ValidationError as e:
+			frappe.db.rollback(save_point="enfa_whatsapp")
+			frappe.clear_last_message()
+			return _json({"error": "no_procesado", "mensaje": frappe.utils.strip_html(str(e))})
+
+	# name and docstring only: functools.wraps would set __wrapped__, and frappe.call reads the signature through
+	# it, passing only (telefono, args) instead of the request body
+	for attr in ("__module__", "__name__", "__qualname__", "__doc__"):
+		setattr(wrapper, attr, getattr(fn, attr))
+	return frappe.whitelist(methods=["POST"])(wrapper)
+
+
+def _requerir(args, *campos):
+	for campo in campos:
+		if args.get(campo) in (None, ""):
+			raise ErrorCanal("falta_campo", campo=campo)
+
+
+def _cliente(telefono):
+	cliente = cliente_de(telefono)
+	if not cliente:
+		raise ErrorCanal("no_autorizado")
+	return cliente
+
+
+def _transportista(telefono):
+	transportista = transportista_de(telefono)
+	if not transportista:
+		raise ErrorCanal("no_autorizado")
+	return transportista
+
+
+def _viaje_del_cliente(cliente, viaje):
+	"""The customer's own trip; anything else (missing or someone else's) is the same error, never a hint."""
+	doc = frappe.get_doc("Viaje", viaje) if viaje and frappe.db.exists("Viaje", viaje) else None
+	if not doc or doc.cliente != cliente:
+		raise ErrorCanal("viaje_no_encontrado")
+	return doc
+
+
+# formatting (template parameters are pre-formatted strings, never raw values)
+
+
+def fmt_fecha(valor):
+	return getdate(valor).strftime("%d/%m/%Y") if valor else ""
+
+
+def fmt_fecha_hora(valor):
+	return get_datetime(valor).strftime("%d/%m/%Y %H:%M") if valor else ""
+
+
+def fmt_monto(valor):
+	texto = f"{flt(valor):,.2f}"
+	return texto[:-3] if texto.endswith(".00") else texto
+
+
+def fmt_carga(viaje):
+	"""Load text for carriers: weight in tonnes (peso_kg stores kilograms) plus the description."""
+	partes = []
+	if flt(viaje.peso_kg):
+		partes.append(_("{0} toneladas").format(f"{flt(viaje.peso_kg) / 1000:,.1f}".removesuffix(".0")))
+	if (viaje.carga or "").strip():
+		partes.append(viaje.carga.strip())
+	return ", ".join(partes) or _("Carga general")
+
+
+def calificacion_transportista(transportista):
+	"""Average Viaje.rating (stored 0-1) of the carrier's rated trips, on a 5-star scale; None without ratings."""
+	promedio = frappe.db.sql(
+		"select avg(rating) from `tabViaje` where transportista = %s and rating > 0", (transportista,)
+	)[0][0]
+	return round(flt(promedio) * 5, 1) if promedio else None
+
+
+# 12.1 endpoints
+
+
+@endpoint
+def identify_contact(telefono, args):
+	"""Router (W1): who is calling. role = customer | carrier | both | unknown; only the caller's own records.
+	Always the same keys; customer / supplier / display_name are null when they do not apply."""
+	cliente, transportista = cliente_de(telefono), transportista_de(telefono)
+	datos = {
+		"role": "unknown",
+		"customer": cliente,
+		"supplier": transportista,
+		"display_name": None,
+		# invitations are not tracked on this side yet: the workflow knows whether a W2 execution is waiting
+		"open_bid_request": None,
+		"open_viajes": [],
+		"locale": None,
+		# carrier additions (instructions-26121708): its public slug and the open trips it can bid on, as objects;
+		# open_viajes above stays the customer's own trips as strings (existing prompts read it)
+		"supplier_slug": None,
+		"viajes_abiertos": [],
+		# instructions-26121709: the caller's Lead, if any (registrar_lead_whatsapp creates one for an unknown
+		# number); role stays "unknown" for a Lead, which is not a customer yet
+		"lead": lead_de(telefono),
+		"whatsapp_registered": False,
+	}
+	if cliente and transportista:
+		datos["role"] = "both"
+	elif cliente or transportista:
+		datos["role"] = "customer" if cliente else "carrier"
+	if cliente:
+		cli = frappe.db.get_value("Customer", cliente, ["customer_name", "language"], as_dict=True)
+		abiertos = frappe.get_all(
+			"Viaje",
+			filters={"cliente": cliente, "status": "Abierto"},
+			fields=["name", "origen", "destino", "fecha"],
+			order_by="fecha asc",
+		)
+		datos.update(
+			display_name=cli.customer_name,
+			open_viajes=[f"{v.name} · {v.origen} → {v.destino} · {fmt_fecha(v.fecha)}" for v in abiertos],
+			locale=cli.language,
+		)
+	if transportista:
+		sup = frappe.db.get_value("Supplier", transportista, ["supplier_name", "language", "custom_slug"], as_dict=True)
+		datos["display_name"] = datos["display_name"] or sup.supplier_name
+		datos["locale"] = datos["locale"] or sup.language
+		datos["supplier_slug"] = sup.custom_slug or None
+		datos["viajes_abiertos"] = viajes_abiertos_para(transportista)
+	datos["locale"] = datos["locale"] or frappe.db.get_single_value("System Settings", "language") or "es"
+	datos["whatsapp_registered"] = bool(cliente or transportista or datos["lead"])
+	return datos
+
+
+@endpoint
+def cotizar_y_crear_viaje(telefono, args):
+	"""Customer: route + Cotizacion Flete engine → accepted quote → Viaje (Abierto, fans out to carriers).
+	The price returned is an ESTIMATE; the final price is the accepted carrier bid's precio_cliente (K1)."""
+	from enfa_marketplace import estimacion
+
+	cliente = cliente_de(telefono)
+	cliente_nuevo = None
+	if not cliente:
+		# instructions-26121711: a caller with a Lead becomes a Customer (Lead → Opportunity → Customer); rolled
+		# back with the rest when the quote fails
+		if not lead_de(telefono):
+			raise ErrorCanal("no_autorizado")
+		cliente_nuevo = convertir_a_customer(telefono)
+		cliente = cliente_nuevo["customer"]
+	_requerir(args, "origen", "destino")
+	origen, destino = str(args.origen).strip(), str(args.destino).strip()
+	if origen.casefold() == destino.casefold():
+		raise ErrorCanal("origen_igual_destino")
+	unidad = args.get("tipo_de_unidad") and frappe.db.get_value(
+		"Tipo de Unidad", {"name": args.tipo_de_unidad, "activo": 1}, "name"
+	)
+	if not unidad:
+		raise ErrorCanal(
+			"falta_campo",
+			campo="tipo_de_unidad",
+			opciones=frappe.get_all("Tipo de Unidad", filters={"activo": 1}, pluck="name", order_by="name"),
+		)
+	_requerir(args, "fecha")
+	try:
+		fecha = getdate(args.fecha)
+	except Exception:
+		raise ErrorCanal("falta_campo", campo="fecha")
+	if fecha < getdate(today()):
+		raise ErrorCanal("fecha_pasada")
+	peso_kg = flt(args.get("peso_kg"))
+	if peso_kg < 0:
+		raise ErrorCanal("peso_invalido")
+
+	try:
+		ruta = estimacion.calcular_ruta(origen, destino)
+	except requests.RequestException as e:
+		frappe.log_error(title="ENFA WhatsApp cotizar_y_crear_viaje: ruta", message=frappe.get_traceback())
+		status = getattr(getattr(e, "response", None), "status_code", None)
+		if status in (401, 403):
+			# the routing provider refused the key (Google Routes API disabled or key restricted): retrying
+			# will not help, staff must fix ENFA Settings
+			raise ErrorCanal("ruta_no_configurada")
+		raise ErrorCanal("ruta_demorada")
+	if not ruta or not flt(ruta.distancia_km):
+		raise ErrorCanal("ruta_no_encontrada")
+
+	cf = frappe.get_doc(
+		{
+			"doctype": "Cotizacion Flete",
+			"cliente": cliente,
+			"company": comisiones.company_plataforma(),
+			"origen": origen,
+			"destino": destino,
+			"fecha_viaje": fecha,
+			"tipo_de_unidad": unidad,
+			"carga": args.get("carga"),
+			"fuente_ruta": "Google Maps" if ruta.fuente == "Google Maps" else "Manual",
+			"distancia_km": flt(ruta.distancia_km, 1),
+			"duracion_horas": flt(ruta.duracion_horas, 2),
+			"casetas_ida_api": flt(ruta.casetas_api, 2),
+		}
+	)
+	cf.flags.ignore_permissions = True
+	mute = frappe.flags.mute_messages
+	frappe.flags.mute_messages = True  # no desk alerts in an API response
+	try:
+		cf.insert()
+		if flt(cf.precio_sugerido) <= 0:
+			raise ErrorCanal("sin_perfil_costos")
+		cf.submit()
+		cf.reload()  # stored precision; Update after Submit compares every field with the database
+		cf.flags.ignore_permissions = True
+		cf.estado = "Aceptada"
+		cf.flags.valores_viaje = {
+			"peso_kg": peso_kg or None,
+			"precio_estimado": flt(cf.precio_sugerido, 2),
+			"fuente_estimado": ruta.fuente,
+		}
+		cf.save()  # on_update_after_submit → crear_viaje()
+	finally:
+		frappe.flags.mute_messages = mute
+	viaje = frappe.get_doc("Viaje", cf.viaje)
+	viaje.add_comment("Info", _("Solicitado por WhatsApp ({0}).").format(variantes_telefono(telefono)[0]))
+	if cliente_nuevo and cliente_nuevo["opportunity"]:
+		frappe.get_doc("Opportunity", cliente_nuevo["opportunity"]).add_comment(
+			"Info", _("Viaje {0} solicitado por WhatsApp.").format(viaje.name)
+		)
+	return {
+		"ok": True,
+		"viaje": viaje.name,
+		"customer": cliente,
+		"customer_created": bool(cliente_nuevo and cliente_nuevo["created"]),
+		"precio_sugerido": flt(cf.precio_sugerido, 2),
+		"es_estimado": True,
+		"moneda": cf.moneda,
+		"distancia_km": round(flt(ruta.distancia_km)),
+		"fuente_ruta": ruta.fuente,
+		"fecha_limite_cotizacion": fmt_fecha_hora(viaje.fecha_limite_cotizacion),
+		"nota": _("Precio estimado. El precio final es la cotización de transportista que usted acepte."),
+	}
+
+
+@endpoint
+def listar_cotizaciones(telefono, args):
+	"""Customer: the open bids on one of their trips, cheapest first. Only precio_cliente (+ informative IVA), the
+	carrier's commercial name and rating: never tarifa, the commission or carrier contact data (Rule 7, K4)."""
+	from enfa_marketplace.portal import con_iva, tasa_iva_informativa
+
+	viaje = _viaje_del_cliente(_cliente(telefono), args.get("viaje"))
+	if viaje.status != "Abierto":
+		raise ErrorCanal("viaje_no_adjudicable", status=viaje.status)
+	filas = frappe.get_all(
+		"Cotizacion Transportista",
+		filters={"viaje": viaje.name, "status": "Enviada"},
+		fields=["name", "transportista", "precio_cliente", "moneda"],
+		order_by="precio_cliente asc, creation asc",
+	)
+	if not filas:
+		raise ErrorCanal("sin_cotizaciones")
+	tasa = tasa_iva_informativa()
+	limite = min(max(cint(args.get("limite")) or 3, 1), 10)
+	return {
+		"viaje": viaje.name,
+		"total_cotizaciones": len(filas),
+		"cotizaciones": [
+			{
+				"cotizacion": f.name,
+				"transportista": frappe.db.get_value("Supplier", f.transportista, "supplier_name"),
+				"calificacion": calificacion_transportista(f.transportista),
+				"precio_cliente": flt(f.precio_cliente),
+				"moneda": f.moneda,
+				**con_iva(f.precio_cliente, tasa),
+			}
+			for f in filas[:limite]
+		],
+	}
+
+
+@endpoint
+def aceptar_cotizacion(telefono, args):
+	"""Customer: award the trip. Calls CotizacionTransportista.aceptar() (lock, model branch, documents), never a
+	copy of it (K5). Idempotent: accepting the already-accepted bid again returns the same result."""
+	cliente = _cliente(telefono)
+	_requerir(args, "cotizacion")
+	if not frappe.db.exists("Cotizacion Transportista", args.cotizacion):
+		raise ErrorCanal("cotizacion_no_encontrada")
+	cot = frappe.get_doc("Cotizacion Transportista", args.cotizacion)
+	viaje = _viaje_del_cliente(cliente, cot.viaje)
+	if args.get("viaje") and args.viaje != viaje.name:
+		raise ErrorCanal("cotizacion_no_encontrada")
+
+	def resultado(aviso=None):
+		return {
+			"ok": True,
+			"viaje": viaje.name,
+			"cotizacion": cot.name,
+			"transportista": frappe.db.get_value("Supplier", cot.transportista, "supplier_name"),
+			"precio_cliente": flt(frappe.db.get_value("Viaje", viaje.name, "precio_cliente")),
+			"moneda": cot.moneda,
+			"aviso": aviso,
+		}
+
+	if cot.status == "Aceptada" and viaje.cotizacion_aceptada == cot.name:
+		return resultado()
+	if viaje.status != "Abierto":
+		raise ErrorCanal("viaje_no_adjudicable", status=viaje.status)
+	if cot.status != "Enviada":
+		raise ErrorCanal("cotizacion_no_enviada", status=cot.status)
+	cot.flags.ignore_permissions = True
+	try:
+		aviso = cot.aceptar()
+	except frappe.ValidationError:
+		# lost a race with another acceptance: report the state the trip and the bid are in now
+		frappe.db.rollback(save_point="enfa_whatsapp")
+		frappe.clear_last_message()
+		estado = frappe.db.get_value("Viaje", viaje.name, "status")
+		if estado != "Abierto":
+			raise ErrorCanal("viaje_no_adjudicable", status=estado)
+		raise ErrorCanal("cotizacion_no_enviada", status=frappe.db.get_value(cot.doctype, cot.name, "status"))
+	frappe.get_doc("Viaje", viaje.name).add_comment(
+		"Info", _("Cotización {0} aceptada por WhatsApp ({1}).").format(cot.name, variantes_telefono(telefono)[0])
+	)
+	return resultado(aviso)
+
+
+@endpoint
+def estado_viaje(telefono, args):
+	"""Customer (own or consolidated trip) or carrier (awarded or with a bid on it): status and dates."""
+	viaje = args.get("viaje")
+	doc = frappe.get_doc("Viaje", viaje) if viaje and frappe.db.exists("Viaje", viaje) else None
+	cliente, transportista = cliente_de(telefono), transportista_de(telefono)
+	puede_ver = bool(doc) and (
+		(cliente and (doc.cliente == cliente or frappe.db.exists(
+			"Sales Order", {"custom_viaje": doc.name, "customer": cliente, "docstatus": ["<", 2]}
+		)))
+		or (transportista and (doc.transportista == transportista or frappe.db.exists(
+			"Cotizacion Transportista", {"viaje": doc.name, "transportista": transportista}
+		)))
+	)
+	if not puede_ver:
+		return {"puede_ver": False}
+	return {
+		"puede_ver": True,
+		"viaje": doc.name,
+		"status": doc.status,
+		"origen": doc.origen,
+		"destino": doc.destino,
+		"fecha": fmt_fecha(doc.fecha),
+		"fecha_limite_cotizacion": fmt_fecha_hora(doc.fecha_limite_cotizacion),
+		"cotizaciones_cerradas": doc.status != "Abierto" or doc.cotizaciones_cerradas(),
+		"fecha_entrega": fmt_fecha(doc.fecha_entrega),
+		"fecha_cierre": fmt_fecha(doc.fecha_cierre),
+	}
+
+
+@endpoint
+def registrar_cotizacion(telefono, args):
+	"""Carrier: record (or update) its bid on an open trip. tarifa is stored NET: with tarifa_incluye_iva it is
+	divided by (1 + porcentaje_iva_informativo / 100). The vehicle must be the carrier's own (11.2)."""
+	from enfa_marketplace.portal import tasa_iva_informativa
+
+	transportista = _transportista(telefono)
+	_requerir(args, "viaje", "tarifa", "vehiculo")
+	if not frappe.db.exists("Viaje", args.viaje):
+		raise ErrorCanal("viaje_no_encontrado")
+	viaje = frappe.get_doc("Viaje", args.viaje)
+	if viaje.status != "Abierto":
+		raise ErrorCanal("viaje_no_abierto", status=viaje.status)
+	if viaje.cotizaciones_cerradas():
+		raise ErrorCanal("cotizaciones_cerradas", fecha_limite=fmt_fecha_hora(viaje.fecha_limite_cotizacion))
+	tarifa = flt(args.tarifa)
+	if tarifa <= 0:
+		raise ErrorCanal("tarifa_invalida")
+	if frappe.db.get_value("Vehicle", args.vehiculo, "custom_transportista") != transportista:
+		raise ErrorCanal("vehiculo_ajeno")
+	if sbool(args.get("tarifa_incluye_iva")):
+		tarifa = tarifa / (1 + tasa_iva_informativa() / 100)
+	tarifa = flt(tarifa, 2)
+
+	existente = frappe.db.get_value(
+		"Cotizacion Transportista", {"viaje": viaje.name, "transportista": transportista, "status": "Enviada"}
+	)
+	cot = frappe.get_doc("Cotizacion Transportista", existente) if existente else frappe.new_doc("Cotizacion Transportista")
+	cot.update({"viaje": viaje.name, "transportista": transportista, "vehiculo": args.vehiculo, "tarifa": tarifa})
+	if args.get("observaciones"):
+		cot.observaciones = args.observaciones
+	cot.flags.ignore_permissions = True
+	cot.save()
+	datos = {
+		"ok": True,
+		"cotizacion": cot.name,
+		"viaje": viaje.name,
+		"actualizada": bool(existente),
+		"tarifa": cot.tarifa,
+		"tarifa_texto": fmt_monto(cot.tarifa),
+		"moneda": cot.moneda,
+		"vehiculo": cot.vehiculo,
+		"modelo": viaje.tier,
+	}
+	if viaje.tier == comisiones.TIER_MARKETPLACE and comisiones.mostrar_comision_transportista():
+		# the carrier's own fee on its own bid (as on the portal, when shown to carriers); none on Reseller trips (K6)
+		datos["comision_estimada"] = flt(cot.comision_estimada)
+	return datos
+
+
+@endpoint
+def datos_carga(telefono, args):
+	"""Awarded carrier only (W3): pickup data, pre-formatted server-side so no model rewrites it. Exact addresses,
+	times and contacts belong to Carta Porte, which this app does not hold yet (11.3): existe = false."""
+	transportista = _transportista(telefono)
+	viaje = frappe.get_doc("Viaje", args.viaje) if args.get("viaje") and frappe.db.exists("Viaje", args.viaje) else None
+	if (
+		not viaje
+		or viaje.transportista != transportista
+		or viaje.status not in ESTADOS_CARGA
+		or (args.get("cotizacion") and args.cotizacion != viaje.cotizacion_aceptada)
+	):
+		raise ErrorCanal("no_autorizado")
+	vehiculo = viaje.vehiculo or ""
+	if vehiculo:
+		marca = frappe.db.get_value("Vehicle", vehiculo, ["make", "model"], as_dict=True) or {}
+		vehiculo = " ".join(filter(None, [vehiculo, "·", marca.get("make"), marca.get("model")]))
+	mensaje = "\n".join(
+		[
+			f"📍 {viaje.origen} → {viaje.destino}",
+			_("📅 Carga: {0}").format(fmt_fecha(viaje.fecha)),
+			_("🚛 Unidad: {0}").format(" · ".join(filter(None, [viaje.tipo_de_unidad, vehiculo])) or "-"),
+			f"📦 {fmt_carga(viaje)}",
+			"",
+			_("Todavía estamos preparando la dirección, el horario y el contacto de carga de {0}. Te los mandamos antes de la fecha de carga.").format(viaje.name),
+		]
+	)
+	return {"existe": False, "viaje": viaje.name, "mensaje": mensaje}
+
+
+@endpoint
+def mis_vehiculos(telefono, args):
+	"""Carrier: its own vehicles (Vehicle.custom_transportista) as {value, label}; needed before every bid."""
+	transportista = _transportista(telefono)
+	filas = frappe.get_all(
+		"Vehicle", filters={"custom_transportista": transportista}, fields=["name", "make", "model"], order_by="name"
+	)
+	if not filas:
+		raise ErrorCanal("sin_vehiculos")
+	return {
+		"vehiculos": [
+			{"value": f.name, "label": " ".join(filter(None, [f.name, "·", f.make, f.model]))} for f in filas
+		]
+	}
+
+
+def viajes_abiertos_para(transportista, tipo_de_unidad=None, limite=10):
+	"""Open trips still taking bids (same rule as the portal's Viajes Abiertos: status Abierto, deadline not passed),
+	soonest deadline first (trips without a deadline last), pre-formatted like the new-load template."""
+	from enfa_marketplace.portal import cotizaciones_cerradas
+
+	filters = {"status": "Abierto"}
+	if tipo_de_unidad:
+		filters["tipo_de_unidad"] = tipo_de_unidad
+	filas = [
+		v
+		for v in frappe.get_all(
+			"Viaje",
+			filters=filters,
+			fields=["name", "origen", "destino", "tipo_de_unidad", "fecha", "fecha_limite_cotizacion", "status",
+			        "distancia_km", "carga", "peso_kg"],
+			order_by="fecha asc",
+		)
+		if not cotizaciones_cerradas(v.fecha_limite_cotizacion)
+	]
+	filas.sort(key=lambda v: (v.fecha_limite_cotizacion is None, str(v.fecha_limite_cotizacion or v.fecha or "")))
+	filas = filas[: max(1, min(cint(limite) or 10, 50))]
+	cotizados = set(
+		frappe.get_all(
+			"Cotizacion Transportista",
+			filters={"transportista": transportista, "status": "Enviada", "viaje": ["in", [v.name for v in filas] or [""]]},
+			pluck="viaje",
+		)
+	)
+	return [
+		{
+			"name": v.name,
+			"origen": v.origen or "",
+			"destino": v.destino or "",
+			"tipo_de_unidad": v.tipo_de_unidad or "",
+			"fecha": fmt_fecha(v.fecha),
+			"fecha_limite_cotizacion": fmt_fecha_hora(v.fecha_limite_cotizacion),
+			"status": v.status,
+			"distancia_km": f"{round(flt(v.distancia_km)):,}" if flt(v.distancia_km) else "",
+			"carga": fmt_carga(v),
+			"ya_cotizado": v.name in cotizados,
+		}
+		for v in filas
+	]
+
+
+@endpoint
+def viajes_abiertos_transportista(telefono, args):
+	"""Carrier: open trips it can still bid on (optional tipo_de_unidad, limite 1-50, default 10). None → []."""
+	transportista = _transportista(telefono)
+	return {"viajes": viajes_abiertos_para(transportista, args.get("tipo_de_unidad"), args.get("limite") or 10)}
+
+
+@endpoint
+def registrar_lead_folio(telefono, args):
+	"""Lead for the caller of a public quote folio: attach to the Lead with the same phone, else create one. The
+	carrier slug and the origin come from the folio's quote, never from the caller."""
+	from enfa_marketplace.api.public import FOLIO
+
+	_requerir(args, "folio")
+	folio = str(args.folio).strip().upper()
+	cf = (
+		frappe.db.get_value(
+			"Cotizacion Flete",
+			{"custom_folio_publico": folio, "docstatus": ["<", 2]},
+			["name", "custom_transportista_slug", "custom_origen_publico"],
+			as_dict=True,
+		)
+		if FOLIO.match(folio)
+		else None
+	)
+	if not cf:
+		raise ErrorCanal("folio_no_encontrado", folio=folio)
+	variantes = variantes_telefono(telefono)
+	if not variantes:
+		raise ErrorCanal("falta_campo", campo="phone")
+	valores = {
+		"custom_folio_cotizacion": folio,
+		"custom_origen_widget": cf.custom_origen_publico or "WhatsApp",
+		"custom_transportista_slug": cf.custom_transportista_slug,
+	}
+	nombre = (args.get("nombre") or "").strip()[:100]
+	lead = frappe.db.get_value("Lead", {"mobile_no": ["in", variantes]}, ["name", "lead_name"], as_dict=True) or frappe.db.get_value(
+		"Lead", {"whatsapp_no": ["in", variantes]}, ["name", "lead_name"], as_dict=True
+	)
+	if lead:
+		if nombre and (lead.lead_name or "").startswith(_("Prospecto")):
+			valores.update(first_name=nombre, lead_name=nombre)  # replace the placeholder name from the public form
+		frappe.db.set_value("Lead", lead.name, valores)
+		return {"ok": True, "lead": lead.name, "created": False, "cotizacion": cf.name, "folio": folio}
+	doc = frappe.get_doc(
+		{
+			"doctype": "Lead",
+			"first_name": nombre or _("Prospecto {0}").format(folio),
+			"mobile_no": variantes[0],
+			"whatsapp_no": variantes[0],
+			**valores,
+		}
+	)
+	doc.flags.ignore_permissions = True
+	doc.insert()
+	return {"ok": True, "lead": doc.name, "created": True, "cotizacion": cf.name, "folio": folio}
+
+
+ORIGENES_LEAD = ("Widget", "WhatsApp", "Portal")  # Lead.custom_origen_widget options
+NOMBRE_PERSONA = re.compile(r"[^\W\d_]+(?:[ '.-]+[^\W\d_]+)*")  # letters (accents included), spaces, ' . -
+NOMBRE_AUTO_WHATSAPP = re.compile(r"WhatsApp \d{4}")
+
+
+def nombre_persona(valor):
+	nombre = " ".join(str(valor or "").split())
+	return nombre if 2 <= len(nombre) <= 120 and NOMBRE_PERSONA.fullmatch(nombre) else None
+
+
+def nombre_automatico(nombre):
+	"""Names this side makes up: "WhatsApp 4810" (registrar_lead_whatsapp), "Prospecto KOR-..." (public form)."""
+	nombre = (nombre or "").strip()
+	return not nombre or bool(NOMBRE_AUTO_WHATSAPP.fullmatch(nombre)) or nombre.startswith(_("Prospecto"))
+
+
+def _empresa_por_defecto():
+	return frappe.db.get_single_value("Global Defaults", "default_company") or frappe.db.get_single_value(
+		"Configuracion Plataforma", "company_plataforma"
+	)
+
+
+def _contacto_del_lead(lead, telefono, nombre_anterior=None):
+	"""Contact linked to the Lead with the caller's phone, so identity also resolves through Contact Phone.
+	Returns (contact, changed). Adds the phone to an existing linked Contact; renames a made-up first name."""
+	digitos = set(variantes_digitos(telefono))
+	contactos = frappe.get_all(
+		"Dynamic Link",
+		filters={"parenttype": "Contact", "link_doctype": "Lead", "link_name": lead.name},
+		pluck="parent",
+		order_by="creation asc",
+	)
+	for nombre in contactos:
+		c = frappe.get_doc("Contact", nombre)
+		if any(re.sub(r"\D", "", p.phone or "") in digitos for p in c.phone_nos):
+			cambio = bool(nombre_anterior) and c.first_name == nombre_anterior and lead.lead_name != nombre_anterior
+			if cambio:
+				c.update({"first_name": lead.first_name or lead.lead_name, "last_name": None})
+				c.flags.ignore_permissions = True
+				c.save()
+			return c.name, cambio
+	if contactos:
+		c = frappe.get_doc("Contact", contactos[0])
+		c.append("phone_nos", {"phone": telefono, "is_primary_mobile_no": 0 if c.mobile_no else 1})
+		c.flags.ignore_permissions = True
+		c.save()
+		return c.name, True
+	c = frappe.get_doc(
+		{
+			"doctype": "Contact",
+			"first_name": lead.first_name or lead.lead_name,
+			"phone_nos": [{"phone": telefono, "is_primary_mobile_no": 1}],
+			"links": [{"link_doctype": "Lead", "link_name": lead.name}],
+		}
+	)
+	c.insert(ignore_permissions=True)
+	return c.name, True
+
+
+@endpoint
+def registrar_lead_whatsapp(telefono, args):
+	"""Lead for an unknown WhatsApp number (instructions-26121709). Idempotent: the caller's existing Lead (lead_de)
+	only gets its empty fields filled and a made-up name replaced. Optional nombre, folio, transportista_slug,
+	origen (default WhatsApp), mensaje (first message, kept as a comment on a new Lead). An unknown folio or slug is
+	ignored (folio_error), never an error."""
+	variantes = variantes_telefono(telefono)
+	if not variantes:
+		raise ErrorCanal("falta_campo", campo="phone")
+	try:
+		return _registrar_lead_whatsapp(variantes[0], args)
+	except ErrorCanal:
+		raise
+	except Exception:
+		frappe.db.rollback(save_point="enfa_whatsapp")
+		frappe.clear_last_message()
+		frappe.log_error(title="registrar_lead_whatsapp")
+		return {"error": "no_procesado"}
+
+
+def _registrar_lead_whatsapp(telefono, args):
+	from enfa_marketplace.api.public import FOLIO, supplier_por_slug
+
+	folio = str(args.get("folio") or "").strip().upper() or None
+	cf = (
+		frappe.db.get_value(
+			"Cotizacion Flete",
+			{"custom_folio_publico": folio, "docstatus": ["<", 2]},
+			["name", "custom_transportista_slug"],
+			as_dict=True,
+		)
+		if folio and FOLIO.match(folio)
+		else None
+	)
+	folio_error = "folio_no_encontrado" if folio and not cf else None
+	folio = folio if cf else None
+	slug = str(args.get("transportista_slug") or "").strip().lower()
+	slug = (slug if supplier_por_slug(slug) else None) or (cf.custom_transportista_slug if cf else None)
+	origen = args.get("origen") if args.get("origen") in ORIGENES_LEAD else "WhatsApp"
+	nombre = nombre_persona(args.get("nombre"))
+
+	nombre_lead = lead_de(telefono)
+	if not nombre_lead and folio:
+		# the public form's Lead for this folio, when it has no phone yet (never someone else's number)
+		nombre_lead = frappe.db.get_value(
+			"Lead",
+			{"custom_folio_cotizacion": folio, "mobile_no": ["is", "not set"], "phone": ["is", "not set"],
+			 "whatsapp_no": ["is", "not set"]},
+			"name",
+		)
+	created = not nombre_lead
+	nombre_anterior = None
+	cambios = {}
+	if created:
+		lead = frappe.get_doc(
+			{
+				"doctype": "Lead",
+				"first_name": nombre or f"WhatsApp {telefono[-4:]}",
+				"mobile_no": telefono,
+				"phone": telefono,
+				"whatsapp_no": telefono,
+				"status": "Open",
+				"company": _empresa_por_defecto(),
+				"utm_source": "WhatsApp" if frappe.db.exists("UTM Source", "WhatsApp") else None,
+				"custom_origen_widget": origen,
+				"custom_folio_cotizacion": folio,
+				"custom_transportista_slug": slug,
+			}
+		)
+		lead.insert(ignore_permissions=True)
+		mensaje = str(args.get("mensaje") or "").strip()
+		if mensaje:
+			lead.add_comment("Comment", frappe.utils.escape_html(_("Primer mensaje por WhatsApp: {0}").format(mensaje[:1000])))
+	else:
+		lead = frappe.get_doc("Lead", nombre_lead)
+		if nombre and nombre != lead.lead_name and nombre_automatico(lead.lead_name):
+			nombre_anterior = lead.first_name or lead.lead_name
+			cambios.update(first_name=nombre, middle_name=None, last_name=None, lead_name=nombre)
+		for campo, valor in (
+			("mobile_no", telefono),
+			("whatsapp_no", telefono),
+			("custom_origen_widget", origen),
+			("custom_folio_cotizacion", folio),
+			("custom_transportista_slug", slug),
+		):
+			if valor and not lead.get(campo):
+				cambios[campo] = valor
+		if cambios:
+			lead.update(cambios)
+			lead.flags.ignore_permissions = True
+			lead.save()
+	contacto, contacto_cambio = _contacto_del_lead(lead, telefono, nombre_anterior)
+	return {
+		"ok": True,
+		"lead": lead.name,
+		"created": created,
+		"updated": not created and bool(cambios or contacto_cambio),
+		"contact": contacto,
+		"lead_name": lead.lead_name,
+		"folio": folio,
+		"folio_error": folio_error,
+		"cotizacion": cf.name if cf else None,
+		"origen_widget": lead.custom_origen_widget,
+		"transportista_slug": lead.custom_transportista_slug,
+	}
+
+
+CAMPOS_LEAD_PUBLICOS = ("lead_name", "email_id", "custom_folio_cotizacion", "custom_origen_widget",
+                        "custom_transportista_slug")
+
+
+@endpoint
+def actualizar_lead_whatsapp(telefono, args):
+	"""The caller's own Lead, data they give in the chat ("Quiero darte mis datos", instructions-26121710): `nombre`
+	replaces any name, `email` (or `email_id`) sets the email. Unlike registrar_lead_whatsapp this overwrites.
+	No Lead yet: one is created first (as registrar_lead_whatsapp). The linked Contact follows."""
+	variantes = variantes_telefono(telefono)
+	if not variantes:
+		raise ErrorCanal("falta_campo", campo="phone")
+	nombre_dado = str(args.get("nombre") or "").strip()
+	email = str(args.get("email") or args.get("email_id") or "").strip().lower()
+	if not nombre_dado and not email:
+		raise ErrorCanal("falta_campo", campo="nombre")
+	nombre = nombre_persona(nombre_dado) if nombre_dado else None
+	if nombre_dado and not nombre:
+		raise ErrorCanal("nombre_invalido")
+	if email and not frappe.utils.validate_email_address(email):
+		raise ErrorCanal("email_invalido")
+	try:
+		return _actualizar_lead_whatsapp(variantes[0], nombre, email)
+	except ErrorCanal:
+		raise
+	except Exception:
+		frappe.db.rollback(save_point="enfa_whatsapp")
+		frappe.clear_last_message()
+		frappe.log_error(title="actualizar_lead_whatsapp")
+		return {"error": "no_procesado"}
+
+
+def _actualizar_lead_whatsapp(telefono, nombre, email):
+	nombre_lead = lead_de(telefono)
+	created = not nombre_lead
+	if created:
+		nombre_lead = _registrar_lead_whatsapp(telefono, frappe._dict(nombre=nombre))["lead"]
+	lead = frappe.get_doc("Lead", nombre_lead)
+	if email and email != (lead.email_id or "").lower() and not frappe.db.get_single_value(
+		"CRM Settings", "allow_lead_duplication_based_on_emails"
+	):
+		if frappe.db.exists("Lead", {"email_id": email, "name": ["!=", lead.name]}):
+			raise ErrorCanal("email_en_uso")
+	nombre_anterior = lead.first_name or lead.lead_name
+	cambios = {}
+	if nombre and nombre != lead.lead_name:
+		cambios.update(first_name=nombre, middle_name=None, last_name=None, lead_name=nombre)
+	if email and email != (lead.email_id or "").lower():
+		cambios["email_id"] = email
+	if cambios:
+		lead.update(cambios)
+		lead.flags.ignore_permissions = True
+		lead.save()
+	contacto, contacto_cambio = _contacto_del_lead(lead, telefono, nombre_anterior if "lead_name" in cambios else None)
+	if email:
+		c = frappe.get_doc("Contact", contacto)
+		if email not in [(e.email_id or "").lower() for e in c.email_ids]:
+			for e in c.email_ids:
+				e.is_primary = 0
+			c.append("email_ids", {"email_id": email, "is_primary": 1})
+			c.flags.ignore_permissions = True
+			c.save()
+			contacto_cambio = True
+	return {
+		"ok": True,
+		"lead": lead.name,
+		"created": created,
+		"updated": not created and bool(cambios or contacto_cambio),
+		"contact": contacto,
+		"lead_name": lead.lead_name,
+		"email_id": lead.email_id or None,
+	}
+
+
+@endpoint
+def get_lead_por_telefono(telefono, args):
+	"""The caller's own Lead (lead_de) with its public fields; no Lead → {"lead": null}. Never another number's."""
+	nombre = lead_de(telefono)
+	if not nombre:
+		return {"lead": None}
+	datos = frappe.db.get_value("Lead", nombre, ("name",) + CAMPOS_LEAD_PUBLICOS, as_dict=True)
+	return {"lead": {"name": datos.pop("name"), **{k: datos.get(k) or None for k in CAMPOS_LEAD_PUBLICOS}}}
+
+
+# Lead → Opportunity → Customer (instructions-26121711, ENFA CRM flow D1/D2). The customer's quote stays Cotizacion
+# Flete + Viaje and carriers keep bidding with Cotizacion Transportista; Buying > Request for Quotation is not used.
+
+
+def oportunidad_de_lead(lead):
+	"""The Lead's open Opportunity (status Quotation, Sales Stage Cotizar), made with ERPNext's Lead → Opportunity
+	mapping when there is none. An Open one is moved to Quotation. Returns (name, created)."""
+	from erpnext.crm.doctype.lead.lead import _set_missing_values
+	from frappe.model.mapper import get_mapped_doc
+
+	etapa = ETAPA_COTIZAR if frappe.db.exists("Sales Stage", ETAPA_COTIZAR) else None
+	existente = frappe.db.get_value(
+		"Opportunity",
+		{"opportunity_from": "Lead", "party_name": lead.name, "status": ["not in", ("Lost", "Closed")]},
+		["name", "status"],
+		as_dict=True,
+		order_by="creation desc",
+	)
+	if existente:
+		if existente.status == "Open":
+			frappe.db.set_value("Opportunity", existente.name, {"status": "Quotation", "sales_stage": etapa})
+		return existente.name, False
+	# erpnext.crm.doctype.lead.lead.make_opportunity's mapping, without its read-permission check on the Lead
+	op = get_mapped_doc(
+		"Lead",
+		lead.name,
+		{
+			"Lead": {
+				"doctype": "Opportunity",
+				"field_map": {
+					"doctype": "opportunity_from",
+					"name": "party_name",
+					"lead_name": "contact_display",
+					"company_name": "customer_name",
+					"email_id": "contact_email",
+					"mobile_no": "contact_mobile",
+					"lead_owner": "opportunity_owner",
+					"notes": "notes",
+				},
+			}
+		},
+		None,
+		lambda source, target: _set_missing_values(source, target),
+		ignore_permissions=True,
+	)
+	op.update(
+		{
+			"status": "Quotation",
+			"sales_stage": etapa,
+			"opportunity_type": "Sales" if frappe.db.exists("Opportunity Type", "Sales") else None,
+			"company": lead.company or _empresa_por_defecto(),
+			"contact_mobile": lead.mobile_no,
+			"whatsapp": lead.whatsapp_no or lead.mobile_no,
+			"utm_source": lead.utm_source,
+		}
+	)
+	op.flags.ignore_permissions = True
+	op.insert()
+	return op.name, True
+
+
+def _lead_del_llamante(telefono):
+	nombre = lead_de(telefono)
+	if not nombre:
+		raise ErrorCanal("lead_no_encontrado")
+	return frappe.get_doc("Lead", nombre)
+
+
+def convertir_a_customer(telefono, oportunidad=None):
+	"""Customer for the caller's Lead: the one already made from it (Customer.lead_name), else ERPNext's Lead →
+	Customer mapping with opportunity_name, custom_whatsapp and the platform's default group / territory. The Lead's
+	Contact (with the caller's Contact Phone) is linked to the Customer by ERPNext, so identify_contact sees a
+	customer from then on. `oportunidad`, when given, must be the caller's Lead's."""
+	from erpnext.crm.doctype.lead.lead import _make_customer
+
+	from enfa_marketplace.comisiones import _grupo_clientes, _hoja
+
+	lead = _lead_del_llamante(telefono)
+	if oportunidad:
+		if frappe.db.get_value("Opportunity", oportunidad, ["opportunity_from", "party_name"]) != ("Lead", lead.name):
+			raise ErrorCanal("oportunidad_no_encontrada")
+		op_nombre = oportunidad
+	else:
+		op_nombre = oportunidad_de_lead(lead)[0]
+	numero = variantes_telefono(telefono)[0]
+	_contacto_del_lead(lead, numero)
+	cliente = frappe.db.get_value("Customer", {"lead_name": lead.name, "disabled": 0}, "name", order_by="creation")
+	created = not cliente
+	if created:
+		customer = _make_customer(lead.name, ignore_permissions=True)
+		ocupado = frappe.db.exists("Customer", {"custom_whatsapp": ["in", variantes_telefono(telefono)]})
+		customer.update(
+			{
+				"opportunity_name": op_nombre,
+				"customer_group": customer.customer_group or _grupo_clientes(),
+				"territory": customer.territory
+				or frappe.db.get_single_value("Selling Settings", "territory")
+				or _hoja("Territory"),
+				"custom_whatsapp": None if ocupado else numero,
+			}
+		)
+		customer.flags.ignore_permissions = True
+		customer.insert()
+		cliente = customer.name
+	return {"ok": True, "customer": cliente, "created": created, "lead": lead.name, "opportunity": op_nombre}
+
+
+@endpoint
+def convertir_lead_a_oportunidad(telefono, args):
+	"""The caller's Lead → Opportunity (Quotation / Cotizar). Idempotent: an open Opportunity is returned."""
+	lead = _lead_del_llamante(telefono)
+	nombre, created = oportunidad_de_lead(lead)
+	op = frappe.db.get_value("Opportunity", nombre, ["status", "sales_stage"], as_dict=True)
+	return {
+		"ok": True,
+		"lead": lead.name,
+		"opportunity": nombre,
+		"created": created,
+		"status": op.status,
+		"sales_stage": op.sales_stage,
+		"customer": frappe.db.get_value("Customer", {"lead_name": lead.name, "disabled": 0}, "name"),
+	}
+
+
+@endpoint
+def oportunidad_a_customer(telefono, args):
+	"""The caller's Lead (and Opportunity, optional `opportunity`) → Customer. Idempotent. A caller who already is a
+	customer gets that Customer back (created false, lead / opportunity null when not from a Lead)."""
+	existente = cliente_de(telefono)
+	if existente:
+		lead = frappe.db.get_value("Customer", existente, "lead_name")
+		op = lead and frappe.db.get_value(
+			"Opportunity", {"opportunity_from": "Lead", "party_name": lead, "status": ["not in", ("Lost", "Closed")]},
+			"name", order_by="creation desc",
+		)
+		return {"ok": True, "customer": existente, "created": False, "lead": lead or None, "opportunity": op or None}
+	if not variantes_telefono(telefono):
+		raise ErrorCanal("falta_campo", campo="phone")
+	return convertir_a_customer(telefono, args.get("opportunity"))
+
+
+@endpoint
+def baja_notificaciones(telefono, args):
+	"""Carrier: stop (or, with reactivar, resume) new-load invitations. Honours the template footer: the fan-out
+	excludes Suppliers with custom_whatsapp_opt_out = 1. Idempotent."""
+	transportista = _transportista(telefono)
+	if args.get("supplier") and args.supplier != transportista:
+		raise ErrorCanal("no_autorizado")
+	opt_out = 0 if sbool(args.get("reactivar")) else 1
+	frappe.db.set_value("Supplier", transportista, "custom_whatsapp_opt_out", opt_out)
+	nota = _("WhatsApp: avisos de cargas desactivados.") if opt_out else _("WhatsApp: avisos de cargas reactivados.")
+	if args.get("motivo"):
+		nota += " " + _("Motivo: {0}").format(frappe.utils.escape_html(str(args.motivo))[:500])
+	frappe.get_doc("Supplier", transportista).add_comment("Info", nota)
+	return {
+		"supplier": transportista,
+		"whatsapp_opt_out": bool(opt_out),
+		"efectivo_desde": now_datetime().isoformat(timespec="seconds"),
+	}
+
+
+# carrier fan-out (template enfa_nueva_carga)
+
+
+def on_viaje_abierto(doc, method=None):
+	"""Viaje on_update: a trip that just became Abierto (new, or reopened) fans out to the carriers once."""
+	if doc.status != "Abierto":
+		return
+	before = doc.get_doc_before_save()
+	if before and before.status == "Abierto":
+		return
+	frappe.enqueue(
+		"enfa_marketplace.api.whatsapp.fanout_nueva_carga",
+		queue="short",
+		viaje=doc.name,
+		enqueue_after_commit=True,
+		job_id=f"enfa_fanout_{doc.name}",
+		deduplicate=True,
+	)
+
+
+def destinatarios_nueva_carga(viaje):
+	"""Active carriers (Configuracion Plataforma.grupo_transportistas) with a WhatsApp number that did not opt out."""
+	grupo = frappe.db.get_single_value("Configuracion Plataforma", "grupo_transportistas")
+	filters = {"disabled": 0, "custom_whatsapp": ["is", "set"], "custom_whatsapp_opt_out": 0}
+	if grupo:
+		filters["supplier_group"] = grupo
+	return frappe.get_all("Supplier", filters=filters, fields=["name", "supplier_name", "custom_whatsapp"])
+
+
+def parametros_nueva_carga(viaje):
+	"""Body parameters {{1}}..{{7}} of template enfa_nueva_carga, in order, pre-formatted:
+	origen, destino, distancia_km (whole km), tipo_de_unidad, carga (tonnes + description), fecha (dd/mm/yyyy),
+	fecha_limite_cotizacion (dd/mm/yyyy HH:mm; the bid deadline, Spec v6 K2)."""
+	return [
+		viaje.origen or "",
+		viaje.destino or "",
+		f"{round(flt(viaje.distancia_km)):,}" if flt(viaje.distancia_km) else "-",
+		viaje.tipo_de_unidad or "-",
+		fmt_carga(viaje),
+		fmt_fecha(viaje.fecha),
+		fmt_fecha_hora(viaje.fecha_limite_cotizacion) or _("Sin fecha límite"),
+	]
+
+
+def variables_nueva_carga(viaje, destinatario):
+	"""Variables of one W2 (enfa-carrier-bid) execution. segundos_para_cierre sizes the wait node to the deadline."""
+	params = parametros_nueva_carga(viaje)
+	segundos = None
+	if viaje.fecha_limite_cotizacion:
+		segundos = max(int((get_datetime(viaje.fecha_limite_cotizacion) - now_datetime()).total_seconds()), 0)
+	return {
+		"viaje": viaje.name,
+		"origen": params[0],
+		"destino": params[1],
+		"distancia_km": params[2],
+		"tipo_de_unidad": params[3],
+		"carga": params[4],
+		"peso_kg": flt(viaje.peso_kg),
+		"fecha": params[5],
+		"fecha_limite_cotizacion": params[6],
+		"segundos_para_cierre": segundos,
+		"transportista": destinatario.name,
+	}
+
+
+def fanout_nueva_carga(viaje):
+	"""Background job: invite every carrier to bid on a new open trip through the registered WhatsApp sender,
+	called as sender(viaje=doc, destinatario=row, plantilla, parametros, variables)."""
+	doc = frappe.get_doc("Viaje", viaje)
+	if doc.status != "Abierto" or doc.cotizaciones_cerradas():  # awarded, cancelled or past the deadline
+		return
+	destinatarios = destinatarios_nueva_carga(doc)
+	senders = frappe.get_hooks("enfa_whatsapp_sender")
+	if not senders:
+		frappe.logger("enfa_whatsapp").info(
+			f"fanout {viaje}: sin enfa_whatsapp_sender; {len(destinatarios)} destinatarios no notificados"
+		)
+		return
+	enviar = frappe.get_attr(senders[-1])
+	parametros = parametros_nueva_carga(doc)
+	for destinatario in destinatarios:
+		try:
+			enviar(
+				viaje=doc,
+				destinatario=destinatario,
+				plantilla="enfa_nueva_carga",
+				parametros=parametros,
+				variables=variables_nueva_carga(doc, destinatario),
+			)
+		except Exception:
+			frappe.log_error(title=f"ENFA fanout {viaje} → {destinatario.name}", message=frappe.get_traceback())
