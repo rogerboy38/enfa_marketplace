@@ -1,0 +1,92 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-12-17 22:38:25.187129",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "titulo",
+  "contenido",
+  "version",
+  "vigente_desde",
+  "publicado",
+  "aprobado_por",
+  "aprobado_en"
+ ],
+ "fields": [
+  {
+   "fieldname": "titulo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "T\u00edtulo",
+   "reqd": 1
+  },
+  {
+   "fieldname": "contenido",
+   "fieldtype": "Text Editor",
+   "in_list_view": 1,
+   "label": "Contenido",
+   "reqd": 1
+  },
+  {
+   "fieldname": "version",
+   "fieldtype": "Data",
+   "label": "Versi\u00f3n"
+  },
+  {
+   "fieldname": "vigente_desde",
+   "fieldtype": "Date",
+   "label": "Vigente desde"
+  },
+  {
+   "default": "1",
+   "fieldname": "publicado",
+   "fieldtype": "Check",
+   "label": "Publicado"
+  },
+  {
+   "fieldname": "aprobado_por",
+   "fieldtype": "Link",
+   "label": "Aprobado por",
+   "options": "User"
+  },
+  {
+   "fieldname": "aprobado_en",
+   "fieldtype": "Datetime",
+   "label": "Aprobado en"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-17 22:39:27.689862",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Aviso Privacidad",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "All"
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

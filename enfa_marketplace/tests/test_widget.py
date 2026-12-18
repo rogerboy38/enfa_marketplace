@@ -174,6 +174,9 @@ class TestWidget(BasePublico):
 	def test_pagina_widget(self):
 		frappe.db.set_value("Vehicle", self.v1, "custom_tipo_de_unidad", self.unidad)
 		frappe.db.set_value("Supplier", self.t1, "custom_plan", "Premium")
+		ruta = frappe.db.get_value("Web Page", {"route": "privacidad"}, "name")
+		if ruta:
+			frappe.db.set_value("Web Page", ruta, "published", 0)  # start without a published notice (rolled back)
 		r = self.pagina(f"/widget/cotizar?transportista={SLUG}&embed=1")
 		html = r.get_data(as_text=True)
 		self.assertEqual(r.status_code, 200)
@@ -188,7 +191,7 @@ class TestWidget(BasePublico):
 		datos = json.loads(html.split("var D = ", 1)[1].split(";\n", 1)[0])
 		self.assertEqual(datos["slug"], SLUG)
 		self.assertEqual(datos["unidades"][0]["name"], self.unidad)  # the carrier's own unit first
-		self.assertNotIn("Aviso de privacidad", html)  # no published /privacidad page yet
+		self.assertNotIn("Aviso de privacidad", html)  # no published /privacidad page
 		html = self.pagina(f"/widget/cotizar?transportista={SLUG}&embed=1&modo=popup").get_data(as_text=True)
 		self.assertIn('class="embed modo-popup"', html)
 		# Gratis: no embeddable widget, only its /cotizar-flete link
@@ -198,7 +201,6 @@ class TestWidget(BasePublico):
 		r = self.pagina("/widget/cotizar?transportista=no-existe-zz")
 		self.assertEqual((r.status_code, r.headers["Location"].rsplit("/", 1)[-1]), (302, "transportista-no-encontrado"))
 		# the platform's own widget (no carrier) shows the Kordinia credit; the privacy link once /privacidad is published
-		ruta = frappe.db.get_value("Web Page", {"route": "privacidad"}, "name")
 		if ruta:
 			frappe.db.set_value("Web Page", ruta, "published", 1)
 		else:
