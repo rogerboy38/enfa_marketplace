@@ -314,6 +314,52 @@ class TestWidget(BasePublico):
 		self.assertNotIn("/widget/cotizar?", html)
 		self.assertNotIn("cotizador_js", html)
 
+	def test_periodo_de_gracia(self):
+		"""Option 1B (instructions-26121802): a grace date opens the widget on Gratis; once over, the portal banner."""
+		from enfa_marketplace.tests.test_operacion import USUARIO_T1, BaseOperacion
+
+		BaseOperacion.usuario_portal(self, USUARIO_T1, self.t1)
+		banner = "Tu periodo de prueba del widget terminó. Actualiza a Pro para mantenerlo."
+
+		def caso(plan, gracia):
+			frappe.db.set_value("Supplier", self.t1, {"custom_plan": plan, "custom_widget_grace_until": gracia})
+			r = self.pagina(f"/widget/cotizar?transportista={SLUG}&embed=1")
+			loader = public.cotizador_js(SLUG).get_data(as_text=True).rstrip()
+			html = self.pagina(f"/transportista/{SLUG}/operacion", usuario=USUARIO_T1).get_data(as_text=True)
+			return public.estado_widget(self.t1), r, not loader.endswith("})(null);"), html
+
+		# Gratis + grace in the future (and today, inclusive): the widget renders, no banner
+		for gracia in (add_days(today(), 30), today()):
+			estado, r, con_loader, html = caso("Gratis", gracia)
+			self.assertEqual((estado.habilitado, estado.gracia_expirada), (True, False), gracia)
+			self.assertEqual(r.status_code, 200)
+			self.assertTrue(con_loader)
+			self.assertIn("/widget/cotizar?", html)
+			self.assertNotIn(banner, html)
+		self.assertIn("Cotizador desarrollado por", r.get_data(as_text=True))  # grace does not hide the credit
+
+		# Gratis + grace in the past: back to the direct link, banner on the portal
+		estado, r, con_loader, html = caso("Gratis", add_days(today(), -1))
+		self.assertEqual((estado.habilitado, estado.gracia_expirada), (False, True))
+		self.assertEqual((r.status_code, r.headers["Location"].split("/", 3)[-1]), (302, f"cotizar-flete?transportista={SLUG}"))
+		self.assertFalse(con_loader)
+		self.assertIn(banner, html)
+		self.assertNotIn("/widget/cotizar?", html)
+
+		# Gratis without grace: normal gating, no banner
+		estado, r, con_loader, html = caso("Gratis", None)
+		self.assertEqual((estado.habilitado, estado.gracia_expirada), (False, False))
+		self.assertEqual(r.status_code, 302)
+		self.assertNotIn(banner, html)
+
+		# Pro (even with a past grace date): the plan includes the widget, no banner
+		for gracia in (None, add_days(today(), -1)):
+			estado, r, con_loader, html = caso("Pro", gracia)
+			self.assertEqual((estado.habilitado, estado.gracia_expirada), (True, False), gracia)
+			self.assertEqual(r.status_code, 200)
+			self.assertTrue(con_loader)
+			self.assertNotIn(banner, html)
+
 
 class TestWhatsAppPublico(BasePublico):
 	"""instructions-26121715: the carrier edits the WhatsApp number where quote requests arrive."""

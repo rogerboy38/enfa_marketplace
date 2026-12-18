@@ -107,6 +107,11 @@
 
   <div class="op-section" id="op-compartir">
     <h3>7. Comparte tu cotizador</h3>
+    {% if widget_grace_expirado %}
+    <div class="alert alert-warning" role="alert">
+      Tu periodo de prueba del widget terminó. Actualiza a Pro para mantenerlo.
+    </div>
+    {% endif %}
     {% if public_enabled and widget_embebible %}
     <p class="op-muted">Pega uno de estos códigos en tu sitio web. Tus clientes cotizan con tu marca y te llegan por WhatsApp con su folio. Los cambios que hagamos al cotizador llegan solos; no tienes que volver a pegar el código.</p>
     <div class="op-share-grid">

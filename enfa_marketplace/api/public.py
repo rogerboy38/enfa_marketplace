@@ -11,7 +11,7 @@ from urllib.parse import quote
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import flt
+from frappe.utils import flt, getdate, today
 
 from enfa_marketplace import comisiones
 from enfa_marketplace.api.whatsapp import E164, normalizar_whatsapp
@@ -517,10 +517,27 @@ def validar_dominio_correo(email):
 		frappe.throw(_("Ese correo no puede recibir mensajes: revisa que el dominio esté bien escrito."))
 
 
+def estado_widget(supplier):
+	"""The embeddable widget (iframe / script) is a paid feature: plan feature widget_embebible (Pro, Premium), or a
+	grace window (Supplier.custom_widget_grace_until, inclusive) on a plan without it (instructions-26121802).
+	gracia_expirada: the window is over and the plan still has no widget → the carrier portal shows a banner.
+	Kordinia's credit (marca_blanca) stays with the plan; grace does not change it."""
+	if not supplier:
+		return frappe._dict(habilitado=False, por_plan=False, gracia_hasta=None, gracia_expirada=False)
+	datos = frappe.db.get_value("Supplier", supplier, ["custom_plan", "custom_widget_grace_until"], as_dict=True) or {}
+	por_plan = bool(features_por_plan(datos.get("custom_plan"))["widget_embebible"])
+	gracia = getdate(datos["custom_widget_grace_until"]) if datos.get("custom_widget_grace_until") else None
+	hoy = getdate(today())
+	return frappe._dict(
+		habilitado=por_plan or bool(gracia and gracia >= hoy),
+		por_plan=por_plan,
+		gracia_hasta=gracia,
+		gracia_expirada=bool(not por_plan and gracia and gracia < hoy),
+	)
+
+
 def widget_habilitado(supplier):
-	"""The embeddable widget (iframe / script) is a paid feature: plan feature widget_embebible (Pro, Premium)."""
-	plan = frappe.db.get_value("Supplier", supplier, "custom_plan") if supplier else None
-	return bool(supplier) and bool(features_por_plan(plan)["widget_embebible"])
+	return estado_widget(supplier).habilitado
 
 
 def privacidad_url():
