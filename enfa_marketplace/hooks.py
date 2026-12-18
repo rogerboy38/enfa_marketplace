@@ -298,6 +298,7 @@ fixtures = [
 					"Supplier-custom_section_pagina_publica",
 					"Supplier-custom_slug",
 					"Supplier-custom_plan",
+					"Supplier-custom_widget_grace_until",
 					"Supplier-custom_public_enabled",
 					"Supplier-custom_column_break_pagina_publica",
 					"Supplier-custom_descripcion_publica",

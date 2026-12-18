@@ -385,6 +385,18 @@
  {
   "doctype": "Custom Field",
   "dt": "Supplier",
+  "fieldname": "custom_widget_grace_until",
+  "fieldtype": "Date",
+  "insert_after": "custom_plan",
+  "label": "Widget Grace Until",
+  "modified": "2026-12-18 09:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_widget_grace_until",
+  "description": "Temporary date until which the widget is shown even on Gratis plan. Leave empty for normal gating."
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
   "fieldname": "custom_public_enabled",
   "fieldtype": "Check",
   "insert_after": "custom_plan",
