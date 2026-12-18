@@ -21,3 +21,4 @@ enfa_marketplace.patches.v1_2.default_horas_limite_cotizacion
 enfa_marketplace.patches.v1_2.rol_whatsapp_bot
 enfa_marketplace.patches.v1_2.etapa_venta_cotizar
 enfa_marketplace.patches.v1_2.dominios_correo_desechable
+enfa_marketplace.patches.v1_2.pagina_privacidad

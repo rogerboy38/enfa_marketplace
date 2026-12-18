@@ -4,6 +4,8 @@
 """Aviso Privacidad (instructions-26121717): the /privacidad Web Page renders the latest published notice. Every test
 rolls back."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -59,3 +61,46 @@ class IntegrationTestAvisoPrivacidad(IntegrationTestCase):
 		self.assertTrue(frappe.has_permission("Aviso Privacidad", "read", aviso))
 		for ptype in ("write", "create", "delete"):
 			self.assertFalse(frappe.has_permission("Aviso Privacidad", ptype, aviso), ptype)
+
+	def sin_privacidad(self):
+		"""Deletes the site's real page and notices inside the test transaction: any commit from here on would make
+		that permanent, so commit fails the test (the patch once called reload_doc, whose sync commits)."""
+		bloqueo = patch.object(frappe.db, "commit", side_effect=AssertionError("commit inside a privacy test"))
+		bloqueo.start()
+		self.addCleanup(bloqueo.stop)
+		for name in frappe.get_all("Web Page", {"route": "privacidad"}, pluck="name"):
+			frappe.delete_doc("Web Page", name, ignore_permissions=True, force=True)
+		for name in frappe.get_all("Aviso Privacidad", pluck="name"):
+			frappe.delete_doc("Aviso Privacidad", name, ignore_permissions=True, force=True)
+
+	def test_patch_crea_pagina_y_aviso(self):
+		from enfa_marketplace.patches.v1_2 import pagina_privacidad
+
+		self.sin_privacidad()
+		pagina_privacidad.execute()
+		pagina_privacidad.execute()  # idempotent
+		avisos = frappe.get_all("Aviso Privacidad", fields=["version", "publicado", "contenido"])
+		self.assertEqual(len(avisos), 1)
+		self.assertEqual((avisos[0].version, avisos[0].publicado), ("1.0", 1))
+		self.assertIn("Derechos ARCO", avisos[0].contenido)
+		paginas = frappe.get_all("Web Page", {"route": "privacidad"}, ["published", "dynamic_template", "main_section"])
+		self.assertEqual(len(paginas), 1)
+		self.assertEqual((paginas[0].published, paginas[0].dynamic_template), (1, 1))
+		self.assertIn('frappe.get_all("Aviso Privacidad"', paginas[0].main_section)
+		html = frappe.render_template(paginas[0].main_section, {})
+		self.assertIn("Derechos ARCO", html)
+		self.assertIn("Versión 1.0", html)
+
+	def test_patch_no_sobrescribe(self):
+		from enfa_marketplace.patches.v1_2 import pagina_privacidad
+
+		self.sin_privacidad()
+		self.aviso("ZZ-9", "2999-01-01")
+		frappe.get_doc(
+			{"doctype": "Web Page", "title": "Privacidad ZZ", "route": "privacidad", "published": 0,
+			 "content_type": "Rich Text", "main_section": "<p>ZZ propia</p>"}
+		).insert(ignore_permissions=True)
+		pagina_privacidad.execute()
+		self.assertEqual(frappe.get_all("Aviso Privacidad", pluck="version"), ["ZZ-9"])
+		pagina = frappe.get_all("Web Page", {"route": "privacidad"}, ["published", "main_section"])
+		self.assertEqual((pagina[0].published, pagina[0].main_section), (0, "<p>ZZ propia</p>"))

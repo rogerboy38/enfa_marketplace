@@ -25,10 +25,11 @@ def after_install():
 
 	default_horas_limite_cotizacion.execute()
 	rol_whatsapp_bot.execute()
-	from enfa_marketplace.patches.v1_2 import dominios_correo_desechable, etapa_venta_cotizar
+	from enfa_marketplace.patches.v1_2 import dominios_correo_desechable, etapa_venta_cotizar, pagina_privacidad
 
 	etapa_venta_cotizar.execute()
 	dominios_correo_desechable.execute()
+	pagina_privacidad.execute()
 	ensure_datos_maestros()
 
 
