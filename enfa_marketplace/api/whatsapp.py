@@ -289,8 +289,15 @@ def _transportista(telefono):
 
 
 def _viaje_del_cliente(cliente, viaje):
-	"""The customer's own trip; anything else (missing or someone else's) is the same error, never a hint."""
-	doc = frappe.get_doc("Viaje", viaje) if viaje and frappe.db.exists("Viaje", viaje) else None
+	"""The customer's own trip; anything else (missing or someone else's) is the same error, never a hint.
+	Accepts a Viaje name, or a COT-/CPQ- reference resolved to its Viaje (instructions-26121904)."""
+	ref = (viaje or "").strip()
+	if ref and not frappe.db.exists("Viaje", ref):
+		if ref.upper().startswith("COT-"):
+			ref = frappe.db.get_value("Cotizacion Transportista", ref, "viaje") or ref
+		elif ref.upper().startswith("CPQ-"):
+			ref = frappe.db.get_value("Cotizacion Flete", ref, "viaje") or ref
+	doc = frappe.get_doc("Viaje", ref) if ref and frappe.db.exists("Viaje", ref) else None
 	if not doc or doc.cliente != cliente:
 		raise ErrorCanal("viaje_no_encontrado")
 	return doc

@@ -1004,3 +1004,24 @@ class TestEstadoOperativoCliente(BaseWhatsApp):
 		self.assertEqual(r["mensaje_estado"], "Tu carga fue entregada. Gracias por usar ENFA.")
 		self.assertEqual(mensaje_estado(None, "X"), MENSAJE_ESTADO_NEUTRAL)
 		self.assertEqual(mensaje_estado("", "X"), MENSAJE_ESTADO_NEUTRAL)
+
+	def test_referencia_cot_y_cpq(self):
+		"""instructions-26121904: the customer may cite the bid (COT-) or the quote (CPQ-) instead of the VIA-."""
+		viaje, gana, pierde = self.viaje_aceptado()
+		cpq = frappe.get_doc(
+			{"doctype": "Cotizacion Flete", "cliente": self.cliente, "origen": "Saltillo, Coah.",
+			 "destino": "Monterrey, NL", "tipo_de_unidad": self.unidad}
+		)
+		cpq.flags.ignore_mandatory = True
+		cpq.insert()
+		frappe.db.set_value("Cotizacion Flete", cpq.name, "viaje", viaje.name)
+		for ref in (gana.name, pierde.name, cpq.name, f" {gana.name.lower()} "):
+			r = self.consultar(viaje=ref)[1]
+			self.assertEqual(r.get("viaje"), viaje.name, ref)
+		self.assertEqual(self.consultar(viaje="COT-0000-00000")[1], {"error": "viaje_no_encontrado"})
+		self.assertEqual(self.consultar(viaje="CPQ-0000-00000")[1], {"error": "viaje_no_encontrado"})
+		# another customer's references stay hidden
+		otro = self.crear_cliente(f"{PREFIJO} Otro Cliente")
+		frappe.db.set_value("Customer", otro, "custom_whatsapp", TEL_DESCONOCIDO)
+		self.assertEqual(self.consultar(TEL_DESCONOCIDO, viaje=gana.name)[1], {"error": "viaje_no_encontrado"})
+		self.assertEqual(self.consultar(TEL_DESCONOCIDO, viaje=cpq.name)[1], {"error": "viaje_no_encontrado"})
