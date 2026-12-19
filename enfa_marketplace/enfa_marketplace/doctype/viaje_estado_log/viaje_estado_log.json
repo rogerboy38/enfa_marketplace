@@ -1,0 +1,69 @@
+{
+ "actions": [],
+ "creation": "2026-12-19 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "istable": 1,
+ "field_order": [
+  "fecha",
+  "estado_anterior",
+  "estado_nuevo",
+  "usuario",
+  "nota"
+ ],
+ "fields": [
+  {
+   "fieldname": "fecha",
+   "fieldtype": "Datetime",
+   "label": "Fecha",
+   "columns": 2,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "estado_anterior",
+   "fieldtype": "Data",
+   "label": "De",
+   "columns": 2,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "estado_nuevo",
+   "fieldtype": "Data",
+   "label": "A",
+   "columns": 2,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "usuario",
+   "fieldtype": "Link",
+   "label": "Usuario",
+   "options": "User",
+   "columns": 2,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "nota",
+   "fieldtype": "Small Text",
+   "label": "Nota",
+   "columns": 2,
+   "read_only": 1,
+   "in_list_view": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-19 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Viaje Estado Log",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

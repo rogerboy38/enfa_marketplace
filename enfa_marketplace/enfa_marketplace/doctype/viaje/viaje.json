@@ -14,6 +14,7 @@
   "tier",
   "column_break_estado",
   "status",
+  "estado_operativo",
   "fecha_cierre",
   "fecha_entrega",
   "tipo_de_unidad",
@@ -43,6 +44,8 @@
   "section_evaluacion",
   "rating",
   "comentario",
+  "section_bitacora",
+  "bitacora_operativa",
   "enfa_legacy_id",
   "section_comision",
   "comision_porcentaje",
@@ -120,6 +123,17 @@
    "no_copy": 1,
    "options": "Borrador\nAbierto\nAsignado\nEn Transito\nEntregado\nCerrado\nCancelado",
    "reqd": 1
+  },
+  {
+   "fieldname": "estado_operativo",
+   "fieldtype": "Select",
+   "label": "Estado operativo",
+   "options": "\nAdjudicado\nEn camino a recolección\nEn espera de carga\nCargado\nEn camino a destino\nEn destino\nDescargando\nEntregado",
+   "depends_on": "eval:doc.cotizacion_aceptada",
+   "mandatory_depends_on": "eval:doc.cotizacion_aceptada",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Seguimiento del transportista adjudicado; solo avanza. Se fija en Adjudicado al aceptar una cotización."
   },
   {
    "depends_on": "eval:doc.status=='Cerrado'",
@@ -328,6 +342,20 @@
    "no_copy": 1
   },
   {
+   "fieldname": "section_bitacora",
+   "fieldtype": "Section Break",
+   "label": "Bitácora operativa",
+   "collapsible": 1,
+   "depends_on": "eval:doc.cotizacion_aceptada"
+  },
+  {
+   "fieldname": "bitacora_operativa",
+   "fieldtype": "Table",
+   "label": "Cambios de estado operativo",
+   "options": "Viaje Estado Log",
+   "read_only": 1
+  },
+  {
    "description": "id en la base Laravel de ENFA (para la migración)",
    "fieldname": "enfa_legacy_id",
    "fieldtype": "Data",
@@ -428,7 +456,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-19 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

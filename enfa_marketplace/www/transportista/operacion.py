@@ -5,6 +5,7 @@ from frappe import _
 
 from enfa_marketplace.api.portal import COLUMNAS, DIAS, EJEMPLOS, get_operacion_transportista, supplier_del_usuario
 from enfa_marketplace.api.public import estado_widget, url_publica
+from enfa_marketplace.api.transportista import viajes_adjudicados
 
 no_cache = 1
 
@@ -35,6 +36,7 @@ def get_context(context):
 	context.whatsapp_publico, context.whatsapp_privado = frappe.db.get_value(
 		"Supplier", supplier, ["custom_whatsapp_publico", "custom_whatsapp"]
 	)
+	context.viajes_adjudicados = viajes_adjudicados(supplier)  # operational state, advanced by the carrier
 	context.datos = {
 		"slug": slug,
 		"operacion": get_operacion_transportista(slug),

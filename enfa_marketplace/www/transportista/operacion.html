@@ -146,6 +146,34 @@
     {% endif %}
   </div>
 
+  <div class="op-section" id="op-viajes">
+    <h3>8. Viajes adjudicados</h3>
+    {% if viajes_adjudicados %}
+    <p class="op-muted">Avanza el estado de cada viaje conforme ocurre. El estado solo avanza; el cliente ve «Entregado» al terminar.</p>
+    <div class="op-scroll"><table class="op-table">
+      <tr><th>Viaje</th><th>Ruta</th><th>Fecha</th><th>Estado operativo</th><th>Siguiente</th><th>Nota</th><th></th></tr>
+      {% for v in viajes_adjudicados %}
+      <tr data-viaje="{{ v.name | e }}">
+        <td class="n" style="text-align:left">{{ v.name | e }}</td>
+        <td style="padding-top:10px">{{ v.origen | e }} → {{ v.destino | e }}</td>
+        <td style="padding-top:10px">{{ v.fecha_txt }}</td>
+        <td style="padding-top:10px"><span class="op-pill{% if not v.siguientes %} ok{% endif %}" data-estado>{{ v.estado_operativo | e }}</span></td>
+        {% if v.siguientes %}
+        <td><select data-siguiente>{% for e in v.siguientes %}<option value="{{ e | e }}">{{ e | e }}</option>{% endfor %}</select></td>
+        <td><input type="text" data-nota maxlength="140" placeholder="Opcional" class="wide"></td>
+        <td><button type="button" class="op-btn small primary" data-avanzar>Actualizar</button></td>
+        {% else %}
+        <td colspan="3" class="op-muted" style="padding-top:10px">Terminado</td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </table></div>
+    <div class="op-muted" id="op-viajes-msg"></div>
+    {% else %}
+    <p class="op-muted">Aún no tienes viajes adjudicados.</p>
+    {% endif %}
+  </div>
+
   <div class="op-save">
     <div class="op-actions">
       <button type="button" class="op-btn primary" id="op-guardar">Guardar operación</button>
@@ -342,6 +370,22 @@ document.querySelectorAll("[data-copiar]").forEach((btn) => {
       area.value = texto; document.body.appendChild(area); area.select();
       document.execCommand("copy"); area.remove(); hecho();
     }
+  });
+});
+// Viajes adjudicados: advance estado_operativo (forward only, enforced by the server)
+document.querySelectorAll("[data-avanzar]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const fila = btn.closest("tr"), msg = document.getElementById("op-viajes-msg");
+    btn.disabled = true;
+    frappe.call({
+      method: "enfa_marketplace.api.transportista.actualizar_estado_operativo", type: "POST",
+      args: { viaje: fila.dataset.viaje, estado: fila.querySelector("[data-siguiente]").value, nota: fila.querySelector("[data-nota]").value },
+    }).then(({ message: r }) => {
+      if (r && r.ok) { msg.textContent = `${r.viaje}: ${r.estado_operativo}.`; window.location.reload(); return; }
+      msg.textContent = r && r.error === "transicion_invalida"
+        ? `No se puede pasar de «${r.estado_actual}» a «${r.estado_solicitado}».`
+        : "No se pudo actualizar el viaje.";
+    }).catch(() => { msg.textContent = "No se pudo actualizar el viaje."; }).always(() => { btn.disabled = false; });
   });
 });
 // WhatsApp para cotizaciones

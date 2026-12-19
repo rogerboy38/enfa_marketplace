@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_to_date, cint, get_datetime, now_datetime, today
+from frappe.utils import add_to_date, cint, get_datetime, now, now_datetime, today
 
 from enfa_marketplace import comisiones
 from enfa_marketplace.portal import require_party
@@ -29,6 +29,7 @@ class Viaje(Document):
 		self.set_fecha_limite_cotizacion()
 
 	def validate(self):
+		self.validate_estado_operativo()
 		self.validate_ruta()
 		self.validate_rating()
 		self.validate_asignacion()
@@ -76,6 +77,57 @@ class Viaje(Document):
 	def cotizaciones_cerradas(self):
 		"""True once the bid deadline has passed (no new bids, no tarifa changes)."""
 		return bool(self.fecha_limite_cotizacion) and get_datetime(self.fecha_limite_cotizacion) <= now_datetime()
+
+	def estados_operativos(self):
+		"""estado_operativo options in lifecycle order: the order lives only in the DocType (Adjudicado … Entregado)."""
+		return [e for e in (self.meta.get_field("estado_operativo").options or "").split("\n") if e]
+
+	def validate_estado_operativo(self):
+		"""Operational lifecycle of an awarded trip (instructions-26121901). Forward only; same state is a no-op.
+		It refines the tracking status: any step after the first means En Transito, the last one means Entregado.
+		The older status path (carrier's En Transito / Entregado buttons, desk) moves estado_operativo along.
+		Every change is recorded in bitacora_operativa (from, to, user, time, nota)."""
+		estados = self.estados_operativos()
+		before = self.get_doc_before_save()
+		anterior = before.estado_operativo if before else None
+		if not self.cotizacion_aceptada:
+			if self.estado_operativo:
+				frappe.throw(_("Solo un viaje adjudicado tiene estado operativo."))
+			return
+		if self.estado_operativo and self.estado_operativo not in estados:
+			frappe.throw(_("Estado operativo no válido: {0}.").format(self.estado_operativo))
+		if not self.estado_operativo:
+			self.estado_operativo = estados[0]
+		if self.estado_operativo == (anterior or None) and before and before.status != self.status:
+			# status moved by the older path: keep estado_operativo consistent with it
+			if self.status == "En Transito" and self.estado_operativo == estados[0]:
+				self.estado_operativo = estados[1]
+			elif self.status == "Entregado":
+				self.estado_operativo = estados[-1]
+		if self.estado_operativo == anterior:
+			return
+		if anterior in estados and estados.index(self.estado_operativo) < estados.index(anterior):
+			frappe.throw(
+				_("No se puede regresar el estado operativo de «{0}» a «{1}»: solo avanza.").format(
+					anterior, self.estado_operativo
+				),
+				title=_("Transición no válida"),
+			)
+		if self.status in ("Asignado", "En Transito"):
+			if self.estado_operativo == estados[-1]:
+				self.status = "Entregado"
+			elif self.estado_operativo != estados[0]:
+				self.status = "En Transito"
+		self.append(
+			"bitacora_operativa",
+			{
+				"fecha": now(),
+				"estado_anterior": anterior,
+				"estado_nuevo": self.estado_operativo,
+				"usuario": frappe.session.user,
+				"nota": self.flags.nota_estado_operativo,
+			},
+		)
 
 	def validate_ruta(self):
 		if self.origen and self.destino and self.origen.strip().casefold() == self.destino.strip().casefold():

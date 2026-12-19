@@ -428,6 +428,9 @@ class TestEstadosCotizacion(BaseWhatsApp):
 		self.assertEqual(self.estado(cf), "Aceptada")
 		v = frappe.get_doc("Viaje", viaje)
 		self.assertEqual((v.status, v.cotizacion_aceptada), ("Asignado", barata.name))
+		# the award starts the operational lifecycle (instructions-26121901), logged once
+		self.assertEqual(v.estado_operativo, "Adjudicado")
+		self.assertEqual([(b.estado_anterior or None, b.estado_nuevo) for b in v.bitacora_operativa], [(None, "Adjudicado")])
 		self.assertEqual(frappe.db.get_value("Cotizacion Transportista", barata.name, "status"), "Aceptada")
 		self.assertEqual(frappe.db.count("Cotizacion Transportista", {"viaje": viaje, "status": "Rechazada"}), 1)
 		self.assertEqual(frappe.db.count("Viaje", {"cotizacion_flete": cf}), 1)  # no second trip
