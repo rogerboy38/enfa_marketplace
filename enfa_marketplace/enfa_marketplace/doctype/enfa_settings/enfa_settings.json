@@ -18,6 +18,7 @@
   "whatsapp_plataforma",
   "whatsapp_secreto_firma",
   "palabras_aceptacion_cliente",
+  "mensajes_estado_operativo",
   "section_widget",
   "dominios_correo_desechable"
  ],
@@ -95,6 +96,12 @@
    "description": "Una por línea. Solo estas respuestas del cliente por WhatsApp aceptan una oferta (confirmar_aceptacion_cliente): sin mayúsculas, acentos ni signos, y la respuesta completa (\"no acepto\" no acepta). Las líneas que empiezan con # se ignoran."
   },
   {
+   "fieldname": "mensajes_estado_operativo",
+   "fieldtype": "Small Text",
+   "label": "Mensajes de estado operativo al cliente",
+   "description": "Una por línea: Estado | mensaje. estado_operativo_viaje (WhatsApp) responde al cliente con el mensaje de su estado; {transportista} se reemplaza por el nombre del transportista. Las líneas que empiezan con # se ignoran."
+  },
+  {
    "fieldname": "section_widget",
    "fieldtype": "Section Break",
    "label": "Cotizador público (widget)"
@@ -109,7 +116,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-18 12:00:00.000000",
+ "modified": "2026-12-19 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

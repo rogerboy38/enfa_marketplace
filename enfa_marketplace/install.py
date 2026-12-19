@@ -28,6 +28,7 @@ def after_install():
 	from enfa_marketplace.patches.v1_2 import (
 		dominios_correo_desechable,
 		etapa_venta_cotizar,
+		mensajes_estado_operativo,
 		pagina_privacidad,
 		palabras_aceptacion_cliente,
 	)
@@ -36,6 +37,7 @@ def after_install():
 	dominios_correo_desechable.execute()
 	pagina_privacidad.execute()
 	palabras_aceptacion_cliente.execute()
+	mensajes_estado_operativo.execute()
 	ensure_datos_maestros()
 
 

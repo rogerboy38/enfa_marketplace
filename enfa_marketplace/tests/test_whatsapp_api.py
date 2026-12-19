@@ -962,7 +962,9 @@ class TestEstadoOperativoCliente(BaseWhatsApp):
 		dos, _, _ = self.viaje_aceptado(destino="Torreón, Coah.")
 		r = self.consultar()[1]
 		self.assertEqual(sorted(v["viaje"] for v in r["viajes"]), sorted([uno.name, dos.name]))
-		self.assertEqual(set(r["viajes"][0]), {"viaje", "estado_operativo", "fecha_actualizacion", "transportista"})
+		self.assertEqual(
+			set(r["viajes"][0]), {"viaje", "estado_operativo", "fecha_actualizacion", "transportista", "mensaje_estado"}
+		)
 		self.assertNotIn("tarifa", json.dumps(r))
 		self.assertNotIn("comision", json.dumps(r))
 		# a delivered trip is no longer "in progress": the other one is returned alone
@@ -971,3 +973,34 @@ class TestEstadoOperativoCliente(BaseWhatsApp):
 		doc.save()
 		self.assertEqual(self.consultar()[1]["viaje"], uno.name)
 		self.assertEqual(self.consultar(viaje=dos.name)[1]["estado_operativo"], "Entregado")  # explicit still works
+
+	def test_mensaje_estado_por_cada_estado(self):
+		"""instructions-26121903: a customer message for every state, from ENFA Settings (seeded by the patch)."""
+		from enfa_marketplace.api.whatsapp import MENSAJE_ESTADO_NEUTRAL, mensaje_estado
+		from enfa_marketplace.patches.v1_2.mensajes_estado_operativo import MENSAJES_INICIALES
+
+		frappe.db.set_single_value("ENFA Settings", "mensajes_estado_operativo", MENSAJES_INICIALES)  # rolled back
+		viaje, _, _ = self.viaje_aceptado()
+		doc = frappe.get_doc("Viaje", viaje.name)
+		vistos = set()
+		for estado in doc.estados_operativos():
+			if estado != doc.estado_operativo:
+				doc.estado_operativo = estado
+				doc.save()
+			r = self.consultar(viaje=viaje.name)[1]
+			self.assertEqual(r["estado_operativo"], estado)
+			self.assertTrue(r["mensaje_estado"].strip(), estado)
+			self.assertNotEqual(r["mensaje_estado"], MENSAJE_ESTADO_NEUTRAL, estado)
+			vistos.add(r["mensaje_estado"])
+			texto = json.dumps(r)
+			for prohibido in ("tarifa", "comision", "estado_financiero"):
+				self.assertNotIn(prohibido, texto)
+			if estado == "Adjudicado":
+				self.assertEqual(
+					r["mensaje_estado"],
+					f"Tu viaje fue adjudicado a {PREFIJO} Transp 1. Estamos coordinando la recolección.",
+				)
+		self.assertEqual(len(vistos), 8)  # one distinct message per state
+		self.assertEqual(r["mensaje_estado"], "Tu carga fue entregada. Gracias por usar ENFA.")
+		self.assertEqual(mensaje_estado(None, "X"), MENSAJE_ESTADO_NEUTRAL)
+		self.assertEqual(mensaje_estado("", "X"), MENSAJE_ESTADO_NEUTRAL)

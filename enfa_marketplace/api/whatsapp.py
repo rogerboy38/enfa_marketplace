@@ -693,14 +693,30 @@ def _adjudicada(viaje):
 	)
 
 
+MENSAJE_ESTADO_NEUTRAL = "Estamos revisando el estado de tu viaje. Te avisamos en cuanto haya novedades."
+
+
+def mensaje_estado(estado, transportista):
+	"""Customer text for an estado_operativo, from ENFA Settings.mensajes_estado_operativo ("Estado | mensaje" per
+	line, {transportista} replaced; instructions-26121903). Empty or unconfigured state → a neutral message."""
+	texto = frappe.db.get_single_value("ENFA Settings", "mensajes_estado_operativo") or ""
+	for linea in texto.splitlines():
+		clave, sep, mensaje = linea.partition("|")
+		if sep and not clave.strip().startswith("#") and estado and clave.strip() == estado and mensaje.strip():
+			return mensaje.strip().replace("{transportista}", transportista or "el transportista")
+	return MENSAJE_ESTADO_NEUTRAL
+
+
 def _estado_operativo(doc, cot, completo):
 	"""Customer-authorized fields only: never tarifa, commission, financial states or other pricing."""
 	ultimo = doc.bitacora_operativa[-1].fecha if doc.get("bitacora_operativa") else doc.modified
+	transportista = frappe.db.get_value("Supplier", cot.transportista, "supplier_name")
 	datos = {
 		"viaje": doc.name,
 		"estado_operativo": doc.estado_operativo,
 		"fecha_actualizacion": get_datetime(ultimo).strftime("%Y-%m-%d %H:%M:%S"),
-		"transportista": frappe.db.get_value("Supplier", cot.transportista, "supplier_name"),
+		"transportista": transportista,
+		"mensaje_estado": mensaje_estado(doc.estado_operativo, transportista),
 	}
 	if completo:
 		datos["cotizacion_flete"] = doc.cotizacion_flete or frappe.db.get_value(
