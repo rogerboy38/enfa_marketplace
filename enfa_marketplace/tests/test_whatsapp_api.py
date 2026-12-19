@@ -324,6 +324,7 @@ class TestCliente(BaseWhatsApp):
 		self.assertEqual((status, r["total_cotizaciones"]), (200, 2))
 		self.assertEqual([c["precio_cliente"] for c in r["cotizaciones"]], [19000, 21000])
 		self.assertEqual(r["cotizaciones"][1]["calificacion"], 4.0)
+		self.assertEqual({c["status"] for c in r["cotizaciones"]}, {"Enviada"})
 		texto = json.dumps(r)
 		self.assertNotIn("tarifa", texto)
 		self.assertNotIn("comision", texto)

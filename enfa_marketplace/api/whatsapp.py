@@ -505,7 +505,7 @@ def listar_cotizaciones(telefono, args):
 	filas = frappe.get_all(
 		"Cotizacion Transportista",
 		filters={"viaje": viaje.name, "status": "Enviada"},
-		fields=["name", "transportista", "precio_cliente", "moneda"],
+		fields=["name", "transportista", "precio_cliente", "moneda", "status"],
 		order_by="precio_cliente asc, creation asc",
 	)
 	if not filas:
@@ -522,6 +522,7 @@ def listar_cotizaciones(telefono, args):
 				"calificacion": calificacion_transportista(f.transportista),
 				"precio_cliente": flt(f.precio_cliente),
 				"moneda": f.moneda,
+				"status": f.status,  # always Enviada (filter above); lets the agent check eligibility
 				**con_iva(f.precio_cliente, tasa),
 			}
 			for f in filas[:limite]
