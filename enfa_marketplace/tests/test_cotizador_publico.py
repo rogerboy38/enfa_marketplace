@@ -113,10 +113,14 @@ class TestCotizadorPublico(BasePublico):
 		self.assertEqual(frappe.db.count("Cotizacion Flete"), antes)
 
 	def test_cotizacion_publica_pide_cliente_para_viaje(self):
+		# a folio quote is an estimate without a trip (instructions-26121805): Enviada, never Cotizada, and it opens
+		# a trip only for a known customer
 		cf = self.cf(self.cotizar()["folio"])
-		cf.reload()
-		cf.estado = "Aceptada"
-		self.assertRaises(frappe.ValidationError, cf.save)
+		self.assertEqual((cf.docstatus, cf.estado, cf.viaje), (1, "Enviada", None))
+		for estado in ("Cotizada", "Aceptada"):
+			cf.reload()
+			cf.estado = estado
+			self.assertRaises(frappe.ValidationError, cf.save)
 
 	def test_validaciones(self):
 		self.assertRaises(frappe.ValidationError, self.cotizar, sitio_web="http://spam")

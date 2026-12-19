@@ -284,7 +284,9 @@ class TestCliente(BaseWhatsApp):
 		self.assertEqual((flt(viaje.peso_kg), flt(viaje.precio_estimado)), (18000, r["precio_sugerido"]))
 		self.assertTrue(viaje.fecha_limite_cotizacion)
 		cf = frappe.get_doc("Cotizacion Flete", viaje.cotizacion_flete)
-		self.assertEqual((cf.docstatus, cf.estado, cf.viaje), (1, "Aceptada", viaje.name))
+		# published, not accepted: the customer accepts a carrier bid later (instructions-26121804)
+		self.assertEqual((cf.docstatus, cf.estado, cf.viaje), (1, "Enviada", viaje.name))
+		self.assertEqual((r["cotizacion_flete"], r["estado"]), (cf.name, "Enviada"))
 		self.assertEqual(flt(viaje.precio_cotizado), flt(cf.precio_sugerido))
 
 	def test_errores_de_cotizacion(self):
@@ -368,6 +370,163 @@ class TestCliente(BaseWhatsApp):
 		self.assertEqual(self.llamar("estado_viaje", TEL_DESCONOCIDO, viaje=viaje.name)[1], {"puede_ver": False})
 		self.assertEqual(self.llamar("estado_viaje", TEL_CLIENTE, viaje="VIA-NO-EXISTE")[1], {"puede_ver": False})
 
+
+
+class TestEstadosCotizacion(BaseWhatsApp):
+	"""instructions-26121804/05: Borrador → Enviada (published, trip open) → Cotizada (first bid) → Aceptada (the
+	customer explicitly accepts an offer). Never Aceptada on creation."""
+
+	def setUp(self):
+		super().setUp()
+		from enfa_marketplace.patches.v1_2.palabras_aceptacion_cliente import PALABRAS_INICIALES
+
+		frappe.db.set_single_value("ENFA Settings", "palabras_aceptacion_cliente", PALABRAS_INICIALES)  # rolled back
+
+	def cotizar(self):
+		cuerpo = {"origen": "Querétaro, Qro.", "destino": "Monterrey, N.L.", "tipo_de_unidad": self.unidad_con_costos(),
+		          "fecha": add_days(today(), 5)}
+		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=self.ruta(580)):
+			status, r = self.llamar("cotizar_y_crear_viaje", TEL_CLIENTE, input=cuerpo)
+		self.assertEqual(status, 200, r)
+		return r["viaje"], r["cotizacion_flete"]
+
+	def estado(self, cf):
+		return frappe.db.get_value("Cotizacion Flete", cf, "estado")
+
+	def confirmar(self, viaje, respuesta="Acepto", **kw):
+		return self.llamar("confirmar_aceptacion_cliente", TEL_CLIENTE, input={"viaje": viaje, "respuesta": respuesta, **kw})[1]
+
+	def test_flujo_completo(self):
+		viaje, cf = self.cotizar()
+		self.assertEqual(self.estado(cf), "Enviada")
+		versiones = [json.loads(v)["changed"] for v in frappe.get_all(
+			"Version", {"ref_doctype": "Cotizacion Flete", "docname": cf}, pluck="data")]
+		self.assertFalse(any(c[0] == "estado" and c[2] == "Aceptada" for cambios in versiones for c in cambios))
+		self.assertEqual(self.confirmar(viaje), {"error": "sin_cotizaciones", "estado": "Enviada"})
+
+		# a bid over WhatsApp → Cotizada; more bids keep it Cotizada; registrar_cotizacion never accepts
+		r = self.llamar("registrar_cotizacion", TEL_T1, input={"viaje": viaje, "tarifa": 21000, "vehiculo": self.v1})[1]
+		self.assertTrue(r["ok"], r)
+		self.assertEqual(self.estado(cf), "Cotizada")
+		barata = self.ofertar(viaje, self.t2, self.v2, 19000)
+		self.assertEqual(self.estado(cf), "Cotizada")
+		self.assertEqual(frappe.db.get_value("Viaje", viaje, "status"), "Abierto")
+
+		# staff cannot just set Aceptada; a reply that is not an acceptance changes nothing
+		doc = frappe.get_doc("Cotizacion Flete", cf)
+		doc.estado = "Aceptada"
+		self.assertRaises(frappe.ValidationError, doc.save)
+		for respuesta in ("no acepto", "lo pienso", "acepto?? no", ""):
+			r = self.confirmar(viaje, respuesta)
+			self.assertIn(r["error"], ("respuesta_no_es_aceptacion", "falta_campo"), respuesta)
+		self.assertEqual(self.estado(cf), "Cotizada")
+
+		# explicit acceptance, no bid named → the best offer (cheapest), as listar_cotizaciones shows it
+		r = self.confirmar(viaje, "¡Sí, acepto!")
+		self.assertEqual((r["ok"], r["estado"], r["cotizacion"], r["precio_cliente"]), (True, "Aceptada", barata.name, 19000))
+		self.assertEqual(self.estado(cf), "Aceptada")
+		v = frappe.get_doc("Viaje", viaje)
+		self.assertEqual((v.status, v.cotizacion_aceptada), ("Asignado", barata.name))
+		self.assertEqual(frappe.db.get_value("Cotizacion Transportista", barata.name, "status"), "Aceptada")
+		self.assertEqual(frappe.db.count("Cotizacion Transportista", {"viaje": viaje, "status": "Rechazada"}), 1)
+		self.assertEqual(frappe.db.count("Viaje", {"cotizacion_flete": cf}), 1)  # no second trip
+		self.assertNotIn("tarifa", json.dumps(r))
+
+		# idempotent; another offer after the award is refused; Aceptada is final
+		self.assertEqual(self.confirmar(viaje, "ACEPTADA", cotizacion=barata.name)["cotizacion"], barata.name)
+		otra = frappe.db.get_value("Cotizacion Transportista", {"viaje": viaje, "status": "Rechazada"})
+		self.assertEqual(self.confirmar(viaje, cotizacion=otra), {"error": "cotizacion_ya_aceptada", "cotizacion": barata.name})
+		self.assertEqual(frappe.db.count("Comment", {"reference_name": viaje, "content": ["like", "%aceptada por el cliente%"]}), 1)
+		doc = frappe.get_doc("Cotizacion Flete", cf)
+		doc.estado = "Rechazada"
+		self.assertRaises(frappe.ValidationError, doc.save)
+
+	def test_oferta_elegida_y_ajena(self):
+		viaje, cf = self.cotizar()
+		cara = self.ofertar(viaje, self.t1, self.v1, 25000)
+		self.ofertar(viaje, self.t2, self.v2, 19000)
+		otro_viaje, _ = self.cotizar()
+		ajena = self.ofertar(otro_viaje, self.t1, self.v1, 20000)
+		self.assertEqual(self.confirmar(viaje, cotizacion=ajena.name), {"error": "cotizacion_no_encontrada"})
+		otro = self.crear_cliente(f"{PREFIJO} Otro Cliente")
+		frappe.db.set_value("Customer", otro, "custom_whatsapp", TEL_DESCONOCIDO)
+		r = self.llamar("confirmar_aceptacion_cliente", TEL_DESCONOCIDO, input={"viaje": viaje, "respuesta": "Acepto"})[1]
+		self.assertEqual(r, {"error": "viaje_no_encontrado"})
+		r = self.confirmar(viaje, "aceptar", cotizacion=cara.name)  # the customer may pick a dearer offer
+		self.assertEqual((r["cotizacion"], r["precio_cliente"]), (cara.name, 25000))
+
+	def test_aceptar_en_portal(self):
+		# a bid accepted on the portal or by aceptar_cotizacion (CotizacionTransportista.aceptar): Cotizada → Aceptada
+		viaje, cf = self.cotizar()
+		cot = self.ofertar(viaje, self.t1, self.v1, 20000)
+		self.assertEqual(self.estado(cf), "Cotizada")
+		cot.aceptar()
+		self.assertEqual(self.estado(cf), "Aceptada")
+
+	def test_desk_respaldo(self):
+		from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.cotizacion_flete import confirmar_aceptacion_cliente
+
+		viaje, cf = self.cotizar()
+		self.assertRaises(frappe.ValidationError, confirmar_aceptacion_cliente, cf)  # Enviada: no offers yet
+		cot = self.ofertar(viaje, self.t1, self.v1, 20000)
+		r = frappe.get_doc("Cotizacion Flete", cf).confirmar_aceptacion(bid_name=cot.name)
+		self.assertEqual((r.estado, r.cotizacion), ("Aceptada", cot.name))
+		self.assertEqual(confirmar_aceptacion_cliente(cf).cotizacion, cot.name)  # idempotent
+
+	def test_transiciones_invalidas(self):
+		viaje, cf = self.cotizar()
+		doc = frappe.get_doc("Cotizacion Flete", cf)
+		doc.estado = "Aceptada"  # Enviada → Aceptada on a published quote: no offers yet
+		self.assertRaises(frappe.ValidationError, doc.save)
+		doc = frappe.get_doc("Cotizacion Flete", cf)
+		doc.estado = "Rechazada"
+		doc.save()
+		for estado in ("Enviada", "Cotizada", "Aceptada"):
+			doc = frappe.get_doc("Cotizacion Flete", cf)
+			doc.estado = estado
+			self.assertRaises(frappe.ValidationError, doc.save)
+		# a bid on that trip leaves a rejected quote alone, and it cannot be accepted
+		self.ofertar(viaje, self.t1, self.v1, 20000)
+		self.assertEqual(self.estado(cf), "Rechazada")
+		self.assertEqual(self.confirmar(viaje), {"error": "cotizacion_no_aceptable", "estado": "Rechazada"})
+
+	def test_respuestas_de_aceptacion(self):
+		from enfa_marketplace.api.whatsapp import es_aceptacion
+
+		for si in ("Aceptada", "acepto", "¡Sí, acepto!", "SI ACEPTO", " Aceptar. ", "aceptó"):
+			self.assertTrue(es_aceptacion(si), si)
+		for no in ("no acepto", "acepto pero mas barato", "ok", "si", "", None):
+			self.assertFalse(es_aceptacion(no), no)
+		frappe.db.set_single_value("ENFA Settings", "palabras_aceptacion_cliente", "# sin respuestas\n")
+		self.assertFalse(es_aceptacion("Acepto"))  # an empty list accepts nothing
+
+	def test_cotizada_solo_con_viaje_y_desk_sigue_igual(self):
+		from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.test_cotizacion_flete import _doc
+
+		cf = _doc(cliente=self.cliente, origen="Saltillo, Coah.", destino="Monterrey, NL",
+		          tipo_de_unidad=self.unidad, tarifas_manuales=1).insert()
+		cf.submit()
+		self.assertEqual(self.estado(cf.name), "Enviada")
+		cf.reload()
+		cf.estado = "Cotizada"  # no trip, so no bids
+		self.assertRaises(frappe.ValidationError, cf.save)
+		# Desk: the customer accepted the staff quote → Aceptada opens its trip (unchanged)
+		cf.reload()
+		cf.estado = "Aceptada"
+		cf.save()
+		self.assertTrue(cf.viaje)
+		self.assertEqual(frappe.db.get_value("Viaje", cf.viaje, "status"), "Abierto")
+		# bids on that trip leave the accepted quote Aceptada
+		self.ofertar(cf.viaje, self.t1, self.v1, 20000)
+		self.assertEqual(self.estado(cf.name), "Aceptada")
+
+	def test_expirar_no_toca_cotizacion_publicada(self):
+		from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.cotizacion_flete import expirar_cotizaciones
+
+		viaje, cf = self.cotizar()
+		frappe.db.set_value("Cotizacion Flete", cf, "vigencia_hasta", add_days(today(), -1))
+		expirar_cotizaciones()
+		self.assertEqual(self.estado(cf), "Enviada")
 
 class TestTransportista(BaseWhatsApp):
 	def test_registrar_neto_y_actualizar(self):

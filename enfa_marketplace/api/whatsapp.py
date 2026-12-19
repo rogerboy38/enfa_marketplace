@@ -24,6 +24,7 @@ import hmac
 import json
 import re
 import time
+import unicodedata
 
 import frappe
 import requests
@@ -385,8 +386,10 @@ def identify_contact(telefono, args):
 
 @endpoint
 def cotizar_y_crear_viaje(telefono, args):
-	"""Customer: route + Cotizacion Flete engine → accepted quote → Viaje (Abierto, fans out to carriers).
-	The price returned is an ESTIMATE; the final price is the accepted carrier bid's precio_cliente (K1)."""
+	"""Customer: route + Cotizacion Flete engine → quote Enviada → published: its Viaje opens (Abierto, fans out to
+	carriers). The price returned is an ESTIMATE; the final price is the accepted carrier bid's precio_cliente (K1).
+	The quote is never accepted here (instructions-26121804): the first bid makes it Cotizada, and it becomes Aceptada
+	only when the customer explicitly accepts a bid (listar_cotizaciones → aceptar_cotizacion)."""
 	from enfa_marketplace import estimacion
 
 	cliente = cliente_de(telefono)
@@ -458,16 +461,13 @@ def cotizar_y_crear_viaje(telefono, args):
 		cf.insert()
 		if flt(cf.precio_sugerido) <= 0:
 			raise ErrorCanal("sin_perfil_costos")
-		cf.submit()
-		cf.reload()  # stored precision; Update after Submit compares every field with the database
-		cf.flags.ignore_permissions = True
-		cf.estado = "Aceptada"
+		cf.submit()  # Borrador → Enviada
 		cf.flags.valores_viaje = {
 			"peso_kg": peso_kg or None,
 			"precio_estimado": flt(cf.precio_sugerido, 2),
 			"fuente_estimado": ruta.fuente,
 		}
-		cf.save()  # on_update_after_submit → crear_viaje()
+		cf.publicar()  # opens the Viaje for carrier bids; the quote stays Enviada
 	finally:
 		frappe.flags.mute_messages = mute
 	viaje = frappe.get_doc("Viaje", cf.viaje)
@@ -479,6 +479,8 @@ def cotizar_y_crear_viaje(telefono, args):
 	return {
 		"ok": True,
 		"viaje": viaje.name,
+		"cotizacion_flete": cf.name,
+		"estado": cf.estado,
 		"customer": cliente,
 		"customer_created": bool(cliente_nuevo and cliente_nuevo["created"]),
 		"precio_sugerido": flt(cf.precio_sugerido, 2),
@@ -530,7 +532,9 @@ def listar_cotizaciones(telefono, args):
 @endpoint
 def aceptar_cotizacion(telefono, args):
 	"""Customer: award the trip. Calls CotizacionTransportista.aceptar() (lock, model branch, documents), never a
-	copy of it (K5). Idempotent: accepting the already-accepted bid again returns the same result."""
+	copy of it (K5); that also makes the trip's Cotizacion Flete Aceptada. The agent calls this only after the
+	customer explicitly accepts an offer shown by listar_cotizaciones. Idempotent: accepting the already-accepted bid
+	again returns the same result."""
 	cliente = _cliente(telefono)
 	_requerir(args, "cotizacion")
 	if not frappe.db.exists("Cotizacion Transportista", args.cotizacion):
@@ -572,6 +576,83 @@ def aceptar_cotizacion(telefono, args):
 		"Info", _("Cotización {0} aceptada por WhatsApp ({1}).").format(cot.name, variantes_telefono(telefono)[0])
 	)
 	return resultado(aviso)
+
+
+def _normalizar_respuesta(texto):
+	"""Lowercase, no accents, no punctuation, single spaces: "¡Sí, acepto!" → "si acepto"."""
+	texto = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().lower()
+	return " ".join(re.sub(r"[^a-z0-9 ]+", " ", texto).split())
+
+
+def es_aceptacion(texto):
+	"""True when the whole reply is one of ENFA Settings.palabras_aceptacion_cliente (instructions-26121805). The
+	whole reply, so "no acepto" never accepts; an empty list accepts nothing."""
+	palabras = frappe.db.get_single_value("ENFA Settings", "palabras_aceptacion_cliente") or ""
+	validas = {
+		_normalizar_respuesta(linea) for linea in palabras.splitlines() if linea.strip() and not linea.strip().startswith("#")
+	}
+	respuesta = _normalizar_respuesta(texto)
+	return bool(respuesta) and respuesta in validas
+
+
+@endpoint
+def confirmar_aceptacion_cliente(telefono, args):
+	"""Customer: explicit acceptance of an offer (instructions-26121805). Call it with the customer's own reply in
+	`respuesta`; only a reply listed in ENFA Settings (Aceptada, Acepto, Sí acepto, Aceptar) accepts. `viaje` or
+	`cotizacion_flete` names the quote; `cotizacion` (a bid from listar_cotizaciones) is optional, empty = the best
+	offer. Cotizada → Aceptada and the trip is awarded (CotizacionTransportista.aceptar). Idempotent."""
+	from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete import cotizacion_flete as cf_mod
+
+	cliente = _cliente(telefono)
+	_requerir(args, "respuesta")
+	if not es_aceptacion(args.respuesta):
+		raise ErrorCanal("respuesta_no_es_aceptacion")
+	nombre_viaje = args.get("viaje")
+	if not nombre_viaje and args.get("cotizacion_flete"):
+		nombre_viaje = frappe.db.get_value("Cotizacion Flete", args.cotizacion_flete, "viaje")
+	if not nombre_viaje and not args.get("cotizacion_flete"):
+		raise ErrorCanal("falta_campo", campo="viaje")
+	viaje = _viaje_del_cliente(cliente, nombre_viaje)  # viaje_no_encontrado for another customer's trip
+	cf = frappe.db.get_value("Cotizacion Flete", {"viaje": viaje.name, "docstatus": 1}, ["name", "estado"], as_dict=True)
+	if not cf or (args.get("cotizacion_flete") and args.cotizacion_flete != cf.name):
+		raise ErrorCanal("cotizacion_no_encontrada")
+	bid = args.get("cotizacion") or None
+	datos_bid = bid and frappe.db.get_value("Cotizacion Transportista", bid, ["viaje", "status"], as_dict=True)
+	if bid and (not datos_bid or datos_bid.viaje != viaje.name):
+		raise ErrorCanal("cotizacion_no_encontrada")
+	if cf.estado == "Aceptada":
+		if not viaje.cotizacion_aceptada or (bid and bid != viaje.cotizacion_aceptada):
+			raise ErrorCanal("cotizacion_ya_aceptada", cotizacion=viaje.cotizacion_aceptada)
+	elif cf.estado != "Cotizada":
+		raise ErrorCanal("sin_cotizaciones" if cf.estado == "Enviada" else "cotizacion_no_aceptable", estado=cf.estado)
+	elif bid and datos_bid.status != "Enviada":
+		raise ErrorCanal("cotizacion_no_enviada", status=datos_bid.status)
+	try:
+		r = cf_mod.confirmar_aceptacion_cliente(cf.name, bid)
+	except frappe.ValidationError:
+		# lost a race with another acceptance: report the state the trip is in now
+		frappe.db.rollback(save_point="enfa_whatsapp")
+		frappe.clear_last_message()
+		raise ErrorCanal("viaje_no_adjudicable", status=frappe.db.get_value("Viaje", viaje.name, "status"))
+	if r.cotizacion != viaje.cotizacion_aceptada:  # newly accepted (not the idempotent repeat)
+		frappe.get_doc("Viaje", viaje.name).add_comment(
+			"Info",
+			_("Oferta {0} aceptada por el cliente por WhatsApp ({1}): «{2}».").format(
+				r.cotizacion, variantes_telefono(telefono)[0], str(args.respuesta)[:60]
+			),
+		)
+	transportista = frappe.db.get_value("Cotizacion Transportista", r.cotizacion, "transportista")
+	return {
+		"ok": True,
+		"cotizacion_flete": r.cotizacion_flete,
+		"estado": r.estado,
+		"viaje": r.viaje,
+		"cotizacion": r.cotizacion,
+		"transportista": frappe.db.get_value("Supplier", transportista, "supplier_name"),
+		"precio_cliente": flt(frappe.db.get_value("Viaje", viaje.name, "precio_cliente")),
+		"moneda": frappe.db.get_value("Cotizacion Transportista", r.cotizacion, "moneda"),
+		"aviso": r.aviso,
+	}
 
 
 @endpoint

@@ -22,3 +22,4 @@ enfa_marketplace.patches.v1_2.rol_whatsapp_bot
 enfa_marketplace.patches.v1_2.etapa_venta_cotizar
 enfa_marketplace.patches.v1_2.dominios_correo_desechable
 enfa_marketplace.patches.v1_2.pagina_privacidad
+enfa_marketplace.patches.v1_2.palabras_aceptacion_cliente

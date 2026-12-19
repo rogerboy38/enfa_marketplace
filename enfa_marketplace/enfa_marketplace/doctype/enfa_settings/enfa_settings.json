@@ -17,6 +17,7 @@
   "section_whatsapp",
   "whatsapp_plataforma",
   "whatsapp_secreto_firma",
+  "palabras_aceptacion_cliente",
   "section_widget",
   "dominios_correo_desechable"
  ],
@@ -88,6 +89,12 @@
    "description": "Si se captura, cada llamada a enfa_marketplace.api.whatsapp.* debe traer X-ENFA-Timestamp (segundos Unix) y X-ENFA-Signature = HMAC-SHA256 hex de \"<timestamp>.<cuerpo>\" con este secreto (Spec v6 K3). Vacío = solo autenticación por token del usuario API."
   },
   {
+   "fieldname": "palabras_aceptacion_cliente",
+   "fieldtype": "Small Text",
+   "label": "Respuestas de aceptación del cliente",
+   "description": "Una por línea. Solo estas respuestas del cliente por WhatsApp aceptan una oferta (confirmar_aceptacion_cliente): sin mayúsculas, acentos ni signos, y la respuesta completa (\"no acepto\" no acepta). Las líneas que empiezan con # se ignoran."
+  },
+  {
    "fieldname": "section_widget",
    "fieldtype": "Section Break",
    "label": "Cotizador público (widget)"
@@ -102,7 +109,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-17 18:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

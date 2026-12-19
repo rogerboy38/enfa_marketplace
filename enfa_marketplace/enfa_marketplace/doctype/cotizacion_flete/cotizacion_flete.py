@@ -11,6 +11,15 @@ from enfa_marketplace.rates import resolver_tarifas
 
 ROUTES_API = "https://routes.googleapis.com/directions/v2:computeRoutes"
 
+# State machine (instructions-26121804): Borrador → (submit) Enviada → (first carrier bid) Cotizada → (the customer
+# accepts a bid) Aceptada. Rechazada / Expirada end a quote that was not accepted. Aceptada and the end states are final.
+TRANSICIONES = {
+	"Enviada": ("Cotizada", "Aceptada", "Rechazada", "Expirada"),
+	"Cotizada": ("Aceptada", "Rechazada", "Expirada"),
+}
+# what a trip event moves the quote to, and from which states (bid → Cotizada, award → Aceptada)
+AVANCE_POR_VIAJE = {"Cotizada": ("Enviada",), "Aceptada": ("Cotizada",)}
+
 
 class CotizacionFlete(Document):
 	def before_validate(self):
@@ -35,7 +44,23 @@ class CotizacionFlete(Document):
 		self.validate_estado()
 
 	def on_update_after_submit(self):
+		# a Desk quote with no trip yet: the customer accepted the price, so its Viaje opens now. A published quote
+		# (publicar) already has its trip; there Aceptada comes from the customer accepting a carrier bid.
 		if self.estado == "Aceptada" and not self.viaje:
+			self.crear_viaje()
+
+	@frappe.whitelist()
+	def confirmar_aceptacion(self, bid_name=None):
+		"""Desk fallback: staff record the customer's acceptance (e.g. by phone). Same path as the WhatsApp bot."""
+		self.check_permission("write")
+		return confirmar_aceptacion_cliente(self.name, bid_name)
+
+	def publicar(self):
+		"""Enviada → carriers: open the quote's Viaje (Abierto, fans out to carriers). The quote stays Enviada; the
+		first bid moves it to Cotizada and the customer's acceptance of a bid to Aceptada (avanzar_por_viaje)."""
+		if self.docstatus != 1 or self.estado != "Enviada":
+			frappe.throw(_("Solo se publica una cotización Enviada."))
+		if not self.viaje:
 			self.crear_viaje()
 
 	def set_tarifas(self):
@@ -117,10 +142,22 @@ class CotizacionFlete(Document):
 		if self.docstatus == 0 and self.estado != "Borrador":
 			frappe.throw(_("Una cotización sin enviar debe estar en Borrador; envíela (Submit) primero."))
 		before = self.get_doc_before_save()
-		if before and before.estado == "Aceptada" and self.estado != "Aceptada" and self.viaje:
-			frappe.throw(_("La cotización ya generó el viaje {0}; no puede cambiar de estado.").format(self.viaje))
+		if before and before.docstatus == 1 and before.estado != self.estado:
+			if before.estado == "Aceptada" and self.viaje:
+				frappe.throw(_("La cotización ya generó el viaje {0}; no puede cambiar de estado.").format(self.viaje))
+			if self.estado not in TRANSICIONES.get(before.estado, ()):
+				frappe.throw(_("Una cotización {0} no puede pasar a {1}.").format(_(before.estado), _(self.estado)))
+		if self.estado == "Cotizada" and not self.viaje:
+			frappe.throw(_("Solo una cotización publicada (con viaje) recibe ofertas de transportistas."))
 		if self.estado == "Aceptada" and flt(self.precio_sugerido) <= 0:
 			frappe.throw(_("No se puede aceptar una cotización con precio 0."))
+		if self.estado == "Aceptada" and before and before.estado != "Aceptada" and self.viaje:
+			# published quote: Aceptada only from Cotizada, through the customer's acceptance of a carrier bid
+			# (confirmar_aceptacion_cliente / CotizacionTransportista.aceptar). Without a trip (Desk) Aceptada opens it.
+			if before.estado != "Cotizada":
+				frappe.throw(_("El viaje {0} aún no tiene ofertas de transportistas.").format(self.viaje))
+			if not frappe.db.get_value("Viaje", self.viaje, "cotizacion_aceptada"):
+				frappe.throw(_("El cliente debe aceptar una oferta de transportista del viaje {0}.").format(self.viaje))
 
 	def crear_viaje(self):
 		"""The accepted quote opens its Viaje. flags.valores_viaje adds trip fields the quote does not carry
@@ -187,11 +224,68 @@ class CotizacionFlete(Document):
 		self.calcular()
 
 
+def confirmar_aceptacion_cliente(cotizacion_flete, bid_name=None):
+	"""The customer accepted an offer (instructions-26121805): Cotizada → Aceptada. Awards the trip through
+	CotizacionTransportista.aceptar() (chosen bid Aceptada, the other open bids Rechazada, Viaje Asignado, orders),
+	which also moves this quote to Aceptada. bid_name: the chosen Cotizacion Transportista; empty = the best open
+	offer (cheapest precio_cliente, then earliest, as listar_cotizaciones shows them). Idempotent: confirming the
+	already-accepted bid again returns the same result; another bid after the award is refused. Callers check that
+	the customer may act on this quote (the WhatsApp endpoint, or Desk write permission)."""
+	cf = frappe.get_doc("Cotizacion Flete", cotizacion_flete)
+	if cf.docstatus != 1 or not cf.viaje:
+		frappe.throw(_("La cotización {0} no está publicada a transportistas.").format(cf.name))
+	aceptada = frappe.db.get_value("Viaje", cf.viaje, "cotizacion_aceptada")
+
+	def resultado(cotizacion, aviso=None):
+		return frappe._dict(cotizacion_flete=cf.name, estado=frappe.db.get_value(cf.doctype, cf.name, "estado"),
+		                    viaje=cf.viaje, cotizacion=cotizacion, aviso=aviso)
+
+	if cf.estado == "Aceptada":
+		if aceptada and (not bid_name or bid_name == aceptada):
+			return resultado(aceptada)
+		frappe.throw(_("La cotización {0} ya fue aceptada con la oferta {1}.").format(cf.name, aceptada or "-"))
+	if cf.estado != "Cotizada":
+		frappe.throw(
+			_("Solo se acepta una cotización Cotizada (con ofertas); {0} está {1}.").format(cf.name, _(cf.estado))
+		)
+	if bid_name:
+		bid = frappe.db.get_value("Cotizacion Transportista", bid_name, ["viaje", "status"], as_dict=True)
+		if not bid or bid.viaje != cf.viaje:
+			frappe.throw(_("La oferta {0} no es del viaje {1}.").format(bid_name, cf.viaje))
+	else:
+		bid_name = frappe.db.get_value(
+			"Cotizacion Transportista",
+			{"viaje": cf.viaje, "status": "Enviada"},
+			"name",
+			order_by="precio_cliente asc, creation asc",
+		)
+		if not bid_name:
+			frappe.throw(_("El viaje {0} no tiene ofertas abiertas.").format(cf.viaje))
+	cot = frappe.get_doc("Cotizacion Transportista", bid_name)
+	cot.flags.ignore_permissions = True
+	aviso = cot.aceptar()  # refuses a bid that is not Enviada or a trip that is no longer Abierto
+	return resultado(cot.name, aviso)
+
+
+def avanzar_por_viaje(viaje, estado):
+	"""Move the trip's quote to Cotizada (a carrier bid arrived) or Aceptada (the customer accepted a bid) when it is
+	in a state that leads there; otherwise (Desk quote already Aceptada, ended, none) leave it as it is."""
+	name = frappe.db.get_value("Viaje", viaje, "cotizacion_flete")
+	if not name:
+		return
+	cf = frappe.get_doc("Cotizacion Flete", name)
+	if cf.docstatus != 1 or cf.viaje != viaje or cf.estado not in AVANCE_POR_VIAJE[estado]:
+		return
+	cf.estado = estado
+	cf.flags.ignore_permissions = True
+	cf.save()
+
+
 def expirar_cotizaciones():
-	"""Daily: Enviada quotes past vigencia_hasta become Expirada."""
+	"""Daily: Enviada quotes past vigencia_hasta become Expirada. A published quote (with a trip) lives with its trip."""
 	for name in frappe.get_all(
 		"Cotizacion Flete",
-		filters={"docstatus": 1, "estado": "Enviada", "vigencia_hasta": ["<", today()]},
+		filters={"docstatus": 1, "estado": "Enviada", "vigencia_hasta": ["<", today()], "viaje": ["is", "not set"]},
 		pluck="name",
 	):
 		frappe.db.set_value("Cotizacion Flete", name, "estado", "Expirada")

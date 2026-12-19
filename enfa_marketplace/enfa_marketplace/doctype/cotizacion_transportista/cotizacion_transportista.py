@@ -28,6 +28,13 @@ class CotizacionTransportista(Document):
 		if self.status == "Enviada":
 			self.calcular_precio_cliente()
 
+	def on_update(self):
+		if self.status == "Enviada":
+			# a bid on a published quote's trip: the customer's quote is now Cotizada (instructions-26121804)
+			from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.cotizacion_flete import avanzar_por_viaje
+
+			avanzar_por_viaje(self.viaje, "Cotizada")
+
 	def validate_bloqueo(self):
 		"""An accepted quote is the price of record: its commercial fields can no longer change."""
 		before = self.get_doc_before_save()
@@ -134,6 +141,10 @@ class CotizacionTransportista(Document):
 		viaje.flags.via_aceptar = True
 		viaje.save()
 		crear_ordenes(viaje, self)
+		# the customer accepted this bid: only now is the trip's quote Aceptada (instructions-26121804)
+		from enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.cotizacion_flete import avanzar_por_viaje
+
+		avanzar_por_viaje(viaje.name, "Aceptada")
 		if viaje.tier == comisiones.TIER_RESELLER:
 			self.alerta_margen(viaje)
 			return None  # the customer never sees how the carrier's tarifa compares (Spec v6 6.4)
@@ -154,13 +165,19 @@ class CotizacionTransportista(Document):
 		return margen
 
 
+# quote states whose price is the one offered to the customer (Rechazada / Expirada are not)
+ESTADOS_PRECIO_VIGENTE = ("Enviada", "Cotizada", "Aceptada")
+
+
 def precio_reseller(viaje, tarifa):
-	"""Reseller price priority (Spec v6 4.4): accepted Cotizacion Flete > precio_estimado > tarifa / (1 - margin)."""
+	"""Reseller price priority (Spec v6 4.4): the trip's submitted Cotizacion Flete while its price stands (Enviada,
+	Cotizada or Aceptada: bids now arrive before the customer accepts, instructions-26121804) > precio_estimado >
+	tarifa / (1 - margin)."""
 	if viaje.cotizacion_flete:
 		flete = frappe.db.get_value(
 			"Cotizacion Flete", viaje.cotizacion_flete, ["precio_sugerido", "estado", "docstatus"], as_dict=True
 		)
-		if flete and flete.docstatus == 1 and flete.estado == "Aceptada" and flt(flete.precio_sugerido) > 0:
+		if flete and flete.docstatus == 1 and flete.estado in ESTADOS_PRECIO_VIGENTE and flt(flete.precio_sugerido) > 0:
 			return flt(flete.precio_sugerido)
 	if flt(viaje.precio_estimado) > 0:
 		return flt(viaje.precio_estimado)

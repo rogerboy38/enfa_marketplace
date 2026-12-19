@@ -267,7 +267,7 @@ class TestWidget(BaseOperacion):
 		cf = frappe.get_doc("Cotizacion Flete", viaje.cotizacion_flete)
 		self.assertRegex(cf.custom_folio_publico, r"^KOR-[A-Z2-9]{6}$")
 		self.assertEqual((cf.custom_origen_publico, cf.custom_transportista_slug, cf.viaje, cf.estado, cf.docstatus),
-		                 ("Widget", SLUG, viaje.name, "Aceptada", 1))
+		                 ("Widget", SLUG, viaje.name, "Enviada", 1))  # open for bids; Aceptada when the customer accepts one
 		self.assertEqual(frappe.db.count("Viaje", {"cotizacion_flete": cf.name}), 1)  # no second trip
 		r = public.buscar_folio_publico(cf.custom_folio_publico)
 		self.assertEqual(r["cotizacion"]["name"], cf.name)

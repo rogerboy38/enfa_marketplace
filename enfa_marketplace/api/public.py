@@ -232,9 +232,10 @@ def nuevo_folio():
 	frappe.throw(_("No pudimos generar un folio; inténtelo de nuevo."))
 
 
-def crear_cotizacion_folio(valores, estimado, slug, origen_publico, aceptar=False, folio=None):
-	"""Submitted Cotizacion Flete with a new public folio, from a route estimate (calcular_estimado). aceptar=True also
-	sets it Aceptada (a trip is already linked through valores["viaje"], so no second Viaje is created)."""
+def crear_cotizacion_folio(valores, estimado, slug, origen_publico, folio=None):
+	"""Submitted (Enviada) Cotizacion Flete with a new public folio, from a route estimate (calcular_estimado). With
+	valores["viaje"] it is the quote of a trip already open for bids: bids make it Cotizada and the customer's
+	acceptance of one Aceptada, as on WhatsApp (instructions-26121804)."""
 	cf = frappe.get_doc(
 		{
 			"doctype": "Cotizacion Flete",
@@ -254,12 +255,11 @@ def crear_cotizacion_folio(valores, estimado, slug, origen_publico, aceptar=Fals
 	frappe.flags.mute_messages = True  # no desk alerts on the customer's screen
 	try:
 		cf.insert()
+		# Same state machine as WhatsApp (instructions-26121805), never auto-accepted. Channel difference: a folio
+		# quote without a trip (widget, /cotizar-flete) is an estimate only, so it is not published to carriers and
+		# stays Enviada (it expires at vigencia_hasta); the customer continues by WhatsApp with the folio. With a
+		# trip (portal request from a carrier's page) bids make it Cotizada and the customer's acceptance Aceptada.
 		cf.submit()
-		if aceptar:
-			cf.reload()  # stored precision; Update after Submit compares every field with the database
-			cf.flags.ignore_permissions = True
-			cf.estado = "Aceptada"
-			cf.save()
 	finally:
 		frappe.flags.mute_messages = mute
 	return cf
@@ -268,7 +268,7 @@ def crear_cotizacion_folio(valores, estimado, slug, origen_publico, aceptar=Fals
 def cotizacion_publica(viaje):
 	"""Quote with a public folio for a portal trip that came from a carrier's page (Viaje.transportista_slug), from the
 	cached route estimate. Returns the Cotizacion Flete name, or None while the route is not known yet (the
-	estimate job calls this again). Same end state as the WhatsApp channel: submitted, Aceptada, linked to the trip."""
+	estimate job calls this again). Same state as the WhatsApp channel: submitted (Enviada), linked to the open trip."""
 	from enfa_marketplace.estimacion import calcular_estimado
 
 	if not viaje.transportista_slug or viaje.cotizacion_flete:
@@ -290,7 +290,6 @@ def cotizacion_publica(viaje):
 		estimado,
 		viaje.transportista_slug,
 		"Widget",
-		aceptar=True,
 	)
 	frappe.db.set_value(
 		"Viaje", viaje.name,
