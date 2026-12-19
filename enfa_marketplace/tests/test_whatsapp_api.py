@@ -914,3 +914,60 @@ class TestCrmWhatsApp(BaseWhatsApp):
 		with patch("enfa_marketplace.estimacion.calcular_ruta", return_value=self.ruta(580)):
 			r2 = self.llamar("cotizar_y_crear_viaje", self.TEL, input=cuerpo)[1]
 		self.assertEqual((r2["customer"], r2["customer_created"]), (r["customer"], False))
+
+
+class TestEstadoOperativoCliente(BaseWhatsApp):
+	"""estado_operativo_viaje (instructions-26121902): the customer asks where its trip is without a VIA-..."""
+
+	def consultar(self, telefono=TEL_CLIENTE, **entrada):
+		return self.llamar("estado_operativo_viaje", telefono, input=entrada)
+
+	def test_un_viaje_adjudicado_por_telefono(self):
+		viaje, gana, _ = self.viaje_aceptado()
+		status, r = self.consultar()
+		self.assertEqual(status, 200)
+		self.assertEqual(
+			{k: r[k] for k in ("viaje", "estado_operativo", "transportista", "cotizacion")},
+			{"viaje": viaje.name, "estado_operativo": "Adjudicado", "transportista": f"{PREFIJO} Transp 1",
+			 "cotizacion": gana.name},
+		)
+		self.assertIn("cotizacion_flete", r)
+		self.assertRegex(r["fecha_actualizacion"], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
+		texto = json.dumps(r)
+		for prohibido in ("tarifa", "comision", "estado_financiero", "precio"):
+			self.assertNotIn(prohibido, texto)
+
+	def test_viaje_explicito_propio_ajeno_y_no_adjudicado(self):
+		viaje, _, _ = self.viaje_aceptado()
+		doc = frappe.get_doc("Viaje", viaje.name)
+		doc.estado_operativo = "Cargado"
+		doc.save()
+		r = self.consultar(viaje=viaje.name)[1]
+		self.assertEqual((r["viaje"], r["estado_operativo"]), (viaje.name, "Cargado"))
+		abierto = self.crear_viaje()
+		self.assertEqual(self.consultar(viaje=abierto.name)[1], {"error": "viaje_no_adjudicado", "estado": "Abierto"})
+		self.assertEqual(self.consultar(viaje="VIA-NO-EXISTE")[1], {"error": "viaje_no_encontrado"})
+		otro = self.crear_cliente(f"{PREFIJO} Otro Cliente")
+		frappe.db.set_value("Customer", otro, "custom_whatsapp", TEL_DESCONOCIDO)
+		self.assertEqual(self.consultar(TEL_DESCONOCIDO, viaje=viaje.name)[1], {"error": "viaje_no_encontrado"})
+		self.assertEqual(self.consultar(TEL_DESCONOCIDO)[1], {"error": "sin_viaje_adjudicado"})
+
+	def test_sin_viaje_adjudicado(self):
+		self.crear_viaje()  # open, not awarded
+		self.assertEqual(self.consultar()[1], {"error": "sin_viaje_adjudicado"})
+		self.assertEqual(self.consultar(TEL_T1)[1], {"error": "no_autorizado"})  # a carrier is not a customer
+
+	def test_varios_viajes_lista_y_entregados_fuera(self):
+		uno, _, _ = self.viaje_aceptado()
+		dos, _, _ = self.viaje_aceptado(destino="Torreón, Coah.")
+		r = self.consultar()[1]
+		self.assertEqual(sorted(v["viaje"] for v in r["viajes"]), sorted([uno.name, dos.name]))
+		self.assertEqual(set(r["viajes"][0]), {"viaje", "estado_operativo", "fecha_actualizacion", "transportista"})
+		self.assertNotIn("tarifa", json.dumps(r))
+		self.assertNotIn("comision", json.dumps(r))
+		# a delivered trip is no longer "in progress": the other one is returned alone
+		doc = frappe.get_doc("Viaje", dos.name)
+		doc.estado_operativo = "Entregado"
+		doc.save()
+		self.assertEqual(self.consultar()[1]["viaje"], uno.name)
+		self.assertEqual(self.consultar(viaje=dos.name)[1]["estado_operativo"], "Entregado")  # explicit still works

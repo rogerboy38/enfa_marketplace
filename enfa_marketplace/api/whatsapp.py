@@ -686,6 +686,65 @@ def estado_viaje(telefono, args):
 	}
 
 
+def _adjudicada(viaje):
+	"""The trip's accepted bid (Cotizacion Transportista.status = Aceptada) as {name, transportista}, or None."""
+	return frappe.db.get_value(
+		"Cotizacion Transportista", {"viaje": viaje, "status": "Aceptada"}, ["name", "transportista"], as_dict=True
+	)
+
+
+def _estado_operativo(doc, cot, completo):
+	"""Customer-authorized fields only: never tarifa, commission, financial states or other pricing."""
+	ultimo = doc.bitacora_operativa[-1].fecha if doc.get("bitacora_operativa") else doc.modified
+	datos = {
+		"viaje": doc.name,
+		"estado_operativo": doc.estado_operativo,
+		"fecha_actualizacion": get_datetime(ultimo).strftime("%Y-%m-%d %H:%M:%S"),
+		"transportista": frappe.db.get_value("Supplier", cot.transportista, "supplier_name"),
+	}
+	if completo:
+		datos["cotizacion_flete"] = doc.cotizacion_flete or frappe.db.get_value(
+			"Cotizacion Flete", {"viaje": doc.name, "docstatus": 1}, "name"
+		)
+		datos["cotizacion"] = cot.name
+	return datos
+
+
+@endpoint
+def estado_operativo_viaje(telefono, args):
+	"""Customer: operational state of an awarded trip, without having to give the VIA-... (instructions-26121902).
+	With `viaje`: that trip, if it is the customer's own and awarded. Without it: the customer's awarded trips still
+	in progress (not Entregado, not Cancelado): one → that trip; several → a short list to ask which; none →
+	sin_viaje_adjudicado."""
+	cliente = _cliente(telefono)
+	if args.get("viaje"):
+		doc = _viaje_del_cliente(cliente, args.viaje)
+		cot = _adjudicada(doc.name)
+		if not cot:
+			raise ErrorCanal("viaje_no_adjudicado", estado=doc.status)
+		return _estado_operativo(doc, cot, completo=True)
+
+	en_curso = frappe.get_all(
+		"Viaje",
+		filters={
+			"cliente": cliente,
+			"cotizacion_aceptada": ["is", "set"],
+			"status": ["!=", "Cancelado"],
+			"estado_operativo": ["!=", "Entregado"],
+		},
+		pluck="name",
+		order_by="fecha asc, creation asc",
+		limit=10,
+	)
+	viajes = [(d, _adjudicada(d.name)) for d in (frappe.get_doc("Viaje", n) for n in en_curso)]
+	viajes = [(d, cot) for d, cot in viajes if cot]
+	if not viajes:
+		raise ErrorCanal("sin_viaje_adjudicado")
+	if len(viajes) == 1:
+		return _estado_operativo(*viajes[0], completo=True)
+	return {"viajes": [_estado_operativo(d, cot, completo=False) for d, cot in viajes]}
+
+
 @endpoint
 def registrar_cotizacion(telefono, args):
 	"""Carrier: record (or update) its bid on an open trip. tarifa is stored NET: with tarifa_incluye_iva it is
