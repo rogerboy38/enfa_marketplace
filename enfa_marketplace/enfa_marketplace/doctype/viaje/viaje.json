@@ -55,8 +55,10 @@
   "cfdi_transportista_uuid",
   "section_ordenes",
   "sales_order",
+  "estado_financiero_cliente",
   "column_break_ordenes",
-  "purchase_order"
+  "purchase_order",
+  "estado_financiero_transportista"
  ],
  "fields": [
   {
@@ -420,6 +422,18 @@
    "read_only": 1
   },
   {
+   "fieldname": "estado_financiero_cliente",
+   "fieldtype": "Select",
+   "label": "Estado financiero cliente",
+   "options": "Pendiente de factura\nFacturado\nPagado",
+   "default": "Pendiente de factura",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Calculado de las Facturas de Venta enviadas con este viaje (sin la factura de comisión)."
+  },
+  {
    "fieldname": "column_break_ordenes",
    "fieldtype": "Column Break"
   },
@@ -431,6 +445,18 @@
    "options": "Purchase Order",
    "read_only": 1,
    "description": "Solo modelo Reseller: la Orden de Compra de la empresa al transportista, creada al aceptar. Siempre vacío en Marketplace."
+  },
+  {
+   "fieldname": "estado_financiero_transportista",
+   "fieldtype": "Select",
+   "label": "Estado financiero transportista",
+   "options": "Pendiente de liquidación\nLiquidado",
+   "default": "Pendiente de liquidación",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Calculado de las Facturas de Compra enviadas con este viaje."
   }
  ],
  "index_web_pages_for_search": 1,
@@ -456,7 +482,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-19 12:00:00.000000",
+ "modified": "2026-12-19 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

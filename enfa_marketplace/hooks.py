@@ -350,6 +350,9 @@ doc_events = {
 	"Sales Invoice": {
 		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos",
 		"validate": "enfa_marketplace.ordenes.validar_orden_de_terceros",
+		"before_submit": "enfa_marketplace.finanzas.validar_envio_factura_venta",
+		"on_submit": "enfa_marketplace.finanzas.al_cambiar_factura",
+		"on_cancel": "enfa_marketplace.finanzas.al_cambiar_factura",
 	},
 	"Delivery Note": {
 		"validate": "enfa_marketplace.ordenes.validar_orden_de_terceros",
@@ -359,6 +362,19 @@ doc_events = {
 	},
 	"Purchase Invoice": {
 		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos_compra",
+		"validate": "enfa_marketplace.finanzas.validar_factura_compra",
+		"before_submit": "enfa_marketplace.finanzas.validar_envio_factura_compra",
+		"on_submit": "enfa_marketplace.finanzas.al_cambiar_factura",
+		"on_cancel": "enfa_marketplace.finanzas.al_cambiar_factura",
+	},
+	# Viaje financial states follow payments against its invoices (finanzas.py)
+	"Payment Entry": {
+		"on_submit": "enfa_marketplace.finanzas.al_cambiar_pago",
+		"on_cancel": "enfa_marketplace.finanzas.al_cambiar_pago",
+	},
+	"Journal Entry": {
+		"on_submit": "enfa_marketplace.finanzas.al_cambiar_pago",
+		"on_cancel": "enfa_marketplace.finanzas.al_cambiar_pago",
 	},
 	"Viaje": {
 		"on_update": "enfa_marketplace.api.whatsapp.on_viaje_abierto",

@@ -24,3 +24,4 @@ enfa_marketplace.patches.v1_2.dominios_correo_desechable
 enfa_marketplace.patches.v1_2.pagina_privacidad
 enfa_marketplace.patches.v1_2.palabras_aceptacion_cliente
 enfa_marketplace.patches.v1_2.viaje_estado_operativo
+enfa_marketplace.patches.v1_2.viaje_estado_financiero

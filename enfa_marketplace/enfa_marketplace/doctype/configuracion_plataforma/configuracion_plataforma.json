@@ -28,6 +28,7 @@
   "column_break_factura",
   "plantilla_impuestos_comision",
   "porcentaje_iva_informativo",
+  "permitir_factura_antes_de_entrega",
   "section_tenant",
   "modalidad_cobro_tenant",
   "column_break_tenant",
@@ -175,6 +176,13 @@
    "description": "LIVA 18-J fr. I: el portal muestra la tarifa, el IVA y el total por separado (IVA del transportista, informativo)."
   },
   {
+   "fieldname": "permitir_factura_antes_de_entrega",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Permitir facturar al cliente antes de la entrega",
+   "description": "Desactivado: una Factura de Venta ligada a un viaje solo se envía cuando el viaje está Entregado."
+  },
+  {
    "fieldname": "section_tenant",
    "fieldtype": "Section Break",
    "label": "Tenants (Paid)"
@@ -205,7 +213,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-16 15:00:00.000000",
+ "modified": "2026-12-19 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Configuracion Plataforma",
