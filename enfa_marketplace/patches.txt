@@ -28,3 +28,4 @@ enfa_marketplace.patches.v1_2.viaje_estado_financiero
 enfa_marketplace.patches.v1_2.mensajes_estado_operativo
 enfa_marketplace.patches.v1_2.consulta_estado_entregados
 enfa_marketplace.patches.v1_2.transportista_admin
+enfa_marketplace.patches.v1_2.costos_baseline_cotizacion
