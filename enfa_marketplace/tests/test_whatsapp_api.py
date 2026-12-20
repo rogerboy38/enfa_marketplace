@@ -957,7 +957,7 @@ class TestEstadoOperativoCliente(BaseWhatsApp):
 		self.assertEqual(self.consultar()[1], {"error": "sin_viaje_adjudicado"})
 		self.assertEqual(self.consultar(TEL_T1)[1], {"error": "no_autorizado"})  # a carrier is not a customer
 
-	def test_varios_viajes_lista_y_entregados_fuera(self):
+	def test_varios_viajes_lista_y_entregado_al_final(self):
 		uno, _, _ = self.viaje_aceptado()
 		dos, _, _ = self.viaje_aceptado(destino="Torreón, Coah.")
 		r = self.consultar()[1]
@@ -967,11 +967,11 @@ class TestEstadoOperativoCliente(BaseWhatsApp):
 		)
 		self.assertNotIn("tarifa", json.dumps(r))
 		self.assertNotIn("comision", json.dumps(r))
-		# a delivered trip is no longer "in progress": the other one is returned alone
+		# a delivered trip is no longer "in progress": it moves behind the other one (option C, instructions-26121908)
 		doc = frappe.get_doc("Viaje", dos.name)
 		doc.estado_operativo = "Entregado"
 		doc.save()
-		self.assertEqual(self.consultar()[1]["viaje"], uno.name)
+		self.assertEqual([v["viaje"] for v in self.consultar()[1]["viajes"]], [uno.name, dos.name])
 		self.assertEqual(self.consultar(viaje=dos.name)[1]["estado_operativo"], "Entregado")  # explicit still works
 
 	def test_mensaje_estado_por_cada_estado(self):
@@ -1025,3 +1025,92 @@ class TestEstadoOperativoCliente(BaseWhatsApp):
 		frappe.db.set_value("Customer", otro, "custom_whatsapp", TEL_DESCONOCIDO)
 		self.assertEqual(self.consultar(TEL_DESCONOCIDO, viaje=gana.name)[1], {"error": "viaje_no_encontrado"})
 		self.assertEqual(self.consultar(TEL_DESCONOCIDO, viaje=cpq.name)[1], {"error": "viaje_no_encontrado"})
+
+	# option C (instructions-26121908): delivered trips of the last N days follow the in-progress ones
+
+	CAMPOS_AJUSTE = {"dias": "dias_viajes_entregados_en_estado", "maximo": "estado_operativo_max_viajes"}
+
+	def ajustar(self, **valores):
+		"""ENFA Settings for this test only (rolled back with the savepoint): dias=..., maximo=..."""
+		for clave, valor in valores.items():
+			frappe.db.set_single_value("ENFA Settings", self.CAMPOS_AJUSTE[clave], valor)
+
+	def sin_ajustes(self):
+		"""As a site where the settings were never stored: the code falls back to 30 days / 10 trips."""
+		frappe.db.delete("Singles", {"doctype": "ENFA Settings", "field": ["in", list(self.CAMPOS_AJUSTE.values())]})
+
+	def entregar(self, viaje, hace_dias=0):
+		"""Deliver the trip; with hace_dias its bitácora entry is dated back, as if delivered that many days ago."""
+		doc = frappe.get_doc("Viaje", viaje.name)
+		doc.estado_operativo = "Entregado"
+		doc.save()
+		if hace_dias:
+			frappe.db.set_value(
+				"Viaje Estado Log", doc.bitacora_operativa[-1].name, "fecha", add_days(now_datetime(), -hace_dias)
+			)
+		return doc
+
+	def test_solo_entregado_responde_ese_viaje(self):
+		"""A customer whose only awarded trip was already delivered still gets it (single shape, no prices)."""
+		self.sin_ajustes()
+		viaje, gana, _ = self.viaje_aceptado()
+		self.entregar(viaje, hace_dias=2)
+		status, r = self.consultar()
+		self.assertEqual(status, 200)
+		self.assertEqual((r["viaje"], r["estado_operativo"], r["cotizacion"]), (viaje.name, "Entregado", gana.name))
+		self.assertTrue(r["mensaje_estado"].strip())
+		self.assertRegex(r["fecha_actualizacion"], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
+		for prohibido in ("tarifa", "comision", "estado_financiero", "precio"):
+			self.assertNotIn(prohibido, json.dumps(r))
+
+	def test_en_curso_primero_entregados_recientes_despues_y_tope(self):
+		en_curso, _, _ = self.viaje_aceptado()
+		hace_5, _, _ = self.viaje_aceptado(destino="Torreón, Coah.")
+		reciente, _, _ = self.viaje_aceptado(destino="Durango, Dgo.")
+		self.entregar(hace_5, hace_dias=5)
+		self.entregar(reciente)
+		r = self.consultar()[1]
+		self.assertEqual([v["viaje"] for v in r["viajes"]], [en_curso.name, reciente.name, hace_5.name])
+		self.assertEqual([v["estado_operativo"] for v in r["viajes"]], ["Adjudicado", "Entregado", "Entregado"])
+		self.assertNotIn("tarifa", json.dumps(r))
+		# the cap keeps the in-progress trips and fills the rest with the most recent deliveries
+		self.ajustar(maximo=2)
+		self.assertEqual([v["viaje"] for v in self.consultar()[1]["viajes"]], [en_curso.name, reciente.name])
+		self.ajustar(maximo=1)
+		self.assertEqual(self.consultar()[1]["viaje"], en_curso.name)  # one trip → the single shape
+		self.ajustar(maximo=0)  # 0 or empty = the default of 10
+		self.assertEqual(len(self.consultar()[1]["viajes"]), 3)
+		# several in-progress trips: the cap applies to them as well, earliest trip date first
+		self.ajustar(maximo=2)
+		tres, _, _ = self.viaje_aceptado(destino="Chihuahua, Chih.", fecha=add_days(today(), 1))
+		self.assertEqual([v["viaje"] for v in self.consultar()[1]["viajes"]], [tres.name, en_curso.name])
+
+	def test_entregados_fuera_de_ventana_y_dias_cero(self):
+		self.sin_ajustes()
+		en_curso, _, _ = self.viaje_aceptado()
+		viejo, _, _ = self.viaje_aceptado(destino="Torreón, Coah.")
+		self.entregar(viejo, hace_dias=31)
+		self.assertEqual(self.consultar()[1]["viaje"], en_curso.name)  # 31 days ago is outside the 30-day default
+		self.ajustar(dias=45)
+		self.assertEqual([v["viaje"] for v in self.consultar()[1]["viajes"]], [en_curso.name, viejo.name])
+		self.ajustar(dias=0)
+		self.assertEqual(self.consultar()[1]["viaje"], en_curso.name)  # 0 = delivered trips never listed
+		frappe.db.set_value("Viaje", en_curso.name, "status", "Cancelado")
+		self.assertEqual(self.consultar()[1], {"error": "sin_viaje_adjudicado"})
+		self.assertEqual(self.consultar(viaje=viejo.name)[1]["estado_operativo"], "Entregado")  # by reference: always
+
+	def test_fecha_de_entrega_sin_bitacora(self):
+		"""Trips delivered before the bitácora existed (backfilled): fecha_entrega dates them, else modified."""
+		from enfa_marketplace.api.whatsapp import _fecha_entregado
+
+		self.sin_ajustes()
+		viaje, _, _ = self.viaje_aceptado()
+		self.entregar(viaje)
+		frappe.db.delete("Viaje Estado Log", {"parent": viaje.name})
+		frappe.db.set_value("Viaje", viaje.name, "fecha_entrega", add_days(today(), -40), update_modified=False)
+		self.assertEqual(_fecha_entregado(frappe.get_doc("Viaje", viaje.name)), get_datetime(add_days(today(), -40)))
+		self.assertEqual(self.consultar()[1], {"error": "sin_viaje_adjudicado"})  # 40 days ago: outside the window
+		frappe.db.set_value("Viaje", viaje.name, "fecha_entrega", None, update_modified=False)
+		doc = frappe.get_doc("Viaje", viaje.name)
+		self.assertEqual(_fecha_entregado(doc), get_datetime(doc.modified))
+		self.assertEqual(self.consultar()[1]["viaje"], viaje.name)  # modified is recent

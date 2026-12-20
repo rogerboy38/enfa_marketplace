@@ -26,3 +26,4 @@ enfa_marketplace.patches.v1_2.palabras_aceptacion_cliente
 enfa_marketplace.patches.v1_2.viaje_estado_operativo
 enfa_marketplace.patches.v1_2.viaje_estado_financiero
 enfa_marketplace.patches.v1_2.mensajes_estado_operativo
+enfa_marketplace.patches.v1_2.consulta_estado_entregados

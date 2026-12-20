@@ -19,6 +19,8 @@
   "whatsapp_secreto_firma",
   "palabras_aceptacion_cliente",
   "mensajes_estado_operativo",
+  "dias_viajes_entregados_en_estado",
+  "estado_operativo_max_viajes",
   "section_widget",
   "dominios_correo_desechable"
  ],
@@ -102,6 +104,22 @@
    "description": "Una por línea: Estado | mensaje. estado_operativo_viaje (WhatsApp) responde al cliente con el mensaje de su estado; {transportista} se reemplaza por el nombre del transportista. Las líneas que empiezan con # se ignoran."
   },
   {
+   "default": "30",
+   "description": "estado_operativo_viaje (WhatsApp) sin referencia: después de los viajes en curso se listan los entregados en los últimos N días, del más reciente al más antiguo. 0 = no incluir entregados. Sin valor = 30.",
+   "fieldname": "dias_viajes_entregados_en_estado",
+   "fieldtype": "Int",
+   "label": "Días de viajes entregados en consulta de estado",
+   "non_negative": 1
+  },
+  {
+   "default": "10",
+   "description": "Máximo de viajes en la lista de estado sin referencia: primero los viajes en curso, los entregados llenan los lugares restantes. Sin valor o 0 = 10.",
+   "fieldname": "estado_operativo_max_viajes",
+   "fieldtype": "Int",
+   "label": "Máximo de viajes en la lista de estado sin referencia",
+   "non_negative": 1
+  },
+  {
    "fieldname": "section_widget",
    "fieldtype": "Section Break",
    "label": "Cotizador público (widget)"
@@ -116,7 +134,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-19 15:00:00.000000",
+ "modified": "2026-12-20 01:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

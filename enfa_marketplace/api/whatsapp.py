@@ -29,7 +29,7 @@ import unicodedata
 import frappe
 import requests
 from frappe import _
-from frappe.utils import cint, flt, get_datetime, getdate, now_datetime, sbool, today
+from frappe.utils import add_days, cint, flt, get_datetime, getdate, now_datetime, sbool, today
 from werkzeug.wrappers import Response
 
 from enfa_marketplace import comisiones
@@ -733,12 +733,37 @@ def _estado_operativo(doc, cot, completo):
 	return datos
 
 
+DIAS_ENTREGADOS_DEFAULT = 30  # ENFA Settings.dias_viajes_entregados_en_estado when it was never set
+MAX_VIAJES_ESTADO_DEFAULT = 10  # ENFA Settings.estado_operativo_max_viajes when never set or 0
+
+
+def _ajuste_entero(campo, predeterminado):
+	"""An ENFA Settings integer from its raw Singles row: no row or an empty value → `predeterminado`.
+	Not frappe.db.get_single_value: it casts an unset Int to 0, and 0 has a meaning of its own for the days window."""
+	valor = frappe.db.get_value("Singles", {"doctype": "ENFA Settings", "field": campo}, "value", order_by=None)
+	return predeterminado if valor in (None, "") else cint(valor)
+
+
+def _fecha_entregado(doc):
+	"""When the trip was delivered: its bitácora's Entregado entry; else fecha_entrega (older status path, backfilled
+	trips); else modified."""
+	fechas = [fila.fecha for fila in doc.get("bitacora_operativa") or [] if fila.estado_nuevo == "Entregado" and fila.fecha]
+	return get_datetime(max(fechas) if fechas else doc.fecha_entrega or doc.modified)
+
+
+def _con_adjudicacion(nombres):
+	"""[(Viaje, accepted bid)] for the trips that do have an accepted bid, in the given order."""
+	pares = ((frappe.get_doc("Viaje", nombre), _adjudicada(nombre)) for nombre in nombres)
+	return [(doc, cot) for doc, cot in pares if cot]
+
+
 @endpoint
 def estado_operativo_viaje(telefono, args):
 	"""Customer: operational state of an awarded trip, without having to give the VIA-... (instructions-26121902).
-	With `viaje`: that trip, if it is the customer's own and awarded. Without it: the customer's awarded trips still
-	in progress (not Entregado, not Cancelado): one → that trip; several → a short list to ask which; none →
-	sin_viaje_adjudicado."""
+	With `viaje`: that trip, if it is the customer's own and awarded. Without it (option C, instructions-26121908):
+	the customer's awarded trips in progress (not Entregado, not Cancelado) first, then the ones delivered in the last
+	ENFA Settings.dias_viajes_entregados_en_estado days (0 = none), most recent first, estado_operativo_max_viajes in
+	all: one → that trip; several → a short list to ask which; none → sin_viaje_adjudicado."""
 	cliente = _cliente(telefono)
 	if args.get("viaje"):
 		doc = _viaje_del_cliente(cliente, args.viaje)
@@ -747,25 +772,39 @@ def estado_operativo_viaje(telefono, args):
 			raise ErrorCanal("viaje_no_adjudicado", estado=doc.status)
 		return _estado_operativo(doc, cot, completo=True)
 
-	en_curso = frappe.get_all(
-		"Viaje",
-		filters={
-			"cliente": cliente,
-			"cotizacion_aceptada": ["is", "set"],
-			"status": ["!=", "Cancelado"],
-			"estado_operativo": ["!=", "Entregado"],
-		},
-		pluck="name",
-		order_by="fecha asc, creation asc",
-		limit=10,
+	dias = _ajuste_entero("dias_viajes_entregados_en_estado", DIAS_ENTREGADOS_DEFAULT)
+	maximo = _ajuste_entero("estado_operativo_max_viajes", 0)
+	if maximo <= 0:
+		maximo = MAX_VIAJES_ESTADO_DEFAULT
+	adjudicados = {"cliente": cliente, "cotizacion_aceptada": ["is", "set"], "status": ["!=", "Cancelado"]}
+	viajes = _con_adjudicacion(
+		frappe.get_all(
+			"Viaje",
+			filters={**adjudicados, "estado_operativo": ["!=", "Entregado"]},
+			pluck="name",
+			order_by="fecha asc, creation asc",
+			limit=maximo,
+		)
 	)
-	viajes = [(d, _adjudicada(d.name)) for d in (frappe.get_doc("Viaje", n) for n in en_curso)]
-	viajes = [(d, cot) for d, cot in viajes if cot]
+	if dias > 0 and len(viajes) < maximo:
+		corte = add_days(now_datetime(), -dias)
+		# modified is never earlier than the delivery itself: a cheap superset, refined with the exact date below
+		entregados = _con_adjudicacion(
+			frappe.get_all(
+				"Viaje",
+				filters={**adjudicados, "estado_operativo": "Entregado", "modified": [">=", add_days(corte, -1)]},
+				pluck="name",
+				order_by="modified desc",
+			)
+		)
+		entregados = [(doc, cot) for doc, cot in entregados if _fecha_entregado(doc) >= corte]
+		entregados.sort(key=lambda par: (_fecha_entregado(par[0]), par[0].modified), reverse=True)
+		viajes += entregados[: maximo - len(viajes)]
 	if not viajes:
 		raise ErrorCanal("sin_viaje_adjudicado")
 	if len(viajes) == 1:
 		return _estado_operativo(*viajes[0], completo=True)
-	return {"viajes": [_estado_operativo(d, cot, completo=False) for d, cot in viajes]}
+	return {"viajes": [_estado_operativo(doc, cot, completo=False) for doc, cot in viajes]}
 
 
 @endpoint
