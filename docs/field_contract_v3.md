@@ -139,7 +139,7 @@ Code outside DocTypes: `enfa_marketplace/rates.py` (`costo_km_variable()`, `reso
 
 ### 2.4 ENFA Settings
 
-`google_maps_api_key` (Password), `costo_por_km_default`, `costo_fijo_dia_default` (Currency). The defaults are used only when `tarifas_manuales = 1` with empty rates, or when the unit has no profile. `dias_regreso_minimo` (Float, seeded 0.5): when a quote has no `dias_regreso`, `calcular_dias` uses `max(dias_ida, dias_regreso_minimo)`.
+`google_maps_api_key` (Password), `costo_por_km_default`, `costo_fijo_dia_default` (Currency). The defaults are used only when `tarifas_manuales = 1` with empty rates, or when the unit has no profile. `dias_regreso_minimo` (Float, seeded 0.5): when a quote has no `dias_regreso`, `calcular_dias` uses `max(dias_ida, dias_regreso_minimo)`. `ruta_cache_dias` (Int, seeded 30): `estimacion.calcular_ruta` caches each route in `frappe.cache` under `enfa_ruta:<google|osm>:<sha1 of normalised origen|destino>` for that many days (OSM: 1 day at most; 0 = no cache); the unit's `factor_casetas` is still applied by the quote, the cache holds the car toll.
 
 ### 2.5 Viaje (unchanged since Phase 1)
 

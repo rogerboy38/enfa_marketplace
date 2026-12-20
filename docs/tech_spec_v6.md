@@ -213,6 +213,7 @@ Code outside DocTypes: `comisiones.py` (model, tier, fee), `ordenes.py` (orders 
 | `google_maps_api_key` | Password | | | BUILT |
 | `costo_por_km_default`, `costo_fijo_dia_default` | Currency | 12 / 2,500 | quote fallbacks for a unit without a cost profile (patch `costos_baseline_cotizacion`, then `perfiles_costos_unidades`) | BUILT |
 | `dias_regreso_minimo` | Float | 0.5 | the return leg of a quote counts at least this many days when `dias_regreso` is empty (`calcular_dias`; instructions-26122007) | BUILT |
+| `ruta_cache_dias` | Int | 30 | days a route (distance, duration, car tolls) stays cached per normalised origen → destino in `estimacion.calcular_ruta`, shared by WhatsApp, widget and the desk button; 0 = no cache; OpenStreetMap entries live 1 day at most (instructions-26122008) | BUILT |
 | `item_servicio_flete` | Link Item | | item on the tracking SO (Marketplace) and on the Reseller's SO and PO | BUILT |
 | `umbral_aviso_precio` | Percent | 25 | Marketplace price note (4.4) | BUILT |
 | ~~`impuestos_en_orden_de_venta`~~, ~~`plantilla_impuestos_factura`~~ | — | — | retired (net orders; matrix) | retired |

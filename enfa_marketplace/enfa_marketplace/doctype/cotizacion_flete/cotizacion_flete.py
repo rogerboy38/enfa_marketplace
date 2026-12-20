@@ -9,8 +9,6 @@ from frappe.utils import flt, today
 
 from enfa_marketplace.rates import resolver_tarifas
 
-ROUTES_API = "https://routes.googleapis.com/directions/v2:computeRoutes"
-
 # State machine (instructions-26121804): Borrador → (submit) Enviada → (first carrier bid) Cotizada → (the customer
 # accepts a bid) Aceptada. Rechazada / Expirada end a quote that was not accepted. Aceptada and the end states are final.
 TRANSICIONES = {
@@ -194,39 +192,28 @@ class CotizacionFlete(Document):
 
 	@frappe.whitelist()
 	def calcular_ruta(self):
-		"""Fill distancia_km, duracion_horas and casetas_base from Google Maps Routes API."""
-		api_key = frappe.get_single("ENFA Settings").get_password("google_maps_api_key", raise_exception=False)
+		"""Fill distancia_km, duracion_horas and casetas_ida_api from Google Maps Routes API, through the route cache
+		shared with the WhatsApp and widget quotes (estimacion.ruta_google)."""
+		from enfa_marketplace import estimacion
+
+		api_key = estimacion.google_api_key()
 		if not api_key:
 			frappe.throw(_("No hay Google Maps API key en ENFA Settings. Use captura Manual."))
-		response = requests.post(
-			ROUTES_API,
-			headers={
-				"X-Goog-Api-Key": api_key,
-				"X-Goog-FieldMask": "routes.distanceMeters,routes.duration,routes.travelAdvisory.tollInfo",
-			},
-			json={
-				"origin": {"address": self.origen},
-				"destination": {"address": self.destino},
-				"travelMode": "DRIVE",
-				"extraComputations": ["TOLLS"],
-				"languageCode": "es-MX",
-				"regionCode": "MX",
-			},
-			timeout=20,
-		)
-		if not response.ok:
-			frappe.throw(_("Google Maps respondió {0}: {1}").format(response.status_code, response.text[:300]))
-		routes = response.json().get("routes") or []
-		if not routes:
+		try:
+			ruta = estimacion.ruta_google(self.origen, self.destino, api_key)
+		except requests.HTTPError as e:
+			frappe.throw(
+				_("Google Maps respondió {0}: {1}").format(e.response.status_code, (e.response.text or "")[:300])
+			)
+		except requests.RequestException:
+			frappe.throw(_("Google Maps no respondió; intente de nuevo o use captura Manual."))
+		if not ruta:
 			frappe.throw(_("Google Maps no encontró ruta entre {0} y {1}.").format(self.origen, self.destino))
-		route = routes[0]
 		self.fuente_ruta = "Google Maps"
-		self.distancia_km = flt(route.get("distanceMeters")) / 1000
-		self.duracion_horas = flt(str(route.get("duration", "0s")).rstrip("s")) / 3600
-		precios = (route.get("travelAdvisory") or {}).get("tollInfo", {}).get("estimatedPrice") or []
-		mxn = next((p for p in precios if p.get("currencyCode") == "MXN"), precios[0] if precios else None)
-		self.casetas_ida_api = flt(mxn.get("units")) + flt(mxn.get("nanos")) / 1e9 if mxn else 0
-		self.casetas_ida = self.casetas_ida_api * flt(self.factor_casetas or 1)
+		self.distancia_km = ruta.distancia_km
+		self.duracion_horas = ruta.duracion_horas
+		self.casetas_ida_api = ruta.casetas_api
+		self.casetas_ida = flt(self.casetas_ida_api) * flt(self.factor_casetas or 1)
 		self.dias_ida = self.dias_regreso = 0  # recompute from the new duration
 		self.calcular()
 

@@ -7,6 +7,7 @@
  "field_order": [
   "section_google",
   "google_maps_api_key",
+  "ruta_cache_dias",
   "section_defaults",
   "costo_por_km_default",
   "column_break_defaults",
@@ -36,6 +37,14 @@
    "fieldname": "google_maps_api_key",
    "fieldtype": "Password",
    "label": "Google Maps API Key"
+  },
+  {
+   "default": "30",
+   "description": "Días que se conserva en caché la ruta (distancia, duración y casetas de auto) de un origen → destino, para no volver a cobrar Google Routes por la misma consulta desde WhatsApp, el widget o el escritorio. 0 = sin caché. Las rutas de OpenStreetMap (sin llave de Google) se conservan máximo 1 día.",
+   "fieldname": "ruta_cache_dias",
+   "fieldtype": "Int",
+   "label": "Días de caché de rutas",
+   "non_negative": 1
   },
   {
    "fieldname": "section_defaults",
@@ -143,7 +152,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-20 19:30:00.000000",
+ "modified": "2026-12-20 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

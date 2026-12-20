@@ -30,3 +30,4 @@ enfa_marketplace.patches.v1_2.consulta_estado_entregados
 enfa_marketplace.patches.v1_2.transportista_admin
 enfa_marketplace.patches.v1_2.costos_baseline_cotizacion
 enfa_marketplace.patches.v1_2.perfiles_costos_unidades
+enfa_marketplace.patches.v1_2.ruta_cache_dias
