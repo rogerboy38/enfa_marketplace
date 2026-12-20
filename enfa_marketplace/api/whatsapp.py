@@ -14,6 +14,9 @@ permission), plus, when ENFA Settings.whatsapp_secreto_firma is set, an HMAC-SHA
 Responses are plain JSON bodies (no Frappe "message" wrapper), as the Kapso workflows read them. Business errors
 are HTTP 200 with {"error": "<code>", ...}; auth failures are HTTP 403.
 
+Carriers report the operational state of an awarded trip with actualizar_estado_operativo_carrier (Task 4): the phone
+identifies them, the state machine and the bitácora row are the portal's (api.transportista).
+
 Fan-out: on_viaje_abierto (Viaje on_update) queues fanout_nueva_carga on the transition into Abierto. The messages
 (template enfa_nueva_carga, parameters from parametros_nueva_carga) are sent by the sender registered with the
 `enfa_whatsapp_sender` hook; until one is registered the fan-out only logs its recipients.
@@ -29,7 +32,7 @@ import unicodedata
 import frappe
 import requests
 from frappe import _
-from frappe.utils import add_days, cint, flt, get_datetime, getdate, now_datetime, sbool, today
+from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_datetime, sbool, today
 from werkzeug.wrappers import Response
 
 from enfa_marketplace import comisiones
@@ -805,6 +808,47 @@ def estado_operativo_viaje(telefono, args):
 	if len(viajes) == 1:
 		return _estado_operativo(*viajes[0], completo=True)
 	return {"viajes": [_estado_operativo(doc, cot, completo=False) for doc, cot in viajes]}
+
+
+def _estado_canonico(texto, estados):
+	"""The canonical state a carrier's text names: case, accents and extra spaces do not matter ("en camino a
+	recoleccion" → "En camino a recolección"); None when it is none of them."""
+	buscado = _normalizar_respuesta(texto)
+	return next((estado for estado in estados if _normalizar_respuesta(estado) == buscado), None) if buscado else None
+
+
+def _siguiente(estados, actual):
+	"""The state after `actual`, or None at the end of the lifecycle."""
+	indice = estados.index(actual) + 1
+	return estados[indice] if indice < len(estados) else None
+
+
+@endpoint
+def actualizar_estado_operativo_carrier(telefono, args):
+	"""Carrier (WhatsApp): report the operational state of its awarded trip (Task 4, instructions-26122004). The phone
+	identifies the carrier; `estado` is matched without regard to case or accents; the guards, the forward-only
+	machine and the bitácora row are the portal's (api.transportista.avanzar_estado_operativo), the row's origen
+	being "WhatsApp <phone>" since the user is the bot. Same state → ok without a new row. Response
+	{ok, viaje, estado, siguiente}; never a price. transicion_invalida adds `siguientes`, the states still allowed."""
+	from enfa_marketplace.api.transportista import ErrorEstado, avanzar_estado_operativo, viaje_del_transportista
+
+	transportista = _transportista(telefono)
+	_requerir(args, "viaje", "estado")
+	try:
+		doc = viaje_del_transportista(cstr(args.viaje).strip(), transportista)
+		estados = doc.estados_operativos()
+		estado = _estado_canonico(args.estado, estados)
+		if not estado:
+			raise ErrorCanal("estado_invalido", estado=args.estado, estados=estados)
+		avanzar_estado_operativo(doc, estado, args.get("nota"), origen=f"WhatsApp {cstr(telefono).strip()}")
+	except ErrorEstado as e:
+		datos = dict(e.datos)
+		codigo = datos.pop("error")
+		if codigo == "transicion_invalida":
+			datos["siguientes"] = [] if doc.status == "Cancelado" else estados[estados.index(datos["estado_actual"]) + 1 :]
+		raise ErrorCanal(codigo, **datos) from None
+	actual = doc.estado_operativo or estados[0]
+	return {"ok": True, "viaje": doc.name, "estado": actual, "siguiente": _siguiente(estados, actual)}
 
 
 @endpoint

@@ -140,6 +140,7 @@ class Viaje(Document):
 			"estado_nuevo": self.estado_operativo,
 			"usuario": frappe.session.user,
 			"nota": self.flags.nota_estado_operativo,
+			"origen": self.flags.origen_estado_operativo,
 		}
 		if correccion:
 			fila.update(

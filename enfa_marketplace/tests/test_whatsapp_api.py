@@ -1114,3 +1114,97 @@ class TestEstadoOperativoCliente(BaseWhatsApp):
 		doc = frappe.get_doc("Viaje", viaje.name)
 		self.assertEqual(_fecha_entregado(doc), get_datetime(doc.modified))
 		self.assertEqual(self.consultar()[1]["viaje"], viaje.name)  # modified is recent
+
+
+class TestEstadoOperativoCarrier(BaseWhatsApp):
+	"""actualizar_estado_operativo_carrier (Task 4, instructions-26122004): the awarded carrier reports its trip's
+	state over WhatsApp; the phone identifies it, the state machine and the bitácora row are the portal's."""
+
+	ESTADOS = ["Adjudicado", "En camino a recolección", "En espera de carga", "Cargado", "En camino a destino",
+	           "En destino", "Descargando", "Entregado"]
+
+	def actualizar(self, telefono=TEL_T1, **entrada):
+		return self.llamar("actualizar_estado_operativo_carrier", telefono, input=entrada)
+
+	def bitacora(self, viaje):
+		return frappe.get_doc("Viaje", viaje).bitacora_operativa
+
+	def test_avanza_salta_y_registra(self):
+		viaje, _, _ = self.viaje_aceptado()
+		status, r = self.actualizar(viaje=viaje.name, estado="En camino a recolección", nota="  Saliendo del patio  ")
+		self.assertEqual(
+			(status, r),
+			(200, {"ok": True, "viaje": viaje.name, "estado": "En camino a recolección", "siguiente": "En espera de carga"}),
+		)
+		filas = self.bitacora(viaje.name)
+		self.assertEqual(len(filas), 2)  # Adjudicado at acceptance, then this change
+		fila = filas[-1]
+		self.assertEqual(
+			(fila.estado_anterior, fila.estado_nuevo, fila.nota, fila.usuario, fila.origen, fila.correccion),
+			("Adjudicado", "En camino a recolección", "Saliendo del patio", BOT, f"WhatsApp {TEL_T1}", 0),
+		)
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "En Transito")
+		# skipping ahead is a forward move; without nota the row has none
+		r = self.actualizar(viaje=viaje.name, estado="En destino")[1]
+		self.assertEqual((r["estado"], r["siguiente"]), ("En destino", "Descargando"))
+		filas = self.bitacora(viaje.name)
+		self.assertEqual((len(filas), filas[-1].estado_anterior, filas[-1].nota), (3, "En camino a recolección", None))
+		# the last state delivers the trip, and the customer sees it at once
+		r = self.actualizar(viaje=viaje.name, estado="Entregado", nota="Firmado por el almacenista")[1]
+		self.assertEqual(r, {"ok": True, "viaje": viaje.name, "estado": "Entregado", "siguiente": None})
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "Entregado")
+		self.assertEqual(self.bitacora(viaje.name)[-1].nota, "Firmado por el almacenista")
+		cliente = self.llamar("estado_operativo_viaje", TEL_CLIENTE, input={"viaje": viaje.name})[1]
+		self.assertEqual(cliente["estado_operativo"], "Entregado")
+		# the four keys and nothing else, never a price
+		self.assertEqual(set(r), {"ok", "viaje", "estado", "siguiente"})
+		for prohibido in ("tarifa", "comision", "estado_financiero", "precio"):
+			self.assertNotIn(prohibido, json.dumps(r))
+
+	def test_normaliza_mayusculas_y_acentos(self):
+		viaje, _, _ = self.viaje_aceptado()
+		for texto, canonico in (("en camino a recoleccion", "En camino a recolección"), ("CARGADO", "Cargado"),
+		                        ("  en   destino ", "En destino"), ("DESCARGÁNDO", "Descargando")):
+			self.assertEqual(self.actualizar(viaje=viaje.name, estado=texto)[1]["estado"], canonico, texto)
+		self.assertEqual(
+			[f.estado_nuevo for f in self.bitacora(viaje.name)],
+			["Adjudicado", "En camino a recolección", "Cargado", "En destino", "Descargando"],
+		)
+
+	def test_transicion_invalida_y_mismo_estado(self):
+		viaje, _, _ = self.viaje_aceptado()
+		self.actualizar(viaje=viaje.name, estado="Cargado")
+		self.assertEqual(
+			self.actualizar(viaje=viaje.name, estado="En espera de carga")[1],
+			{"error": "transicion_invalida", "estado_actual": "Cargado", "estado_solicitado": "En espera de carga",
+			 "siguientes": ["En camino a destino", "En destino", "Descargando", "Entregado"]},
+		)
+		filas = len(self.bitacora(viaje.name))
+		self.assertEqual(
+			self.actualizar(viaje=viaje.name, estado="cargado")[1],
+			{"ok": True, "viaje": viaje.name, "estado": "Cargado", "siguiente": "En camino a destino"},
+		)
+		self.assertEqual(len(self.bitacora(viaje.name)), filas)  # same state: no new row
+		frappe.db.set_value("Viaje", viaje.name, "status", "Cancelado")
+		self.assertEqual(
+			self.actualizar(viaje=viaje.name, estado="Entregado")[1],
+			{"error": "transicion_invalida", "estado_actual": "Cargado", "estado_solicitado": "Entregado", "siguientes": []},
+		)
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "estado_operativo"), "Cargado")
+
+	def test_no_autorizado_no_encontrado_y_estado_invalido(self):
+		viaje, _, _ = self.viaje_aceptado()
+		for telefono in (TEL_DESCONOCIDO, TEL_T2, TEL_CLIENTE):  # unknown number, the losing bidder, a customer
+			self.assertEqual(
+				self.actualizar(telefono, viaje=viaje.name, estado="Cargado"), (200, {"error": "no_autorizado"}), telefono
+			)
+		abierto = self.crear_viaje()  # not awarded: nobody's
+		self.assertEqual(self.actualizar(viaje=abierto.name, estado="Cargado")[1], {"error": "no_autorizado"})
+		self.assertEqual(self.actualizar(viaje="VIA-NO-EXISTE", estado="Cargado")[1], {"error": "viaje_no_encontrado"})
+		self.assertEqual(self.actualizar(viaje=viaje.name)[1], {"error": "falta_campo", "campo": "estado"})
+		self.assertEqual(self.actualizar(estado="Cargado")[1], {"error": "falta_campo", "campo": "viaje"})
+		r = self.actualizar(viaje=viaje.name, estado="Volando")[1]
+		self.assertEqual(r, {"error": "estado_invalido", "estado": "Volando", "estados": self.ESTADOS})
+		self.assertEqual(len(r["estados"]), 8)
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "estado_operativo"), "Adjudicado")
+		self.assertEqual(len(self.bitacora(viaje.name)), 1)

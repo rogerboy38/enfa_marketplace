@@ -11,6 +11,7 @@
   "estado_nuevo",
   "usuario",
   "nota",
+  "origen",
   "correccion",
   "solicitud",
   "motivo",
@@ -60,6 +61,13 @@
    "in_list_view": 1
   },
   {
+   "description": "Canal del cambio cuando no fue el usuario mismo: por ejemplo «WhatsApp +52…» (el usuario es entonces el bot).",
+   "fieldname": "origen",
+   "fieldtype": "Data",
+   "label": "Origen",
+   "read_only": 1
+  },
+  {
    "default": "0",
    "description": "Cambio hecho por una Solicitud Correccion Estado Viaje aprobada (puede regresar el estado).",
    "fieldname": "correccion",
@@ -97,7 +105,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-20 02:00:00.000000",
+ "modified": "2026-12-20 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje Estado Log",

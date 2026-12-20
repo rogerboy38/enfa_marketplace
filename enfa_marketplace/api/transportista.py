@@ -3,6 +3,10 @@
 Auth is the portal session, as everywhere else on /transportista (portal.require_party("Supplier")): the caller must be
 the Supplier of the trip's accepted Cotizacion Transportista. Business errors come back as {"error": code, ...}
 (HTTP 200), the same shape as the WhatsApp channel; no_autorizado is HTTP 403.
+
+The trip lookup and the forward-only move (viaje_del_transportista, avanzar_estado_operativo) are the single
+implementation shared with the WhatsApp wrapper api.whatsapp.actualizar_estado_operativo_carrier (Task 4,
+instructions-26122004), which only differs in how the carrier is identified (phone instead of session).
 """
 
 import frappe
@@ -34,17 +38,21 @@ def transportista_adjudicado(viaje):
 	return frappe.db.get_value("Cotizacion Transportista", {"viaje": viaje, "status": "Aceptada"}, "transportista")
 
 
-def _actualizar(viaje, estado, nota):
-	try:
-		transportista = require_party("Supplier")
-	except frappe.PermissionError:
-		raise ErrorEstado("no_autorizado") from None
+def viaje_del_transportista(viaje, transportista):
+	"""The trip, locked for update, when it exists and its accepted bid is this carrier's; otherwise
+	viaje_no_encontrado / no_autorizado (an unawarded trip is nobody's)."""
 	if not viaje or not frappe.db.exists("Viaje", viaje):
 		raise ErrorEstado("viaje_no_encontrado")
-	if transportista != transportista_adjudicado(viaje):
+	if not transportista or transportista != transportista_adjudicado(viaje):
 		raise ErrorEstado("no_autorizado")
+	return frappe.get_doc("Viaje", viaje, for_update=True)
 
-	doc = frappe.get_doc("Viaje", viaje, for_update=True)
+
+def avanzar_estado_operativo(doc, estado, nota=None, origen=None):
+	"""The one forward-only move, shared by the portal method and the WhatsApp wrapper. `estado` is a canonical
+	state (estado_invalido lists them); an earlier state, or any move on a cancelled trip, is transicion_invalida;
+	the same state is a no-op without a log row. A change is saved with the nota (trimmed, None when empty) and the
+	origen (channel / phone context) for the bitácora row. Returns the ordered states."""
 	estados = doc.estados_operativos()
 	if estado not in estados:
 		raise ErrorEstado("estado_invalido", estado=estado, estados=estados)
@@ -53,9 +61,20 @@ def _actualizar(viaje, estado, nota):
 		raise ErrorEstado("transicion_invalida", estado_actual=actual, estado_solicitado=estado)
 	if estado != doc.estado_operativo:
 		doc.estado_operativo = estado
-		doc.flags.nota_estado_operativo = nota
+		doc.flags.nota_estado_operativo = cstr(nota).strip() or None
+		doc.flags.origen_estado_operativo = origen
 		doc.flags.ignore_permissions = True
 		doc.save()
+	return estados
+
+
+def _actualizar(viaje, estado, nota):
+	try:
+		transportista = require_party("Supplier")
+	except frappe.PermissionError:
+		raise ErrorEstado("no_autorizado") from None
+	doc = viaje_del_transportista(viaje, transportista)
+	avanzar_estado_operativo(doc, estado, nota)
 	ultimo = doc.bitacora_operativa[-1].fecha if doc.bitacora_operativa else doc.modified
 	return {
 		"ok": True,
