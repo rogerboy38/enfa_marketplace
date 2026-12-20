@@ -139,7 +139,7 @@ Code outside DocTypes: `enfa_marketplace/rates.py` (`costo_km_variable()`, `reso
 
 ### 2.4 ENFA Settings
 
-`google_maps_api_key` (Password), `costo_por_km_default`, `costo_fijo_dia_default` (Currency). The defaults are used only when `tarifas_manuales = 1` with empty rates, or when the unit has no profile.
+`google_maps_api_key` (Password), `costo_por_km_default`, `costo_fijo_dia_default` (Currency). The defaults are used only when `tarifas_manuales = 1` with empty rates, or when the unit has no profile. `dias_regreso_minimo` (Float, seeded 0.5): when a quote has no `dias_regreso`, `calcular_dias` uses `max(dias_ida, dias_regreso_minimo)`.
 
 ### 2.5 Viaje (unchanged since Phase 1)
 

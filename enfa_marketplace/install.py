@@ -33,6 +33,7 @@ def after_install():
 		mensajes_estado_operativo,
 		pagina_privacidad,
 		palabras_aceptacion_cliente,
+		perfiles_costos_unidades,
 		transportista_admin,
 	)
 
@@ -44,6 +45,7 @@ def after_install():
 	consulta_estado_entregados.execute()
 	transportista_admin.execute()
 	costos_baseline_cotizacion.execute()
+	perfiles_costos_unidades.execute()
 	ensure_datos_maestros()
 
 

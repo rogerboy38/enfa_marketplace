@@ -21,6 +21,11 @@ TRANSICIONES = {
 AVANCE_POR_VIAJE = {"Cotizada": ("Enviada",), "Aceptada": ("Cotizada",)}
 
 
+def dias_regreso_minimo():
+	"""Least number of days the return leg counts in a quote (ENFA Settings; 0 = same as the outbound days)."""
+	return flt(frappe.db.get_single_value("ENFA Settings", "dias_regreso_minimo"))
+
+
 class CotizacionFlete(Document):
 	def before_validate(self):
 		if not self.company:
@@ -109,14 +114,16 @@ class CotizacionFlete(Document):
 			self.casetas_ida = flt(self.casetas_ida_api) * flt(self.factor_casetas)
 
 	def calcular_dias(self):
-		"""Days default from duration / operating hours; values already set are user overrides."""
+		"""Days default from duration / operating hours; values already set are user overrides. The return leg
+		counts at least ENFA Settings.dias_regreso_minimo (instructions-26122007): on a short route the unit still
+		loses the better part of a day finding a return load; 0 keeps the return equal to the outbound days."""
 		horas_dia = flt(self.horas_operacion_dia) or 10
 		if not flt(self.duracion_horas) and flt(self.distancia_km):
 			self.duracion_horas = flt(self.distancia_km) / getattr(self, "_velocidad", 60)
 		if not flt(self.dias_ida):
 			self.dias_ida = flt(self.duracion_horas) / horas_dia
 		if not flt(self.dias_regreso):
-			self.dias_regreso = self.dias_ida
+			self.dias_regreso = max(flt(self.dias_ida), dias_regreso_minimo())
 
 	def calcular(self):
 		"""Regreso completo = Km x Cv + Casetas + Dias regreso x Cf; esperado = Riesgo% x completo.
