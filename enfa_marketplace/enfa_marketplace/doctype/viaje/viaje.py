@@ -86,10 +86,14 @@ class Viaje(Document):
 		"""Operational lifecycle of an awarded trip (instructions-26121901). Forward only; same state is a no-op.
 		It refines the tracking status: any step after the first means En Transito, the last one means Entregado.
 		The older status path (carrier's En Transito / Entregado buttons, desk) moves estado_operativo along.
-		Every change is recorded in bitacora_operativa (from, to, user, time, nota)."""
+		Every change is recorded in bitacora_operativa (from, to, user, time, nota).
+		The one way back is an approved Solicitud Correccion Estado Viaje (instructions-26122001): it sets
+		flags.correccion_estado and the state may then move anywhere; status and fecha_entrega follow, and the log
+		entry carries the request, its reason, requester and approver."""
 		estados = self.estados_operativos()
 		before = self.get_doc_before_save()
 		anterior = before.estado_operativo if before else None
+		correccion = self.flags.correccion_estado
 		if not self.cotizacion_aceptada:
 			if self.estado_operativo:
 				frappe.throw(_("Solo un viaje adjudicado tiene estado operativo."))
@@ -106,28 +110,48 @@ class Viaje(Document):
 				self.estado_operativo = estados[-1]
 		if self.estado_operativo == anterior:
 			return
-		if anterior in estados and estados.index(self.estado_operativo) < estados.index(anterior):
+		if not correccion and anterior in estados and estados.index(self.estado_operativo) < estados.index(anterior):
 			frappe.throw(
 				_("No se puede regresar el estado operativo de «{0}» a «{1}»: solo avanza.").format(
 					anterior, self.estado_operativo
 				),
 				title=_("Transición no válida"),
 			)
-		if self.status in ("Asignado", "En Transito"):
+		if correccion:
+			# the tracking status follows the corrected state, in both directions; a trip that is no longer
+			# delivered loses its delivery date (set again when it really is)
+			if self.status in ("Asignado", "En Transito", "Entregado"):
+				if self.estado_operativo == estados[-1]:
+					self.status = "Entregado"
+				elif self.estado_operativo == estados[0]:
+					self.status = "Asignado"
+				else:
+					self.status = "En Transito"
+				if self.status != "Entregado":
+					self.fecha_entrega = None
+		elif self.status in ("Asignado", "En Transito"):
 			if self.estado_operativo == estados[-1]:
 				self.status = "Entregado"
 			elif self.estado_operativo != estados[0]:
 				self.status = "En Transito"
-		self.append(
-			"bitacora_operativa",
-			{
-				"fecha": now(),
-				"estado_anterior": anterior,
-				"estado_nuevo": self.estado_operativo,
-				"usuario": frappe.session.user,
-				"nota": self.flags.nota_estado_operativo,
-			},
-		)
+		fila = {
+			"fecha": now(),
+			"estado_anterior": anterior,
+			"estado_nuevo": self.estado_operativo,
+			"usuario": frappe.session.user,
+			"nota": self.flags.nota_estado_operativo,
+		}
+		if correccion:
+			fila.update(
+				{
+					"correccion": 1,
+					"solicitud": correccion.solicitud,
+					"motivo": correccion.motivo,
+					"solicitante": correccion.solicitante,
+					"aprobador": correccion.aprobador,
+				}
+			)
+		self.append("bitacora_operativa", fila)
 
 	def validate_ruta(self):
 		if self.origen and self.destino and self.origen.strip().casefold() == self.destino.strip().casefold():

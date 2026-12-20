@@ -10,7 +10,12 @@
   "estado_anterior",
   "estado_nuevo",
   "usuario",
-  "nota"
+  "nota",
+  "correccion",
+  "solicitud",
+  "motivo",
+  "solicitante",
+  "aprobador"
  ],
  "fields": [
   {
@@ -53,11 +58,46 @@
    "columns": 2,
    "read_only": 1,
    "in_list_view": 1
+  },
+  {
+   "default": "0",
+   "description": "Cambio hecho por una Solicitud Correccion Estado Viaje aprobada (puede regresar el estado).",
+   "fieldname": "correccion",
+   "fieldtype": "Check",
+   "label": "Corrección",
+   "read_only": 1
+  },
+  {
+   "fieldname": "solicitud",
+   "fieldtype": "Link",
+   "label": "Solicitud de corrección",
+   "options": "Solicitud Correccion Estado Viaje",
+   "read_only": 1
+  },
+  {
+   "fieldname": "motivo",
+   "fieldtype": "Small Text",
+   "label": "Motivo de la corrección",
+   "read_only": 1
+  },
+  {
+   "fieldname": "solicitante",
+   "fieldtype": "Link",
+   "label": "Solicitante",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "aprobador",
+   "fieldtype": "Link",
+   "label": "Aprobador",
+   "options": "User",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-19 12:00:00.000000",
+ "modified": "2026-12-20 02:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje Estado Log",

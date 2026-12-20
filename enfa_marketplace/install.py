@@ -32,6 +32,7 @@ def after_install():
 		mensajes_estado_operativo,
 		pagina_privacidad,
 		palabras_aceptacion_cliente,
+		transportista_admin,
 	)
 
 	etapa_venta_cotizar.execute()
@@ -40,6 +41,7 @@ def after_install():
 	palabras_aceptacion_cliente.execute()
 	mensajes_estado_operativo.execute()
 	consulta_estado_entregados.execute()
+	transportista_admin.execute()
 	ensure_datos_maestros()
 
 

@@ -326,6 +326,19 @@ scheduler_events = {
 	"daily": ["enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.cotizacion_flete.expirar_cotizaciones"],
 }
 
+# Carrier admins (role Transportista Admin, User.custom_transportista) reach only their own carrier's correction
+# requests, and may select (not read) only their own trips in the request form (instructions-26122001).
+_SOLICITUD_CORRECCION = (
+	"enfa_marketplace.enfa_marketplace.doctype.solicitud_correccion_estado_viaje.solicitud_correccion_estado_viaje"
+)
+permission_query_conditions = {
+	"Solicitud Correccion Estado Viaje": f"{_SOLICITUD_CORRECCION}.permission_query_conditions",
+	"Viaje": f"{_SOLICITUD_CORRECCION}.viaje_permission_query_conditions",
+}
+has_permission = {
+	"Solicitud Correccion Estado Viaje": f"{_SOLICITUD_CORRECCION}.has_permission",
+}
+
 website_route_rules = [
 	{"from_route": "/mis-viajes", "to_route": "mis_viajes"},
 	{"from_route": "/viajes-abiertos", "to_route": "viajes_abiertos"},
