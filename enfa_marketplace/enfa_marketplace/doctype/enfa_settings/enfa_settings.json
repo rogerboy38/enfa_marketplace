@@ -19,8 +19,14 @@
   "section_whatsapp",
   "whatsapp_plataforma",
   "whatsapp_secreto_firma",
+  "kapso_api_url",
+  "kapso_phone_number_id",
+  "kapso_api_key",
+  "kapso_plantilla_aviso_transportista",
+  "kapso_plantilla_idioma",
   "palabras_aceptacion_cliente",
   "mensajes_estado_operativo",
+  "mensaje_aviso_cliente_transportista",
   "dias_viajes_entregados_en_estado",
   "estado_operativo_max_viajes",
   "section_widget",
@@ -110,6 +116,38 @@
    "description": "Si se captura, cada llamada a enfa_marketplace.api.whatsapp.* debe traer X-ENFA-Timestamp (segundos Unix) y X-ENFA-Signature = HMAC-SHA256 hex de \"<timestamp>.<cuerpo>\" con este secreto (Spec v6 K3). Vacío = solo autenticación por token del usuario API."
   },
   {
+   "default": "https://api.kapso.ai/meta/whatsapp/v24.0",
+   "description": "Base del proxy Meta Cloud API de Kapso, sin / final. Los avisos al transportista (notificar_cambio_estado_transportista) salen por aquí cuando ninguna app registra el hook enfa_whatsapp_sender.",
+   "fieldname": "kapso_api_url",
+   "fieldtype": "Data",
+   "label": "Kapso API URL"
+  },
+  {
+   "description": "phone_number_id (Meta Cloud API) del número de WhatsApp de la plataforma en Kapso.",
+   "fieldname": "kapso_phone_number_id",
+   "fieldtype": "Data",
+   "label": "Kapso Phone Number ID"
+  },
+  {
+   "description": "API key del proyecto Kapso (Integrations → API keys), enviada como X-API-Key. Vacío = el servidor no envía avisos; la respuesta lleva notificado = false.",
+   "fieldname": "kapso_api_key",
+   "fieldtype": "Password",
+   "label": "Kapso API Key"
+  },
+  {
+   "description": "Plantilla aprobada de Meta para el aviso al transportista (fuera de la ventana de 24 h Meta no acepta texto libre). Parámetros del cuerpo, en orden: cliente, viaje, estado actual, estado reportado. Vacío = texto libre del mensaje de abajo.",
+   "fieldname": "kapso_plantilla_aviso_transportista",
+   "fieldtype": "Data",
+   "label": "Plantilla Kapso del aviso al transportista"
+  },
+  {
+   "default": "es_MX",
+   "description": "Código de idioma Meta de la plantilla (es_MX, es, en_US).",
+   "fieldname": "kapso_plantilla_idioma",
+   "fieldtype": "Data",
+   "label": "Idioma de la plantilla"
+  },
+  {
    "fieldname": "palabras_aceptacion_cliente",
    "fieldtype": "Small Text",
    "label": "Respuestas de aceptación del cliente",
@@ -120,6 +158,12 @@
    "fieldtype": "Small Text",
    "label": "Mensajes de estado operativo al cliente",
    "description": "Una por línea: Estado | mensaje. estado_operativo_viaje (WhatsApp) responde al cliente con el mensaje de su estado; {transportista} se reemplaza por el nombre del transportista. Las líneas que empiezan con # se ignoran."
+  },
+  {
+   "description": "Texto libre que recibe el transportista cuando un cliente (número con doble rol) reporta un cambio de estado de su viaje y no lo captura él mismo (notificar_cambio_estado_transportista). Marcadores: {cliente} {viaje} {origen} {destino} {estado_actual} {estado_reportado} {reporte} {siguientes}. Vacío = texto predeterminado.",
+   "fieldname": "mensaje_aviso_cliente_transportista",
+   "fieldtype": "Small Text",
+   "label": "Mensaje de aviso del cliente al transportista"
   },
   {
    "default": "30",
@@ -152,7 +196,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-20 21:00:00.000000",
+ "modified": "2026-12-20 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

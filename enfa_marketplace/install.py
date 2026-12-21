@@ -26,6 +26,7 @@ def after_install():
 	default_horas_limite_cotizacion.execute()
 	rol_whatsapp_bot.execute()
 	from enfa_marketplace.patches.v1_2 import (
+		aviso_cliente_transportista,
 		consulta_estado_entregados,
 		costos_baseline_cotizacion,
 		dominios_correo_desechable,
@@ -48,6 +49,7 @@ def after_install():
 	costos_baseline_cotizacion.execute()
 	perfiles_costos_unidades.execute()
 	ruta_cache_dias.execute()
+	aviso_cliente_transportista.execute()
 	ensure_datos_maestros()
 
 

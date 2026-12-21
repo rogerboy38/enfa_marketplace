@@ -6,11 +6,12 @@ WhatsApp endpoints and the existing-Companies → Reseller patch. Every test rol
 
 import json
 import time
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 import requests
 from frappe.utils import add_days, add_to_date, flt, get_datetime, now_datetime, today
+from frappe.utils.password import remove_encrypted_password
 
 from enfa_marketplace import comisiones
 from enfa_marketplace.api import whatsapp
@@ -26,6 +27,11 @@ BOT = "enfa-whatsapp-bot@test.enfa"
 class BaseWhatsApp(BaseV5):
 	def setUp(self):
 		super().setUp()
+		# the suite calls the endpoints without an HTTP request, so a signing secret set on the site (enfa-test has one
+		# since 2026-12-20) would reject every call as an invalid signature: run token-only; the savepoint rollback
+		# restores the secret (test_firma_hmac sets its own)
+		remove_encrypted_password("ENFA Settings", "ENFA Settings", "whatsapp_secreto_firma")
+		frappe.clear_cache(doctype="ENFA Settings")
 		frappe.db.set_value("Customer", self.cliente, "custom_whatsapp", TEL_CLIENTE)
 		frappe.db.set_value("Supplier", self.t1, "custom_whatsapp", TEL_T1)
 		frappe.db.set_value("Supplier", self.t2, "custom_whatsapp", TEL_T2)
@@ -1114,6 +1120,185 @@ class TestEstadoOperativoCliente(BaseWhatsApp):
 		doc = frappe.get_doc("Viaje", viaje.name)
 		self.assertEqual(_fecha_entregado(doc), get_datetime(doc.modified))
 		self.assertEqual(self.consultar()[1]["viaje"], viaje.name)  # modified is recent
+
+
+TEL_DOBLE = "+5215511110004"  # a customer's number that also stands for carrier 1 without being its WhatsApp line
+
+
+class TestAvisoClienteTransportista(BaseWhatsApp):
+	"""notificar_cambio_estado_transportista + rol_de_contacto (instructions-26122010): a customer whose number also
+	stands for a carrier reports a status phrase about that carrier's trip and does not capture it itself; the
+	carrier is notified (hook, else Kapso's Cloud API from ENFA Settings) and the Viaje keeps the trace."""
+
+	ADMIN = "enfa-v5-admin-t1@test.enfa"
+
+	def setUp(self):
+		super().setUp()
+		self.cliente2 = self.crear_cliente(f"{PREFIJO} Cliente Doble")
+		frappe.db.set_value("Customer", self.cliente2, "custom_whatsapp", TEL_DOBLE)
+		if not frappe.db.exists("User", self.ADMIN):
+			frappe.get_doc(
+				{"doctype": "User", "email": self.ADMIN, "first_name": "Admin Transp 1", "user_type": "Website User",
+				 "send_welcome_email": 0, "mobile_no": TEL_DOBLE}
+			).insert(ignore_permissions=True)
+		frappe.db.set_value("User", self.ADMIN, {"mobile_no": TEL_DOBLE, "enabled": 1, "custom_transportista": self.t1})
+
+	def notificar(self, telefono=TEL_DOBLE, **entrada):
+		return self.llamar("notificar_cambio_estado_transportista", telefono, input=entrada)
+
+	def configurar_kapso(self, plantilla=None):
+		ajustes = frappe.get_single("ENFA Settings")
+		ajustes.kapso_api_url = "https://kapso.test/meta/whatsapp/v24.0/"
+		ajustes.kapso_phone_number_id = "123456789012345"
+		ajustes.kapso_api_key = "llave-kapso-de-prueba"
+		ajustes.kapso_plantilla_aviso_transportista = plantilla
+		ajustes.flags.ignore_permissions = True
+		ajustes.save()
+		frappe.clear_cache(doctype="ENFA Settings")
+
+	def respuesta_kapso(self):
+		respuesta = MagicMock()
+		respuesta.raise_for_status.return_value = None
+		respuesta.content = b'{"messages": [{"id": "wamid.PRUEBA"}]}'
+		respuesta.json.return_value = {"messaging_product": "whatsapp", "messages": [{"id": "wamid.PRUEBA"}]}
+		return respuesta
+
+	def test_rol_de_contacto(self):
+		rol = lambda telefono: self.llamar("rol_de_contacto", telefono)[1]  # noqa: E731
+		self.assertEqual(rol(TEL_DESCONOCIDO), {"cliente": False, "carrier": False, "transportista": None, "vinculo": None})
+		self.assertEqual(rol(TEL_CLIENTE), {"cliente": True, "carrier": False, "transportista": None, "vinculo": None})
+		self.assertEqual(rol(TEL_T1), {"cliente": False, "carrier": True, "transportista": self.t1, "vinculo": "whatsapp"})
+		self.assertEqual(rol(TEL_DOBLE), {"cliente": True, "carrier": True, "transportista": self.t1, "vinculo": "usuario"})
+		# a disabled admin user no longer links; the carrier whose commission customer is this Customer does
+		frappe.db.set_value("User", self.ADMIN, "enabled", 0)
+		self.assertEqual(rol(TEL_DOBLE)["carrier"], False)
+		frappe.db.set_value("Supplier", self.t2, "custom_cliente_comision", self.cliente2)
+		self.assertEqual(rol(TEL_DOBLE), {"cliente": True, "carrier": True, "transportista": self.t2, "vinculo": "cliente_comision"})
+		frappe.db.set_value("Supplier", self.t2, "disabled", 1)
+		self.assertEqual(rol(TEL_DOBLE)["carrier"], False)
+
+	def test_notifica_por_kapso_y_registra(self):
+		self.configurar_kapso()
+		viaje, _, _ = self.viaje_aceptado()
+		with patch("enfa_marketplace.kapso.requests.post", return_value=self.respuesta_kapso()) as post:
+			status, r = self.notificar(
+				viaje=viaje.name, estado_reportado="en camino a destino", nota=" Lo dijo el chofer ", nombre_cliente="Maxicorte 🚚",
+				phone_cliente=TEL_CLIENTE,  # an agent argument: ignored, the body-root phone decides
+			)
+		self.assertEqual(
+			(status, r),
+			(200, {"ok": True, "viaje": viaje.name, "transportista": self.t1, "notificado": True, "estado_actual": "Adjudicado",
+			       "canal": "kapso", "motivo": None}),
+		)
+		self.assertEqual(post.call_count, 1)
+		url, kwargs = post.call_args[0][0], post.call_args[1]
+		self.assertEqual(url, "https://kapso.test/meta/whatsapp/v24.0/123456789012345/messages")
+		self.assertEqual(kwargs["headers"]["X-API-Key"], "llave-kapso-de-prueba")
+		cuerpo = kwargs["json"]
+		self.assertEqual((cuerpo["messaging_product"], cuerpo["to"], cuerpo["type"]), ("whatsapp", TEL_T1.lstrip("+"), "text"))
+		texto = cuerpo["text"]["body"]
+		for esperado in ("Maxicorte 🚚", viaje.name, "Saltillo, Coah. → Monterrey, NL", "Estado actual: Adjudicado",
+		                 "«En camino a destino»", "En camino a recolección, En espera de carga"):
+			self.assertIn(esperado, texto)
+		self.assertNotIn(TEL_T1, texto)
+		# trace: a bitácora row without a state change, and the same text as a Comment; the log names the Customer
+		doc = frappe.get_doc("Viaje", viaje.name)
+		self.assertEqual(doc.estado_operativo, "Adjudicado")
+		filas = doc.bitacora_operativa
+		self.assertEqual(len(filas), 2)
+		fila = filas[-1]
+		self.assertEqual(
+			(fila.estado_anterior, fila.estado_nuevo, fila.origen, fila.correccion, fila.usuario),
+			("Adjudicado", "Adjudicado", f"Aviso cliente WhatsApp {TEL_DOBLE}", 0, BOT),
+		)
+		self.assertIn(f"{PREFIJO} Cliente Doble", fila.nota)
+		self.assertIn("estado reportado: En camino a destino", fila.nota)
+		self.assertIn("nota: Lo dijo el chofer", fila.nota)
+		self.assertIn(f"transportista {self.t1} notificado", fila.nota)
+		self.assertNotIn("Maxicorte", fila.nota)
+		comentarios = frappe.get_all(
+			"Comment", filters={"reference_doctype": "Viaje", "reference_name": viaje.name, "comment_type": "Comment"}, pluck="content"
+		)
+		self.assertEqual(comentarios, [fila.nota])
+		# a reference instead of the VIA, a free phrase instead of a state, and the Customer's name when no display name
+		with patch("enfa_marketplace.kapso.requests.post", return_value=self.respuesta_kapso()) as post:
+			r = self.notificar(viaje=frappe.db.get_value("Cotizacion Transportista", {"viaje": viaje.name, "status": "Aceptada"}),
+			                   estado_reportado="ya está en camino al destino")[1]
+		self.assertEqual((r["ok"], r["viaje"]), (True, viaje.name))
+		texto = post.call_args[1]["json"]["text"]["body"]
+		self.assertIn(f"{PREFIJO} Cliente Doble reporta", texto)
+		self.assertIn("«ya está en camino al destino»", texto)
+
+	def test_plantilla_kapso_y_nombre_del_contexto(self):
+		self.configurar_kapso(plantilla="enfa_aviso_cliente")
+		viaje, _, _ = self.viaje_aceptado()
+		with patch("enfa_marketplace.kapso.requests.post", return_value=self.respuesta_kapso()) as post:
+			r = self.notificar(viaje=viaje.name, context={"contact": {"wa_id": TEL_DOBLE.lstrip("+"), "name": "Maxicorte"}})[1]
+		self.assertEqual((r["notificado"], r["canal"]), (True, "kapso"))
+		cuerpo = post.call_args[1]["json"]
+		self.assertEqual(cuerpo["type"], "template")
+		self.assertEqual(cuerpo["template"]["name"], "enfa_aviso_cliente")
+		self.assertEqual(cuerpo["template"]["language"]["code"], "es_MX")
+		parametros = [p["text"] for p in cuerpo["template"]["components"][0]["parameters"]]
+		self.assertEqual(parametros, ["Maxicorte", viaje.name, "Adjudicado", "-"])
+
+	def test_hook_antes_que_kapso_y_mensaje_configurable(self):
+		self.configurar_kapso()
+		frappe.db.set_single_value("ENFA Settings", "mensaje_aviso_cliente_transportista",
+		                           "Hola {cliente}: {viaje} está {estado_actual} [{estado_reportado}] → {siguientes} {otro}")
+		frappe.clear_cache(doctype="ENFA Settings")
+		viaje, _, _ = self.viaje_aceptado()
+		self.llamar("actualizar_estado_operativo_carrier", TEL_T1, input={"viaje": viaje.name, "estado": "Descargando"})
+		llamadas = []
+		original = frappe.get_hooks
+
+		def hooks(nombre=None, *a, **kw):
+			return ["enfa_marketplace.tests.test_whatsapp_api.sender_prueba"] if nombre == "enfa_whatsapp_sender" else original(nombre, *a, **kw)
+
+		with patch("frappe.get_hooks", side_effect=hooks), patch(
+			"enfa_marketplace.tests.test_whatsapp_api.sender_prueba", side_effect=lambda **kw: llamadas.append(kw)
+		), patch("enfa_marketplace.kapso.requests.post") as post:
+			r = self.notificar(viaje=viaje.name, estado_reportado="Entregado", nombre_cliente="Maxicorte")[1]
+		self.assertEqual((r["notificado"], r["canal"], r["estado_actual"]), (True, "hook", "Descargando"))
+		post.assert_not_called()
+		self.assertEqual(len(llamadas), 1)
+		c = llamadas[0]
+		self.assertEqual((c["viaje"].name, c["destinatario"].name, c["plantilla"]), (viaje.name, self.t1, "enfa_aviso_cliente_estado"))
+		self.assertEqual(c["parametros"], ["Maxicorte", viaje.name, "Descargando", "Entregado"])
+		self.assertEqual(c["variables"]["texto"], f"Hola Maxicorte: {viaje.name} está Descargando [Entregado] → Entregado {{otro}}")
+
+	def test_sin_canal_y_error_de_envio(self):
+		viaje, _, _ = self.viaje_aceptado()
+		with patch("enfa_marketplace.kapso.requests.post") as post:
+			r = self.notificar(viaje=viaje.name)[1]
+		post.assert_not_called()
+		self.assertEqual((r["ok"], r["notificado"], r["canal"], r["motivo"]), (True, False, None, "sin_canal_salida"))
+		filas = frappe.get_doc("Viaje", viaje.name).bitacora_operativa
+		self.assertEqual(len(filas), 2)
+		self.assertIn(f"transportista {self.t1} no notificado", filas[-1].nota)
+		self.configurar_kapso()
+		with patch("enfa_marketplace.kapso.requests.post", side_effect=requests.Timeout()):
+			r = self.notificar(viaje=viaje.name)[1]
+		self.assertEqual((r["notificado"], r["motivo"]), (False, "error_envio"))
+		self.assertEqual(len(frappe.get_doc("Viaje", viaje.name).bitacora_operativa), 3)
+		self.assertTrue(frappe.db.exists("Error Log", {"method": f"ENFA aviso {viaje.name} → {self.t1}"}))
+
+	def test_errores(self):
+		self.configurar_kapso()
+		viaje, _, _ = self.viaje_aceptado()
+		with patch("enfa_marketplace.kapso.requests.post") as post:
+			self.assertEqual(self.notificar()[1], {"error": "falta_campo", "campo": "viaje"})
+			for telefono in (TEL_DESCONOCIDO, TEL_CLIENTE):  # unknown number; a customer whose number stands for no carrier
+				self.assertEqual(self.notificar(telefono, viaje=viaje.name)[1], {"error": "no_autorizado"}, telefono)
+			self.assertEqual(self.notificar(viaje="VIA-NO-EXISTE")[1], {"error": "viaje_no_encontrado"})
+			abierto = self.crear_viaje()  # not awarded: nobody's
+			self.assertEqual(self.notificar(viaje=abierto.name)[1], {"error": "no_autorizado"})
+			frappe.db.set_value("Supplier", self.t1, "custom_whatsapp", None)
+			self.assertEqual(
+				self.notificar(viaje=viaje.name)[1], {"error": "transportista_sin_whatsapp", "transportista": self.t1}
+			)
+		post.assert_not_called()
+		self.assertEqual(len(frappe.get_doc("Viaje", viaje.name).bitacora_operativa), 1)  # errors leave no trace
 
 
 class TestEstadoOperativoCarrier(BaseWhatsApp):

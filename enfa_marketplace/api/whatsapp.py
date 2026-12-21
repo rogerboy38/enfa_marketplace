@@ -851,6 +851,240 @@ def actualizar_estado_operativo_carrier(telefono, args):
 	return {"ok": True, "viaje": doc.name, "estado": actual, "siguiente": _siguiente(estados, actual)}
 
 
+# role disambiguation: a customer's number that also stands for a carrier (instructions-26122010)
+
+ORIGEN_AVISO_CLIENTE = "Aviso cliente WhatsApp {telefono}"
+PLANTILLA_AVISO_TRANSPORTISTA = "enfa_aviso_cliente_estado"  # name the enfa_whatsapp_sender hook receives
+MENSAJE_AVISO_TRANSPORTISTA_DEFAULT = (
+	"Aviso de cliente · {cliente} reporta sobre el viaje {viaje} ({origen} → {destino}). "
+	"Estado actual: {estado_actual}.{reporte} "
+	"Si el estado cambió, responde con el nuevo estado ({siguientes}); si no, ignora este mensaje."
+)
+
+
+def _texto_corto(valor, maximo=40):
+	"""Free text from the channel, one line and bounded (display names and reported phrases go into messages)."""
+	texto = " ".join(cstr(valor).split())
+	return texto[:maximo] or None
+
+
+def _nombre_viaje(referencia):
+	"""A Viaje name, or a COT-/CPQ- reference resolved to its Viaje; anything else is returned as given."""
+	ref = cstr(referencia).strip()
+	if ref and not frappe.db.exists("Viaje", ref):
+		if ref.upper().startswith("COT-"):
+			return frappe.db.get_value("Cotizacion Transportista", ref, "viaje") or ref
+		if ref.upper().startswith("CPQ-"):
+			return frappe.db.get_value("Cotizacion Flete", ref, "viaje") or ref
+	return ref
+
+
+def _usuario_transportista(telefono):
+	"""The carrier of an enabled Transportista Admin user (User.custom_transportista) whose mobile or phone is this
+	number; None when the custom field is not installed or nobody matches."""
+	if not frappe.db.has_column("User", "custom_transportista"):
+		return None
+	variantes = variantes_digitos(telefono)
+	if not variantes:
+		return None
+	filas = frappe.db.sql(
+		f"""
+		select u.custom_transportista
+		from `tabUser` u
+		join `tabSupplier` s on s.name = u.custom_transportista and s.disabled = 0
+		where u.enabled = 1
+			and ({_sql_digitos('u.mobile_no')} in %(variantes)s or {_sql_digitos('u.phone')} in %(variantes)s)
+		order by u.modified desc
+		limit 1
+		""",
+		{"variantes": tuple(variantes)},
+	)
+	return filas[0][0] if filas else None
+
+
+def transportista_vinculado(telefono):
+	"""(carrier, vinculo) for a number that stands for a carrier: the carrier's own line (Contact Phone or
+	custom_whatsapp) → "whatsapp"; an enabled Transportista Admin user with this mobile → "usuario"; the carrier
+	whose commission customer (Supplier.custom_cliente_comision) is the caller's Customer → "cliente_comision".
+	(None, None) when the number stands for no carrier. The data defines the link, not a list in the code."""
+	transportista = transportista_de(telefono)
+	if transportista:
+		return transportista, "whatsapp"
+	transportista = _usuario_transportista(telefono)
+	if transportista:
+		return transportista, "usuario"
+	cliente = cliente_de(telefono)
+	if cliente and frappe.db.has_column("Supplier", "custom_cliente_comision"):
+		transportista = frappe.db.get_value("Supplier", {"custom_cliente_comision": cliente, "disabled": 0}, "name")
+		if transportista:
+			return transportista, "cliente_comision"
+	return None, None
+
+
+@endpoint
+def rol_de_contacto(telefono, args):
+	"""Which roles the caller's number stands for, so the workflow knows when a status phrase needs the second cycle
+	(instructions-26122010): {cliente, carrier, transportista, vinculo}. Only the caller's own links, never another
+	party's data; existing endpoints are unchanged."""
+	transportista, vinculo = transportista_vinculado(telefono)
+	return {
+		"cliente": bool(cliente_de(telefono)),
+		"carrier": bool(transportista),
+		"transportista": transportista,
+		"vinculo": vinculo,
+	}
+
+
+def _nombre_para_saludo(args, cliente):
+	"""The WhatsApp display name the workflow passes (`nombre_cliente` / `display_name`, or the WhatsApp context's
+	contact name), else the Customer's name. Messages greet by the display name; logs keep the Customer (E7)."""
+	contexto = _dict(args.get("context"))
+	contacto = _dict(contexto.get("contact"))
+	perfil = _dict(contacto.get("profile"))
+	nombre = _texto_corto(
+		args.get("nombre_cliente")
+		or args.get("display_name")
+		or contacto.get("name")
+		or perfil.get("name")
+		or contexto.get("profile_name")
+	)
+	if nombre:
+		return nombre
+	return frappe.db.get_value("Customer", cliente, "customer_name") if cliente else None
+
+
+def mensaje_aviso_transportista(doc, nombre_cliente, estado_actual, estado_reportado, siguientes):
+	"""Carrier text from ENFA Settings.mensaje_aviso_cliente_transportista, placeholders {cliente} {viaje} {origen}
+	{destino} {estado_actual} {estado_reportado} {reporte} {siguientes}; the default text when the setting is empty.
+	Unknown placeholders are left as written."""
+	plantilla = (
+		frappe.db.get_single_value("ENFA Settings", "mensaje_aviso_cliente_transportista") or ""
+	).strip() or MENSAJE_AVISO_TRANSPORTISTA_DEFAULT
+	valores = {
+		"cliente": nombre_cliente or _("Un cliente"),
+		"viaje": doc.name,
+		"origen": doc.origen or "",
+		"destino": doc.destino or "",
+		"estado_actual": estado_actual,
+		"estado_reportado": estado_reportado or "",
+		"reporte": _(" El cliente indica: «{0}».").format(estado_reportado) if estado_reportado else "",
+		"siguientes": ", ".join(siguientes) if siguientes else _("sin estados siguientes"),
+	}
+	return re.sub(r"\{(\w+)\}", lambda m: cstr(valores.get(m.group(1), m.group(0))), plantilla)
+
+
+def enviar_aviso_transportista(doc, destinatario, texto, parametros):
+	"""Deliver a carrier notice: the registered enfa_whatsapp_sender hook first (the fan-out's call shape, with the
+	text among the variables), else Kapso's Cloud API from ENFA Settings (the configured template, else free text).
+	Returns (notificado, canal, motivo); raises what the sender raises."""
+	from enfa_marketplace import kapso
+
+	senders = frappe.get_hooks("enfa_whatsapp_sender")
+	if senders:
+		frappe.get_attr(senders[-1])(
+			viaje=doc,
+			destinatario=destinatario,
+			plantilla=PLANTILLA_AVISO_TRANSPORTISTA,
+			parametros=parametros,
+			variables={"viaje": doc.name, "transportista": destinatario.name, "texto": texto},
+		)
+		return True, "hook", None
+	cfg = kapso.ajustes()
+	if not kapso.configurado(cfg):
+		frappe.logger("enfa_whatsapp").info(f"aviso {doc.name} → {destinatario.name}: sin canal de salida (hook ni Kapso)")
+		return False, None, "sin_canal_salida"
+	if cfg.plantilla:
+		kapso.enviar_plantilla(destinatario.custom_whatsapp, cfg.plantilla, parametros, cfg=cfg)
+	else:
+		kapso.enviar_texto(destinatario.custom_whatsapp, texto, cfg=cfg)
+	return True, "kapso", None
+
+
+def _registrar_aviso(doc, telefono, cliente, nombre, reportado, nota, notificado, transportista):
+	"""Traceability on the Viaje: a bitácora row that changes no state (origen "Aviso cliente WhatsApp <phone>",
+	correccion 0) and a Comment with the same text. The Customer's name goes to the log, the display name only when
+	there is no Customer."""
+	cliente_nombre = frappe.db.get_value("Customer", cliente, "customer_name") if cliente else None
+	partes = [_("Aviso del cliente {0} por WhatsApp").format(cliente_nombre or nombre or _("desconocido"))]
+	if reportado:
+		partes.append(_("estado reportado: {0}").format(reportado))
+	if cstr(nota).strip():
+		partes.append(_("nota: {0}").format(_texto_corto(nota, 200)))
+	partes.append(
+		_("transportista {0} notificado").format(transportista)
+		if notificado
+		else _("transportista {0} no notificado").format(transportista)
+	)
+	resumen = "; ".join(partes)
+	estado = doc.estado_operativo or doc.estados_operativos()[0]
+	doc.append(
+		"bitacora_operativa",
+		{
+			"fecha": now_datetime(),
+			"estado_anterior": estado,
+			"estado_nuevo": estado,
+			"usuario": frappe.session.user,
+			"nota": resumen,
+			"origen": ORIGEN_AVISO_CLIENTE.format(telefono=cstr(telefono).strip()),
+			"correccion": 0,
+		},
+	)
+	doc.flags.ignore_permissions = True
+	doc.save()
+	doc.add_comment("Comment", resumen)
+	return resumen
+
+
+@endpoint
+def notificar_cambio_estado_transportista(telefono, args):
+	"""Second cycle of a double-role number (instructions-26122010): a customer whose number also stands for a
+	carrier wrote a status phrase about one of that carrier's trips and answered "No" to reporting it itself. The
+	carrier gets a WhatsApp notice (hook, else Kapso) with the customer's display name, the trip, its current state,
+	the reported state and how to reply; the Viaje keeps a Comment and a bitácora row with no state change. The
+	caller is the body-root `phone` (phone_cliente in the brief); `viaje` may be a VIA-, COT- or CPQ- reference.
+	Returns {ok, viaje, transportista, notificado, estado_actual, canal, motivo}. Errors: falta_campo,
+	no_autorizado (the number stands for no carrier, or the trip is not that carrier's awarded trip),
+	viaje_no_encontrado, transportista_sin_whatsapp."""
+	from enfa_marketplace.api.transportista import ErrorEstado, viaje_del_transportista
+
+	_requerir(args, "viaje")
+	transportista, _vinculo = transportista_vinculado(telefono)
+	if not transportista:
+		raise ErrorCanal("no_autorizado")
+	try:
+		doc = viaje_del_transportista(_nombre_viaje(args.viaje), transportista)
+	except ErrorEstado as e:
+		raise ErrorCanal(e.datos["error"]) from None
+	destinatario = frappe.db.get_value(
+		"Supplier", transportista, ["name", "supplier_name", "custom_whatsapp"], as_dict=True
+	)
+	if not destinatario.custom_whatsapp:
+		raise ErrorCanal("transportista_sin_whatsapp", transportista=transportista)
+	estados = doc.estados_operativos()
+	estado_actual = doc.estado_operativo or estados[0]
+	siguientes = [] if doc.status == "Cancelado" else estados[estados.index(estado_actual) + 1 :]
+	reportado = _estado_canonico(args.get("estado_reportado"), estados) or _texto_corto(args.get("estado_reportado"), 80)
+	cliente = cliente_de(telefono)
+	nombre = _nombre_para_saludo(args, cliente)
+	texto = mensaje_aviso_transportista(doc, nombre, estado_actual, reportado, siguientes)
+	parametros = [nombre or _("Un cliente"), doc.name, estado_actual, reportado or "-"]
+	try:
+		notificado, canal, motivo = enviar_aviso_transportista(doc, destinatario, texto, parametros)
+	except Exception:
+		frappe.log_error(title=f"ENFA aviso {doc.name} → {transportista}", message=frappe.get_traceback())
+		notificado, canal, motivo = False, None, "error_envio"
+	_registrar_aviso(doc, telefono, cliente, nombre, reportado, args.get("nota"), notificado, transportista)
+	return {
+		"ok": True,
+		"viaje": doc.name,
+		"transportista": transportista,
+		"notificado": notificado,
+		"estado_actual": estado_actual,
+		"canal": canal,
+		"motivo": motivo,
+	}
+
+
 @endpoint
 def registrar_cotizacion(telefono, args):
 	"""Carrier: record (or update) its bid on an open trip. tarifa is stored NET: with tarifa_incluye_iva it is
