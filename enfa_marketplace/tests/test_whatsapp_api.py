@@ -31,6 +31,10 @@ class BaseWhatsApp(BaseV5):
 		# since 2026-12-20) would reject every call as an invalid signature: run token-only; the savepoint rollback
 		# restores the secret (test_firma_hmac sets its own)
 		remove_encrypted_password("ENFA Settings", "ENFA Settings", "whatsapp_secreto_firma")
+		# no test may reach the real Kapso API: the site's outbound credentials are cleared inside the same rolled-back
+		# transaction (tests that need a channel configure a fake one and patch requests.post)
+		remove_encrypted_password("ENFA Settings", "ENFA Settings", "kapso_api_key")
+		frappe.db.set_single_value("ENFA Settings", "kapso_phone_number_id", "")
 		frappe.clear_cache(doctype="ENFA Settings")
 		frappe.db.set_value("Customer", self.cliente, "custom_whatsapp", TEL_CLIENTE)
 		frappe.db.set_value("Supplier", self.t1, "custom_whatsapp", TEL_T1)
@@ -1320,11 +1324,15 @@ class TestAvisoClienteTransportista(BaseWhatsApp):
 		self.assertEqual(len(filas), 2)
 		self.assertIn(f"transportista {self.t1} no notificado", filas[-1].nota)
 		self.configurar_kapso()
-		with patch("enfa_marketplace.kapso.requests.post", side_effect=requests.Timeout()):
+		# frappe.log_error persists outside the test transaction: assert the call instead of leaving rows on the site
+		with patch("enfa_marketplace.kapso.requests.post", side_effect=requests.Timeout()), patch(
+			"frappe.log_error"
+		) as log_error:
 			r = self.notificar(viaje=viaje.name)[1]
 		self.assertEqual((r["notificado"], r["motivo"]), (False, "error_envio"))
 		self.assertEqual(len(frappe.get_doc("Viaje", viaje.name).bitacora_operativa), 3)
-		self.assertTrue(frappe.db.exists("Error Log", {"method": f"ENFA aviso {viaje.name} → {self.t1}"}))
+		log_error.assert_called_once()
+		self.assertEqual(log_error.call_args.kwargs["title"], f"ENFA aviso {viaje.name} → {self.t1}")
 
 	def test_errores(self):
 		self.configurar_kapso()
