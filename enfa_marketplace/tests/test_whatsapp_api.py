@@ -1177,6 +1177,49 @@ class TestAvisoClienteTransportista(BaseWhatsApp):
 		frappe.db.set_value("Supplier", self.t2, "disabled", 1)
 		self.assertEqual(rol(TEL_DOBLE)["carrier"], False)
 
+	def test_rol_viaje_para_telefono(self):
+		estados = ["Adjudicado", "En camino a recolección", "En espera de carga", "Cargado", "En camino a destino",
+		           "En destino", "Descargando", "Entregado"]
+		rol = lambda telefono, **entrada: self.llamar("rol_viaje_para_telefono", telefono, input=entrada)[1]  # noqa: E731
+		viaje, gana, _ = self.viaje_aceptado()
+		# the double-role number: not its trip as a customer, but awarded to the carrier it stands for
+		self.assertEqual(
+			rol(TEL_DOBLE, viaje=viaje.name),
+			{"viaje": viaje.name, "es_viaje_del_cliente": False, "asignado_al_transportista_vinculado": True,
+			 "transportista": self.t1, "estado_operativo": "Adjudicado", "siguientes": estados[1:]},
+		)
+		# the owner, through the bid's COT- reference: its trip, no carrier link
+		r = rol(TEL_CLIENTE, viaje=gana.name)
+		self.assertEqual((r["viaje"], r["es_viaje_del_cliente"], r["asignado_al_transportista_vinculado"], r["transportista"]),
+		                 (viaje.name, True, False, self.t1))
+		# the carrier's own line is linked too (vinculo whatsapp); the losing bidder and a stranger learn nothing
+		self.assertEqual(rol(TEL_T1, viaje=viaje.name)["asignado_al_transportista_vinculado"], True)
+		for telefono in (TEL_T2, TEL_DESCONOCIDO):
+			self.assertEqual(rol(telefono, viaje=viaje.name), {"error": "no_autorizado"}, telefono)
+		self.assertEqual(rol(TEL_DESCONOCIDO, viaje="VIA-NO-EXISTE"), {"error": "no_autorizado"})  # unknown number first
+		self.assertEqual(rol(TEL_CLIENTE, viaje="VIA-NO-EXISTE"), {"error": "viaje_no_encontrado"})
+		self.assertEqual(rol(TEL_CLIENTE), {"error": "falta_campo", "campo": "viaje"})
+		# the owner's trip that is not awarded yet: nothing to report on
+		abierto = self.crear_viaje()
+		self.assertEqual(
+			rol(TEL_CLIENTE, viaje=abierto.name),
+			{"viaje": abierto.name, "es_viaje_del_cliente": True, "asignado_al_transportista_vinculado": False,
+			 "transportista": None, "estado_operativo": None, "siguientes": []},
+		)
+		self.assertEqual(rol(TEL_DOBLE, viaje=abierto.name), {"error": "no_autorizado"})
+		# states follow the carrier's reports; nothing follows Entregado or a cancellation
+		self.llamar("actualizar_estado_operativo_carrier", TEL_T1, input={"viaje": viaje.name, "estado": "Descargando"})
+		r = rol(TEL_DOBLE, viaje=viaje.name)
+		self.assertEqual((r["estado_operativo"], r["siguientes"]), ("Descargando", ["Entregado"]))
+		self.llamar("actualizar_estado_operativo_carrier", TEL_T1, input={"viaje": viaje.name, "estado": "Entregado"})
+		self.assertEqual(rol(TEL_DOBLE, viaje=viaje.name)["siguientes"], [])
+		# the double-role number's own trip awarded to its carrier: both flags (the router keeps it info-only)
+		propio, _, _ = self.viaje_aceptado(cliente=self.cliente2)
+		frappe.db.set_value("Viaje", propio.name, "status", "Cancelado")
+		r = rol(TEL_DOBLE, viaje=propio.name)
+		self.assertEqual((r["es_viaje_del_cliente"], r["asignado_al_transportista_vinculado"], r["siguientes"]), (True, True, []))
+		self.assertEqual(len(frappe.get_doc("Viaje", viaje.name).bitacora_operativa), 3)  # lookups write nothing
+
 	def test_notifica_por_kapso_y_registra(self):
 		self.configurar_kapso()
 		viaje, _, _ = self.viaje_aceptado()

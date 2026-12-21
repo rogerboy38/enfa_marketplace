@@ -935,6 +935,45 @@ def rol_de_contacto(telefono, args):
 	}
 
 
+@endpoint
+def rol_viaje_para_telefono(telefono, args):
+	"""Read-only lookup for the router's second cycle (instructions-26122011): how the caller's number relates to
+	one trip. Returns {viaje, es_viaje_del_cliente, asignado_al_transportista_vinculado, transportista,
+	estado_operativo, siguientes}: the trip is the caller's own as a customer, and/or its awarded carrier is the
+	carrier the number stands for (transportista_vinculado). `transportista` is the trip's awarded carrier (null
+	until awarded), `estado_operativo` null until awarded, `siguientes` the forward states still allowed ([] when
+	delivered or cancelled). A number that is neither a customer nor linked to a carrier, or related to the trip in
+	neither way, gets no_autorizado and learns nothing. `viaje` may be a VIA-, COT- or CPQ- reference. Nothing is
+	written or locked."""
+	from enfa_marketplace.api.transportista import transportista_adjudicado
+
+	_requerir(args, "viaje")
+	cliente = cliente_de(telefono)
+	vinculado, _vinculo = transportista_vinculado(telefono)
+	if not cliente and not vinculado:
+		raise ErrorCanal("no_autorizado")
+	nombre = _nombre_viaje(args.viaje)
+	if not nombre or not frappe.db.exists("Viaje", nombre):
+		raise ErrorCanal("viaje_no_encontrado")
+	doc = frappe.get_doc("Viaje", nombre)
+	adjudicado = transportista_adjudicado(doc.name)
+	es_del_cliente = bool(cliente) and doc.cliente == cliente
+	asignado = bool(vinculado) and adjudicado == vinculado
+	if not (es_del_cliente or asignado):
+		raise ErrorCanal("no_autorizado")
+	estados = doc.estados_operativos()
+	actual = (doc.estado_operativo or estados[0]) if adjudicado else None
+	siguientes = [] if not actual or doc.status == "Cancelado" else estados[estados.index(actual) + 1 :]
+	return {
+		"viaje": doc.name,
+		"es_viaje_del_cliente": es_del_cliente,
+		"asignado_al_transportista_vinculado": asignado,
+		"transportista": adjudicado,
+		"estado_operativo": actual,
+		"siguientes": siguientes,
+	}
+
+
 def _nombre_para_saludo(args, cliente):
 	"""The WhatsApp display name the workflow passes (`nombre_cliente` / `display_name`, or the WhatsApp context's
 	contact name), else the Customer's name. Messages greet by the display name; logs keep the Customer (E7)."""
