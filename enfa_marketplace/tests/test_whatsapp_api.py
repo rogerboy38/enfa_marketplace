@@ -1564,3 +1564,22 @@ class TestReferidos(BaseWhatsApp):
 		r = self.registrar("+5215511110075", codigo_referido=self.CODIGO)
 		self.assertEqual(self.promocion(r)[:3], (False, 0, "promocion_desactivada"))
 		self.assertEqual(frappe.db.get_value("Referido Promocion", {"referido_telefono": "5215511110075"}, "estado"), "Rechazado")
+
+	def test_codigo_en_raiz_con_input_intacto(self):
+		# Kapso's shape today, {phone, input: {nombre, origen, folio, transportista_slug}}, plus codigo_referido at the
+		# root (26122205): the existing fields keep their behaviour and the code is read the same from root or input
+		frappe.db.set_value("Supplier", self.t1, {"custom_slug": "zz-ref-slug", "custom_public_enabled": 1})
+		status, r = self.llamar("registrar_lead_whatsapp", self.NUEVO, codigo_referido=self.CODIGO,
+		                        input={"nombre": "Prospecto Raíz", "origen": "Widget", "folio": "KOR-NOEXIS",
+		                               "transportista_slug": "ZZ-REF-SLUG"})
+		self.assertEqual(status, 200)
+		self.assertEqual((r["created"], r["lead_name"], r["origen_widget"], r["folio"], r["folio_error"], r["transportista_slug"]),
+		                 (True, "Prospecto Raíz", "Widget", None, "folio_no_encontrado", "zz-ref-slug"))
+		self.assertEqual(self.promocion(r), (True, 5, None, self.cliente, "Customer"))
+		# the same code inside input (as the JSON string some agents send) for another number: identical handling
+		status, r = self.llamar("registrar_lead_whatsapp", self.NUEVO2,
+		                        input=json.dumps({"nombre": "Prospecto Input", "codigo_referido": self.CODIGO.lower()}))
+		self.assertEqual((status, r["lead_name"], self.promocion(r)), (200, "Prospecto Input", (True, 5, None, self.cliente, "Customer")))
+		# a caller phone inside input is never used
+		self.assertEqual(self.llamar("registrar_lead_whatsapp", input={"phone": self.NUEVO3, "codigo_referido": self.CODIGO})[1],
+		                 {"error": "falta_campo", "campo": "phone"})
