@@ -58,7 +58,9 @@
   "intentos_bloqueo_whatsapp",
   "ventana_intentos_bloqueo_horas",
   "column_break_bloqueo",
-  "bloqueo_meta_habilitado"
+  "bloqueo_meta_habilitado",
+  "intentos_solo_numeros_desconocidos",
+  "minutos_agrupacion_intentos"
  ],
  "fields": [
   {
@@ -391,12 +393,26 @@
    "fieldname": "bloqueo_meta_habilitado",
    "fieldtype": "Check",
    "label": "Bloqueo en Meta habilitado"
+  },
+  {
+   "default": "1",
+   "description": "Encendido (recomendado): los intentos solo cuentan para números que el sistema no conoce (ni Customer, ni transportista, ni Lead, ni Contact); a un número conocido registrar_intento_whatsapp responde accion omitir, sin contar ni bloquear. Apagado: todo run nuevo cuenta, también de clientes registrados.",
+   "fieldname": "intentos_solo_numeros_desconocidos",
+   "fieldtype": "Check",
+   "label": "Contar intentos solo de números desconocidos"
+  },
+  {
+   "default": "10",
+   "description": "Mensajes del mismo número con menos de estos minutos desde el último intento contado se guardan como agrupado y cuentan como un solo intento (una ráfaga no bloquea en segundos). 0 = sin agrupar.",
+   "fieldname": "minutos_agrupacion_intentos",
+   "fieldtype": "Int",
+   "label": "Minutos de agrupación de intentos"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 21:45:00.000000",
+ "modified": "2026-12-23 01:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

@@ -39,6 +39,7 @@ def after_install():
 		pagina_privacidad,
 		palabras_aceptacion_cliente,
 		perfiles_costos_unidades,
+		politica_intentos,
 		promocion_referidos,
 		ruta_cache_dias,
 		transportista_admin,
@@ -60,6 +61,7 @@ def after_install():
 	alta_manual.execute()
 	canales_whatsapp.execute()
 	bloqueo_numeros.execute()
+	politica_intentos.execute()
 	ensure_datos_maestros()
 
 

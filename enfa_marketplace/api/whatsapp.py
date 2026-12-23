@@ -146,6 +146,25 @@ def _parte(doctype, telefono):
 	return frappe.db.get_value(doctype, {"custom_whatsapp": ["in", variantes], "disabled": 0}, "name")
 
 
+def conocido_como(telefono):
+	"""How the system already knows a number: "cliente" (Customer), "transportista" (Supplier), "lead" (Lead) or
+	"contacto" (any Contact Phone), else None. The one predicate for "new to the system": the referral promotion
+	(decision 4) and the attempt policy of the number blocking (instructions-26122302) both use it."""
+	if cliente_de(telefono):
+		return "cliente"
+	if transportista_de(telefono):
+		return "transportista"
+	if lead_de(telefono):
+		return "lead"
+	variantes = variantes_digitos(telefono)
+	if variantes and frappe.db.sql(
+		f"select 1 from `tabContact Phone` cp where cp.parenttype = 'Contact' and {_TELEFONO_LIMPIO} in %(variantes)s limit 1",
+		{"variantes": tuple(variantes)},
+	):
+		return "contacto"
+	return None
+
+
 def lead_de(telefono):
 	"""Lead of a caller (instructions-26121709): mobile_no / phone / whatsapp_no matching digit-only, else a Contact
 	linked to a Lead with a matching Contact Phone. Several: the oldest."""
@@ -1686,13 +1705,17 @@ def esta_bloqueado(telefono, args):
 
 @endpoint
 def registrar_intento_whatsapp(telefono, args):
-	"""One unwanted inbound from the caller (instructions-26122218): already blocked → {bloqueado: true, accion:
-	"ignorar", numero, motivo, bloqueado_meta}; otherwise the attempt is recorded (Intento Numero WhatsApp; the same
-	`message_id` never counts twice) and, on reaching ENFA Settings.intentos_bloqueo_whatsapp attempts inside
-	ventana_intentos_bloqueo_horas, the number is blocked, Meta included when bloqueo_meta_habilitado is on →
-	{bloqueado: true, accion: "bloquear", bloqueado_meta, motivo, motivo_meta, intentos, umbral, registro}; below the
-	threshold → {bloqueado: false, accion: "contar", intentos, umbral, ventana_horas, repetido}. Optional `run_id`,
-	`message_id`, `origen`, `numero` (default: the caller)."""
+	"""The inbound that opened a new run, once per run (instructions-26122218, policy of 26122302): already blocked →
+	{bloqueado: true, accion: "ignorar", numero, motivo, bloqueado_meta, umbral}; a number the system already knows
+	(Customer, Supplier, Lead, Contact) while ENFA Settings.intentos_solo_numeros_desconocidos is on → {bloqueado:
+	false, accion: "omitir", motivo: "numero_conocido", conocido_como, intentos, umbral, ventana_horas, repetido,
+	agrupado} without a row; otherwise the attempt is recorded (Intento Numero WhatsApp; the same `message_id` never
+	counts twice; a message inside minutos_agrupacion_intentos of the last counted one is stored as agrupado and
+	does not count) and, on reaching intentos_bloqueo_whatsapp attempts inside ventana_intentos_bloqueo_horas, the
+	number is blocked, Meta included when bloqueo_meta_habilitado is on → {bloqueado: true, accion: "bloquear",
+	bloqueado_meta, motivo, motivo_meta, intentos, umbral, registro}; below the threshold → {bloqueado: false, accion:
+	"contar", numero, intentos, umbral, ventana_horas, repetido, agrupado}. The router continues on omitir / contar and
+	ends silently on ignorar / bloquear. Optional `run_id`, `message_id`, `origen`, `numero` (default: the caller)."""
 	numero = _objetivo_bloqueo(telefono, args)
 	if bloqueados.es_numero_de_canal(numero):
 		raise ErrorCanal("numero_protegido", numero=numero)

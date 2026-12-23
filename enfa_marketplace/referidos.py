@@ -83,20 +83,11 @@ def referidor_de(digitos):
 
 def numero_registrado(telefono):
 	"""Whether the number already exists as a Customer, carrier, Lead or any Contact Phone (decision 4: only a number
-	new to the system counts as a referral)."""
-	from enfa_marketplace.api.whatsapp import _TELEFONO_LIMPIO, cliente_de, lead_de, transportista_de, variantes_digitos
+	new to the system counts as a referral). The predicate is `whatsapp.conocido_como`, shared with the attempt policy
+	of the number blocking (instructions-26122302)."""
+	from enfa_marketplace.api.whatsapp import conocido_como
 
-	if cliente_de(telefono) or transportista_de(telefono) or lead_de(telefono):
-		return True
-	variantes = variantes_digitos(telefono)
-	if not variantes:
-		return False
-	return bool(
-		frappe.db.sql(
-			f"select 1 from `tabContact Phone` cp where cp.parenttype = 'Contact' and {_TELEFONO_LIMPIO} in %(variantes)s limit 1",
-			{"variantes": tuple(variantes)},
-		)
-	)
+	return conocido_como(telefono) is not None
 
 
 def respuesta_sin_codigo():
