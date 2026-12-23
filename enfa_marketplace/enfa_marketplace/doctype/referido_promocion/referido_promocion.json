@@ -1,0 +1,189 @@
+{
+ "actions": [],
+ "autoname": "format:REFP-{YYYY}-{#####}",
+ "creation": "2026-12-22 18:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "codigo_referido",
+  "referidor_tipo",
+  "referidor",
+  "referidor_telefono",
+  "column_break_partes",
+  "referido_telefono",
+  "referido_lead",
+  "referido_contact",
+  "section_acreditacion",
+  "estado",
+  "motivo",
+  "dias_acreditados",
+  "column_break_acreditacion",
+  "fecha_acreditacion",
+  "promocion_free_hasta",
+  "origen",
+  "section_notas",
+  "notas"
+ ],
+ "fields": [
+  {
+   "description": "Código que llegó con el registro del referido (REF-<teléfono del referidor sin +>).",
+   "fieldname": "codigo_referido",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Código de referido",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "referidor_tipo",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Tipo de referidor",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "referidor",
+   "fieldtype": "Dynamic Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Referidor",
+   "options": "referidor_tipo",
+   "read_only": 1
+  },
+  {
+   "description": "Dígitos del código (número de WhatsApp del referidor sin +).",
+   "fieldname": "referidor_telefono",
+   "fieldtype": "Data",
+   "label": "Teléfono del referidor",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_partes",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Número nuevo que se registró con el código (dígitos sin +).",
+   "fieldname": "referido_telefono",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Teléfono del referido",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "referido_lead",
+   "fieldtype": "Link",
+   "label": "Lead del referido",
+   "options": "Lead",
+   "read_only": 1
+  },
+  {
+   "fieldname": "referido_contact",
+   "fieldtype": "Link",
+   "label": "Contacto del referido",
+   "options": "Contact",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_acreditacion",
+   "fieldtype": "Section Break",
+   "label": "Acreditación"
+  },
+  {
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Acreditado\nRechazado",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "description": "Por qué no se acreditó: codigo_invalido, referidor_no_encontrado, referidor_no_valido, auto_referido, referido_duplicado, referido_existente, promocion_desactivada, tope_alcanzado.",
+   "fieldname": "motivo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Motivo",
+   "read_only": 1
+  },
+  {
+   "fieldname": "dias_acreditados",
+   "fieldtype": "Int",
+   "label": "Días acreditados",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_acreditacion",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "fecha_acreditacion",
+   "fieldtype": "Datetime",
+   "label": "Fecha de acreditación",
+   "read_only": 1
+  },
+  {
+   "description": "Fin de la ventana de promoción Free del referidor después de esta acreditación.",
+   "fieldname": "promocion_free_hasta",
+   "fieldtype": "Date",
+   "label": "Promoción Free del referidor hasta",
+   "read_only": 1
+  },
+  {
+   "default": "WhatsApp link",
+   "fieldname": "origen",
+   "fieldtype": "Data",
+   "label": "Origen",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_notas",
+   "fieldtype": "Section Break",
+   "label": "Notas"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-22 18:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Referido Promocion",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Operaciones",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

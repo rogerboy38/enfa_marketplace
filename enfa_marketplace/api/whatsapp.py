@@ -35,7 +35,7 @@ from frappe import _
 from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_datetime, sbool, today
 from werkzeug.wrappers import Response
 
-from enfa_marketplace import comisiones
+from enfa_marketplace import comisiones, referidos
 
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 ROL_BOT = "ENFA WhatsApp Bot"
@@ -1387,7 +1387,9 @@ def registrar_lead_whatsapp(telefono, args):
 	"""Lead for an unknown WhatsApp number (instructions-26121709). Idempotent: the caller's existing Lead (lead_de)
 	only gets its empty fields filled and a made-up name replaced. Optional nombre, folio, transportista_slug,
 	origen (default WhatsApp), mensaje (first message, kept as a comment on a new Lead). An unknown folio or slug is
-	ignored (folio_error), never an error."""
+	ignored (folio_error), never an error. A referral code (`codigo_referido`, or "Ref: REF-<telefono>" inside
+	`mensaje`) credits the referrer's promotion days when this number is new (instructions-26122201, referidos.py);
+	the response always carries the referral keys, with `motivo` when nothing was credited."""
 	variantes = variantes_telefono(telefono)
 	if not variantes:
 		raise ErrorCanal("falta_campo", campo="phone")
@@ -1422,6 +1424,12 @@ def _registrar_lead_whatsapp(telefono, args):
 	slug = (slug if supplier_por_slug(slug) else None) or (cf.custom_transportista_slug if cf else None)
 	origen = args.get("origen") if args.get("origen") in ORIGENES_LEAD else "WhatsApp"
 	nombre = nombre_persona(args.get("nombre"))
+	# instructions-26122201: a referral code (clean `codigo_referido`, else "Ref: REF-…" inside the first message)
+	# credits the referrer only when this number is new to the system, so that is checked before anything is written
+	codigo_crudo = args.get("codigo_referido")
+	codigo = referidos.normalizar_codigo(codigo_crudo) or referidos.extraer_codigo(args.get("mensaje"))
+	con_codigo = bool(codigo or cstr(codigo_crudo).strip())
+	era_nuevo = con_codigo and not referidos.numero_registrado(telefono)
 
 	nombre_lead = lead_de(telefono)
 	if not nombre_lead and folio:
@@ -1474,7 +1482,7 @@ def _registrar_lead_whatsapp(telefono, args):
 			lead.flags.ignore_permissions = True
 			lead.save()
 	contacto, contacto_cambio = _contacto_del_lead(lead, telefono, nombre_anterior)
-	return {
+	respuesta = {
 		"ok": True,
 		"lead": lead.name,
 		"created": created,
@@ -1487,6 +1495,13 @@ def _registrar_lead_whatsapp(telefono, args):
 		"origen_widget": lead.custom_origen_widget,
 		"transportista_slug": lead.custom_transportista_slug,
 	}
+	if con_codigo:
+		respuesta.update(
+			referidos.procesar_referido(codigo, telefono, era_nuevo, lead=lead.name, contacto=contacto, codigo_crudo=codigo_crudo)
+		)
+	else:
+		respuesta.update(referidos.respuesta_sin_codigo())
+	return respuesta
 
 
 CAMPOS_LEAD_PUBLICOS = ("lead_name", "email_id", "custom_folio_cotizacion", "custom_origen_widget",

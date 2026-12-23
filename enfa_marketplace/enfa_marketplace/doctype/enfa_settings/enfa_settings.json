@@ -30,7 +30,11 @@
   "dias_viajes_entregados_en_estado",
   "estado_operativo_max_viajes",
   "section_widget",
-  "dominios_correo_desechable"
+  "dominios_correo_desechable",
+  "section_referidos",
+  "dias_promocion_por_referido",
+  "column_break_referidos",
+  "tope_dias_promocion_referidos"
  ],
  "fields": [
   {
@@ -191,12 +195,35 @@
    "fieldtype": "Small Text",
    "label": "Dominios de correo desechable",
    "description": "Uno por línea. El cotizador rechaza estos dominios y sus subdominios (correos temporales). Las líneas que empiezan con # se ignoran."
+  },
+  {
+   "fieldname": "section_referidos",
+   "fieldtype": "Section Break",
+   "label": "Promoción por referidos"
+  },
+  {
+   "default": "5",
+   "description": "Días de promoción Free que recibe quien refiere cuando un número nuevo se registra por WhatsApp con su código (Ref: REF-<teléfono>). 0 desactiva la acreditación.",
+   "fieldname": "dias_promocion_por_referido",
+   "fieldtype": "Int",
+   "label": "Días de promoción por referido"
+  },
+  {
+   "fieldname": "column_break_referidos",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "description": "Máximo de días que un mismo referidor puede acumular por referidos (0 = sin tope). El último referido acredita solo los días que faltan para el tope.",
+   "fieldname": "tope_dias_promocion_referidos",
+   "fieldtype": "Int",
+   "label": "Tope de días acumulados por referidos"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-20 23:30:00.000000",
+ "modified": "2026-12-22 18:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

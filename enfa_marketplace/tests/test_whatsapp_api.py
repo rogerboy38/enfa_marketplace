@@ -13,7 +13,7 @@ import requests
 from frappe.utils import add_days, add_to_date, flt, get_datetime, now_datetime, today
 from frappe.utils.password import remove_encrypted_password
 
-from enfa_marketplace import comisiones
+from enfa_marketplace import comisiones, referidos
 from enfa_marketplace.api import whatsapp
 from enfa_marketplace.tests.test_plataforma_v5 import PREFIJO, BaseV5
 
@@ -1444,3 +1444,123 @@ class TestEstadoOperativoCarrier(BaseWhatsApp):
 		self.assertEqual(len(r["estados"]), 8)
 		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "estado_operativo"), "Adjudicado")
 		self.assertEqual(len(self.bitacora(viaje.name)), 1)
+
+
+class TestReferidos(BaseWhatsApp):
+	"""instructions-26122201/04: referral promotion on registrar_lead_whatsapp ("Ref: REF-<telefono>")."""
+
+	CODIGO = "REF-5215511110001"  # TEL_CLIENTE's code
+	NUEVO, NUEVO2, NUEVO3 = "+5215511110071", "+5215511110072", "+5215511110073"
+	RESUMEN = ("custom_referidos_count", "custom_dias_promocion_acumulados", "custom_promocion_free_hasta")
+
+	def setUp(self):
+		super().setUp()
+		self.configurar(dias=5, tope=0)
+		for doctype, nombre in (("Customer", self.cliente), ("Supplier", self.t1)):
+			frappe.db.set_value(doctype, nombre, dict.fromkeys(self.RESUMEN[:2], 0) | {self.RESUMEN[2]: None},
+			                    update_modified=False)
+
+	def configurar(self, dias, tope):
+		frappe.db.set_single_value("ENFA Settings", "dias_promocion_por_referido", dias)
+		frappe.db.set_single_value("ENFA Settings", "tope_dias_promocion_referidos", tope)
+		frappe.clear_cache(doctype="ENFA Settings")
+
+	def registrar(self, telefono, **entrada):
+		status, r = self.llamar("registrar_lead_whatsapp", telefono, input=entrada)
+		self.assertEqual(status, 200, r)
+		return r
+
+	def resumen(self, doctype, nombre):
+		v = frappe.db.get_value(doctype, nombre, self.RESUMEN, as_dict=True)
+		return (v.custom_referidos_count, v.custom_dias_promocion_acumulados,
+		        str(v.custom_promocion_free_hasta) if v.custom_promocion_free_hasta else None)
+
+	def promocion(self, r):
+		return (r["promocion_aplicada"], r["dias_acreditados"], r["motivo"], r["referido_por"], r["referidor_tipo"])
+
+	def test_codigos(self):
+		for valor in ("REF-5215511110001", "ref-5215511110001", "Ref: REF-5215511110001", "REF 52 1551 111 0001",
+		              "+5215511110001", "52-1551-111-0001", "Hola, quiero cotizar un flete Ref: REF-+5215511110001 gracias",
+		              "Ref:REF_5215511110001."):
+			self.assertEqual(referidos.normalizar_codigo(valor), self.CODIGO, valor)
+		for valor in ("", None, "REF-123", "hola", "REF-", "12345", "PREF-5215511110001", "REF-52155111100011234"):
+			self.assertIsNone(referidos.normalizar_codigo(valor), valor)
+		# a bare number is a code only when it is the code itself, never inside the message
+		self.assertIsNone(referidos.extraer_codigo("mi número es 5215511110001"))
+		self.assertEqual(referidos.codigo_de("+52 1 55 1111 0001"), self.CODIGO)
+
+	def test_acredita_y_extiende_la_ventana(self):
+		# an expired window restarts from today
+		frappe.db.set_value("Customer", self.cliente, "custom_promocion_free_hasta", add_days(today(), -3), update_modified=False)
+		r = self.registrar(self.NUEVO, codigo_referido=self.CODIGO, mensaje="Hola")
+		self.assertEqual((r["ok"], r["created"], r["codigo_referido"]), (True, True, self.CODIGO))
+		self.assertEqual(self.promocion(r), (True, 5, None, self.cliente, "Customer"))
+		hasta = add_days(today(), 5)
+		self.assertEqual(r["promocion_free_hasta"], hasta)
+		self.assertEqual(self.resumen("Customer", self.cliente), (1, 5, hasta))
+		fila = frappe.get_doc("Referido Promocion", r["referido_promocion"])
+		self.assertEqual((fila.estado, fila.referidor_tipo, fila.referidor, fila.referidor_telefono, fila.referido_telefono,
+		                  fila.referido_lead, fila.referido_contact, fila.dias_acreditados, str(fila.promocion_free_hasta), fila.origen),
+		                 ("Acreditado", "Customer", self.cliente, "5215511110001", "5215511110071", r["lead"], r["contact"], 5,
+		                  hasta, "WhatsApp link"))
+		self.assertTrue(fila.fecha_acreditacion)
+		# the code inside the first message, 52 variant without the legacy 1: the same referrer; the window extends
+		# from its current end
+		r2 = self.registrar(self.NUEVO2, mensaje="Hola, quiero cotizar un flete Ref: REF-525511110001")
+		self.assertEqual((r2["created"], self.promocion(r2), r2["promocion_free_hasta"]),
+		                 (True, (True, 5, None, self.cliente, "Customer"), add_days(today(), 10)))
+		self.assertEqual(self.resumen("Customer", self.cliente), (2, 10, add_days(today(), 10)))
+		# the same registration reported again (a retry): the credit stands, nothing is added
+		r3 = self.registrar(self.NUEVO, codigo_referido=self.CODIGO)
+		self.assertEqual((r3["created"], self.promocion(r3), r3["referido_promocion"]),
+		                 (False, (True, 5, "ya_acreditado", self.cliente, "Customer"), r["referido_promocion"]))
+		self.assertEqual(self.resumen("Customer", self.cliente), (2, 10, add_days(today(), 10)))
+		self.assertEqual(frappe.db.count("Referido Promocion", {"referido_telefono": "5215511110071"}), 1)
+		# without a code: the normal flow, the same keys
+		r4 = self.registrar(self.NUEVO3)
+		self.assertEqual((r4["created"], self.promocion(r4), r4["codigo_referido"], r4["referido_promocion"]),
+		                 (True, (False, 0, "sin_codigo", None, None), None, None))
+		self.assertEqual(frappe.db.count("Referido Promocion", {"referido_telefono": "5215511110073"}), 0)
+
+	def test_transportista_como_referidor(self):
+		r = self.registrar(self.NUEVO, codigo_referido=TEL_T1)  # the bare number is accepted as the code
+		self.assertEqual((r["codigo_referido"], self.promocion(r)), ("REF-5215511110002", (True, 5, None, self.t1, "Supplier")))
+		self.assertEqual(self.resumen("Supplier", self.t1), (1, 5, add_days(today(), 5)))
+		self.assertEqual(self.resumen("Customer", self.cliente), (0, 0, None))
+
+	def test_rechazos_sin_fallar_el_registro(self):
+		self.registrar("+5215511110074")  # a Lead only: not a referrer yet
+		for codigo, motivo in (("REF-123", "codigo_invalido"), ("REF-5215511110098", "referidor_no_encontrado"),
+		                       ("REF-5215511110074", "referidor_no_valido")):
+			r = self.registrar(self.NUEVO, codigo_referido=codigo)
+			self.assertEqual((r["ok"], bool(r["lead"]), self.promocion(r)[:4]), (True, True, (False, 0, motivo, None)), codigo)
+		# the customer's own number with its own code
+		r = self.registrar(TEL_CLIENTE, codigo_referido=self.CODIGO)
+		self.assertEqual(self.promocion(r), (False, 0, "auto_referido", self.cliente, "Customer"))
+		# NUEVO exists since its first call above: an existing number is never credited
+		r = self.registrar(self.NUEVO, codigo_referido=self.CODIGO)
+		self.assertEqual((r["created"], self.promocion(r)), (False, (False, 0, "referido_existente", self.cliente, "Customer")))
+		# a number already credited to one referrer cannot be credited to another
+		self.assertEqual(self.promocion(self.registrar(self.NUEVO2, codigo_referido=self.CODIGO))[:2], (True, 5))
+		r = self.registrar(self.NUEVO2, codigo_referido=TEL_T1)
+		self.assertEqual(self.promocion(r), (False, 0, "referido_duplicado", self.t1, "Supplier"))
+		self.assertEqual((self.resumen("Customer", self.cliente), self.resumen("Supplier", self.t1)),
+		                 ((1, 5, add_days(today(), 5)), (0, 0, None)))
+		# every attempt with a code is kept with its reason
+		self.assertEqual(frappe.get_all("Referido Promocion", filters={"referido_telefono": "5215511110071"}, pluck="motivo",
+		                                order_by="name"),
+		                 ["codigo_invalido", "referidor_no_encontrado", "referidor_no_valido", "referido_existente"])
+		self.assertEqual(frappe.db.get_value("Referido Promocion", {"referido_telefono": "5215511110001"}, ["estado", "motivo"]),
+		                 ("Rechazado", "auto_referido"))
+
+	def test_tope_y_promocion_desactivada(self):
+		self.configurar(dias=5, tope=7)
+		self.assertEqual(self.promocion(self.registrar(self.NUEVO, codigo_referido=self.CODIGO))[:2], (True, 5))
+		r = self.registrar(self.NUEVO2, codigo_referido=self.CODIGO)  # only the days left under the cap
+		self.assertEqual((self.promocion(r)[:3], r["promocion_free_hasta"]), ((True, 2, None), add_days(today(), 7)))
+		self.assertEqual(self.promocion(self.registrar(self.NUEVO3, codigo_referido=self.CODIGO))[:3], (False, 0, "tope_alcanzado"))
+		self.assertEqual(self.resumen("Customer", self.cliente), (2, 7, add_days(today(), 7)))
+		self.configurar(dias=0, tope=0)
+		r = self.registrar("+5215511110075", codigo_referido=self.CODIGO)
+		self.assertEqual(self.promocion(r)[:3], (False, 0, "promocion_desactivada"))
+		self.assertEqual(frappe.db.get_value("Referido Promocion", {"referido_telefono": "5215511110075"}, "estado"), "Rechazado")

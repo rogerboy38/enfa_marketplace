@@ -35,6 +35,7 @@ def after_install():
 		pagina_privacidad,
 		palabras_aceptacion_cliente,
 		perfiles_costos_unidades,
+		promocion_referidos,
 		ruta_cache_dias,
 		transportista_admin,
 	)
@@ -50,6 +51,7 @@ def after_install():
 	perfiles_costos_unidades.execute()
 	ruta_cache_dias.execute()
 	aviso_cliente_transportista.execute()
+	promocion_referidos.execute()
 	ensure_datos_maestros()
 
 
