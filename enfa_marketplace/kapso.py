@@ -19,20 +19,29 @@ IDIOMA_PLANTILLA_DEFAULT = "es_MX"
 
 
 def ajustes():
-	"""The Kapso settings as a dict, api_key decrypted; the URL and language fall back to the defaults."""
+	"""The Kapso settings as a dict, api_key decrypted; the URL and language fall back to the defaults. The sender's
+	phone_number_id is the one of the channel ENFA Settings.canal_envios names (instructions-26122216: alerts never
+	go out on the public number); the flat kapso_phone_number_id is read only while no channel row exists. A blocked
+	channel (inactive, no number, productive without approval) leaves the sender unconfigured."""
+	from enfa_marketplace import canales
+
 	doc = frappe.get_single("ENFA Settings")
+	canal = canales.canal_de("canal_envios")
+	bloqueado = canales.bloqueo(canal)[0] if canal else False
 	return frappe._dict(
 		url=(cstr(doc.get("kapso_api_url")).strip() or KAPSO_API_URL_DEFAULT).rstrip("/"),
-		phone_number_id=cstr(doc.get("kapso_phone_number_id")).strip(),
+		phone_number_id=cstr(canal.phone_number_id if canal else doc.get("kapso_phone_number_id")).strip(),
 		api_key=doc.get_password("kapso_api_key", raise_exception=False),
 		plantilla=cstr(doc.get("kapso_plantilla_aviso_transportista")).strip(),
 		idioma=cstr(doc.get("kapso_plantilla_idioma")).strip() or IDIOMA_PLANTILLA_DEFAULT,
+		canal=canal.name if canal else None,
+		bloqueado=bloqueado,
 	)
 
 
 def configurado(cfg=None):
 	cfg = cfg or ajustes()
-	return bool(cfg.phone_number_id and cfg.api_key)
+	return bool(cfg.phone_number_id and cfg.api_key and not cfg.get("bloqueado"))
 
 
 def destinatario_meta(telefono):

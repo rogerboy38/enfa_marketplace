@@ -13,6 +13,7 @@ import frappe
 from frappe.utils import add_days, getdate, today
 
 from enfa_marketplace.api import public
+from enfa_marketplace.tests.canales_pruebas import fijar_canal
 from enfa_marketplace.tests.test_cotizador_publico import FOLIO_RE
 from enfa_marketplace.tests.test_public_api import SLUG, BasePublico
 from enfa_marketplace.tests.test_whatsapp_api import TEL_T1
@@ -24,7 +25,7 @@ PROHIBIDO = ("costo", "comision", "precio_cliente", "tarifa_base", "margen")
 class TestWidget(BasePublico):
 	def setUp(self):
 		super().setUp()
-		frappe.db.set_single_value("ENFA Settings", "whatsapp_plataforma", None)
+		fijar_canal("canal_cotizador", None)  # the platform's CTA channel: no number unless a test sets one
 		frappe.db.set_value("Supplier", self.t1, "custom_plan", "Pro")  # the embeddable widget is a paid feature
 
 	def estimado(self, km=300, precio=10000):
@@ -78,7 +79,7 @@ class TestWidget(BasePublico):
 		)
 		self.assertNotIn("10000", texto)  # no price in the message
 		# instructions-26121715: the carrier's own number wins over the platform's; the platform only as fallback
-		frappe.db.set_single_value("ENFA Settings", "whatsapp_plataforma", "+5215511110096")
+		fijar_canal("canal_cotizador", "+5215511110096")
 		self.assertIn("phone=" + TEL_T1.lstrip("+"), self.cotizar()["whatsapp_url"])
 		frappe.db.set_value("Supplier", self.t1, "custom_whatsapp_publico", "+528712054399")
 		self.assertIn("phone=528712054399&", self.cotizar()["whatsapp_url"])

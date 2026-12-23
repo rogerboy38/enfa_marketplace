@@ -301,14 +301,18 @@ def cotizacion_publica(viaje):
 
 def whatsapp_destino(slug=None):
 	"""Number for "Quiero que me atiendan por WhatsApp", read at quote time (instructions-26121715): the carrier's
-	saved public WhatsApp (custom_whatsapp_publico, else custom_whatsapp); the platform's channel (Kapso, ENFA
-	Settings.whatsapp_plataforma) only when the carrier has none configured or there is no carrier."""
+	saved public WhatsApp (custom_whatsapp_publico, else custom_whatsapp); the platform's channel only when the carrier
+	has none configured or there is no carrier. The platform's channel is the Canal WhatsApp row ENFA
+	Settings.canal_cotizador names (instructions-26122216; the legacy whatsapp_plataforma is no longer read); a missing
+	or blocked channel gives no number, so no button is shown."""
+	from enfa_marketplace import canales
+
 	numero = None
 	supplier = supplier_por_slug(slug) if slug else None
 	if supplier:
 		datos = frappe.db.get_value("Supplier", supplier, ["custom_whatsapp_publico", "custom_whatsapp"], as_dict=True)
 		numero = datos.custom_whatsapp_publico or datos.custom_whatsapp
-	return numero or frappe.db.get_single_value("ENFA Settings", "whatsapp_plataforma") or None
+	return numero or canales.numero_para("canal_cotizador")
 
 
 def mensaje_whatsapp(cf):

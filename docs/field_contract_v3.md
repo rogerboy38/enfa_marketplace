@@ -149,6 +149,8 @@ Invitaciones por WhatsApp **[26122203]**: `whatsapp_invitaciones` (Data, E.164 w
 
 Alta manual (puente) **[26122212]**: `whatsapp_aviso_alta_manual` (Data, E.164 with +, never seeded), `aviso_alta_manual_por_whatsapp` (Check, seeded off), `kapso_plantilla_aviso_alta_manual` (Data), `rol_aviso_alta_manual` (Link Role, seeded Operaciones), `horas_reaviso_alta_manual` (Int, seeded 24; 0 = no re-alert) and `mensaje_alta_manual_usuario` (Small Text, seeded) drive `enfa_marketplace/alta_manual.py` and the DocType Solicitud Alta Manual (tech spec 12.13).
 
+Canales de WhatsApp **[26122216]**: the numbers live in `Canal WhatsApp` rows (E.164 with +, Meta ids, entorno, activo, aprobado); ENFA Settings only points at them: `canal_publico`, `canal_envios`, `canal_cotizador`, `canal_sandbox` (Link). `whatsapp_plataforma`, `kapso_phone_number_id` and `whatsapp_invitaciones` are legacy read-only fields, migrated into the rows by `v1_2.canales_whatsapp` and removed in a later commit (tech spec 12.14).
+
 ### 2.5 Viaje (unchanged since Phase 1)
 
 `naming_series`, `cliente` (R), `fecha` (R), `status` (`Borrador/Abierto/Asignado/En Transito/Entregado/Cancelado`), `tipo_de_unidad`, `origen`, `destino`, `distancia_km`, `carga`, `cotizacion_flete` (RO), `cotizacion_aceptada` (Link Cotizacion Transportista, RO), `tarifa` / `moneda` / `transportista` / `vehiculo` (RO, fetched from `cotizacion_aceptada`), `rating`, `comentario`, `enfa_legacy_id`.

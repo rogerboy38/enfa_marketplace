@@ -10,6 +10,7 @@ import frappe
 from frappe.utils import add_days, getdate, today
 
 from enfa_marketplace.api import public
+from enfa_marketplace.tests.canales_pruebas import fijar_canal
 from enfa_marketplace.tests.test_public_api import SLUG, BasePublico
 from enfa_marketplace.tests.test_whatsapp_api import TEL_T1
 
@@ -21,7 +22,7 @@ FOLIO_RE = r"^KOR-[ABCDEFGHJKMNPQRSTUVWXYZ2-9]{6}$"
 class TestCotizadorPublico(BasePublico):
 	def setUp(self):
 		super().setUp()
-		frappe.db.set_single_value("ENFA Settings", "whatsapp_plataforma", None)
+		fijar_canal("canal_cotizador", None)  # the platform's CTA channel: no number unless a test sets one
 
 	def estimado(self, km=300, precio=10000):
 		return frappe._dict(distancia_km=km, duracion_horas=km / 60, casetas=0, casetas_api=0, incluye_casetas=False,
@@ -66,7 +67,7 @@ class TestCotizadorPublico(BasePublico):
 
 	def test_numero_de_la_plataforma(self):
 		# instructions-26121715: the carrier's own number first; the platform's only when the carrier has none
-		frappe.db.set_single_value("ENFA Settings", "whatsapp_plataforma", TEL_PLATAFORMA)
+		fijar_canal("canal_cotizador", TEL_PLATAFORMA)
 		self.assertIn("phone=" + TEL_T1.lstrip("+"), self.cotizar(transportista=SLUG)["whatsapp_url"])
 		self.assertIn("phone=" + TEL_PLATAFORMA.lstrip("+"), self.cotizar()["whatsapp_url"])  # no carrier
 		frappe.db.set_value("Supplier", self.t1, {"custom_whatsapp_publico": None, "custom_whatsapp": None})

@@ -47,7 +47,13 @@
   "column_break_alta_manual",
   "rol_aviso_alta_manual",
   "horas_reaviso_alta_manual",
-  "mensaje_alta_manual_usuario"
+  "mensaje_alta_manual_usuario",
+  "section_canales",
+  "canal_publico",
+  "canal_envios",
+  "column_break_canales",
+  "canal_cotizador",
+  "canal_sandbox"
  ],
  "fields": [
   {
@@ -123,8 +129,9 @@
   {
    "fieldname": "whatsapp_plataforma",
    "fieldtype": "Data",
-   "label": "WhatsApp de la Plataforma (Kapso)",
-   "description": "E.164 con +. Número del canal de WhatsApp de ENFA (Kapso). El botón «Quiero que me atiendan por WhatsApp» del cotizador público escribe aquí; si está vacío usa el WhatsApp público del transportista."
+   "label": "WhatsApp de la Plataforma (Kapso) (legado)",
+   "description": "Legado: el CTA del widget ya lee «Canal del cotizador». Se elimina en un commit posterior.",
+   "read_only": 1
   },
   {
    "fieldname": "whatsapp_secreto_firma",
@@ -140,10 +147,11 @@
    "label": "Kapso API URL"
   },
   {
-   "description": "phone_number_id (Meta Cloud API) del número de WhatsApp de la plataforma en Kapso.",
+   "description": "Legado: el emisor Kapso ya lee el Phone Number ID del «Canal de envíos». Se elimina en un commit posterior.",
    "fieldname": "kapso_phone_number_id",
    "fieldtype": "Data",
-   "label": "Kapso Phone Number ID"
+   "label": "Kapso Phone Number ID (legado)",
+   "read_only": 1
   },
   {
    "description": "API key del proyecto Kapso (Integrations → API keys), enviada como X-API-Key. Vacío = el servidor no envía avisos; la respuesta lleva notificado = false.",
@@ -238,10 +246,11 @@
    "label": "Invitaciones por WhatsApp (enlaces y QR)"
   },
   {
-   "description": "Número E.164 con + al que apuntan los enlaces wa.me y los QR del generador de invitaciones (sandbox de Meta hoy; la línea productiva cuando Meta la confirme). Al cambiarlo se regeneran las invitaciones activas.",
+   "description": "Legado: las invitaciones ya leen «Canal público». Se elimina en un commit posterior.",
    "fieldname": "whatsapp_invitaciones",
    "fieldtype": "Data",
-   "label": "WhatsApp destino de las invitaciones"
+   "label": "WhatsApp destino de las invitaciones (legado)",
+   "read_only": 1
   },
   {
    "fieldname": "column_break_invitaciones",
@@ -310,12 +319,49 @@
    "fieldname": "mensaje_alta_manual_usuario",
    "fieldtype": "Small Text",
    "label": "Mensaje al usuario"
+  },
+  {
+   "fieldname": "section_canales",
+   "fieldtype": "Section Break",
+   "label": "Canales de WhatsApp"
+  },
+  {
+   "description": "Canal del enlace, QR y botón de compartir de las invitaciones; el número que lee Kapso (endpoint canal_whatsapp).",
+   "fieldname": "canal_publico",
+   "fieldtype": "Link",
+   "label": "Canal público (enlace / QR)",
+   "options": "Canal WhatsApp"
+  },
+  {
+   "description": "Canal por el que el bot envía (avisos al transportista, aviso de alta manual). Nunca el número público. Su Phone Number ID es el del emisor Kapso.",
+   "fieldname": "canal_envios",
+   "fieldtype": "Link",
+   "label": "Canal de envíos y avisos",
+   "options": "Canal WhatsApp"
+  },
+  {
+   "fieldname": "column_break_canales",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Canal del botón «Quiero que me atiendan por WhatsApp» del widget / formulario público y respaldo de la página pública de un transportista sin número.",
+   "fieldname": "canal_cotizador",
+   "fieldtype": "Link",
+   "label": "Canal del cotizador (widget / página)",
+   "options": "Canal WhatsApp"
+  },
+  {
+   "description": "Canal de pruebas; se puede elegir en una invitación de prueba.",
+   "fieldname": "canal_sandbox",
+   "fieldtype": "Link",
+   "label": "Canal sandbox (pruebas)",
+   "options": "Canal WhatsApp"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 20:30:00.000000",
+ "modified": "2026-12-22 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

@@ -8,6 +8,8 @@
   "tipo",
   "nombre",
   "activo",
+  "canal",
+  "publicado",
   "column_break_datos",
   "referidor_tipo",
   "referidor",
@@ -19,8 +21,11 @@
   "ubicacion",
   "url_mapa",
   "section_enlace",
+  "estado_enlace",
+  "motivo_bloqueo",
   "codigo_referido",
   "destino",
+  "canal_entorno",
   "enlace",
   "generado_en",
   "column_break_enlace",
@@ -39,7 +44,7 @@
    "reqd": 1
   },
   {
-   "description": "Persona o empresa que comparte el enlace. «General» = enlace base sin código de referido.",
+   "description": "Persona o empresa que comparte el enlace. \u00abGeneral\u00bb = enlace base sin c\u00f3digo de referido.",
    "fieldname": "nombre",
    "fieldtype": "Data",
    "in_list_view": 1,
@@ -66,7 +71,7 @@
    "options": "DocType"
   },
   {
-   "description": "Cliente o transportista cuyo número de WhatsApp da el código REF-. Si se deja vacío se usa el teléfono capturado abajo.",
+   "description": "Cliente o transportista cuyo n\u00famero de WhatsApp da el c\u00f3digo REF-. Si se deja vac\u00edo se usa el tel\u00e9fono capturado abajo.",
    "fieldname": "referidor",
    "fieldtype": "Dynamic Link",
    "in_standard_filter": 1,
@@ -74,10 +79,10 @@
    "options": "referidor_tipo"
   },
   {
-   "description": "E.164 con o sin +. Se toma del referidor (WhatsApp o contacto principal) cuando está vacío.",
+   "description": "E.164 con o sin +. Se toma del referidor (WhatsApp o contacto principal) cuando est\u00e1 vac\u00edo.",
    "fieldname": "telefono_referidor",
    "fieldtype": "Data",
-   "label": "Teléfono del referidor"
+   "label": "Tel\u00e9fono del referidor"
   },
   {
    "fieldname": "nota",
@@ -88,12 +93,12 @@
    "collapsible": 1,
    "fieldname": "section_media",
    "fieldtype": "Section Break",
-   "label": "Identificación y ubicación"
+   "label": "Identificaci\u00f3n y ubicaci\u00f3n"
   },
   {
    "fieldname": "foto",
    "fieldtype": "Attach Image",
-   "label": "Foto / identificación"
+   "label": "Foto / identificaci\u00f3n"
   },
   {
    "fieldname": "column_break_media",
@@ -102,7 +107,7 @@
   {
    "fieldname": "ubicacion",
    "fieldtype": "Geolocation",
-   "label": "Ubicación"
+   "label": "Ubicaci\u00f3n"
   },
   {
    "fieldname": "url_mapa",
@@ -119,14 +124,14 @@
    "fieldname": "codigo_referido",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Código de referido",
+   "label": "C\u00f3digo de referido",
    "read_only": 1
   },
   {
-   "description": "Número de ENFA Settings (WhatsApp destino de las invitaciones) usado al generar; al cambiarlo se regeneran las invitaciones activas.",
+   "description": "N\u00famero de ENFA Settings (WhatsApp destino de las invitaciones) usado al generar; al cambiarlo se regeneran las invitaciones activas.",
    "fieldname": "destino",
    "fieldtype": "Data",
-   "label": "Número destino",
+   "label": "N\u00famero destino",
    "read_only": 1
   },
   {
@@ -153,7 +158,7 @@
    "read_only": 1
   },
   {
-   "description": "Texto del botón «Compartir por WhatsApp» (ENFA Settings) más el enlace.",
+   "description": "Texto del bot\u00f3n \u00abCompartir por WhatsApp\u00bb (ENFA Settings) m\u00e1s el enlace.",
    "fieldname": "mensaje_compartir",
    "fieldtype": "Small Text",
    "label": "Mensaje para compartir",
@@ -165,12 +170,50 @@
    "hidden": 1,
    "label": "Enlace codificado en el QR",
    "read_only": 1
+  },
+  {
+   "description": "Canal WhatsApp del enlace; se llena con \u00abCanal p\u00fablico\u00bb de ENFA Settings y puede cambiarse antes de guardar.",
+   "fieldname": "canal",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Canal",
+   "options": "Canal WhatsApp"
+  },
+  {
+   "description": "M\u00e1rquelo cuando el QR ya se imprimi\u00f3 o reparti\u00f3: si el canal o el texto cambian, la invitaci\u00f3n se marca desactualizada y se regenera solo cuando alguien lo confirma.",
+   "fieldname": "publicado",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Publicado"
+  },
+  {
+   "default": "Vigente",
+   "fieldname": "estado_enlace",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado del enlace",
+   "options": "Vigente\nDesactualizado\nBloqueado",
+   "read_only": 1
+  },
+  {
+   "fieldname": "motivo_bloqueo",
+   "fieldtype": "Data",
+   "label": "Motivo del bloqueo",
+   "read_only": 1
+  },
+  {
+   "fieldname": "canal_entorno",
+   "fieldtype": "Data",
+   "label": "Entorno del canal",
+   "read_only": 1
   }
  ],
  "image_field": "qr",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 19:30:00.000000",
+ "modified": "2026-12-22 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Invitacion WhatsApp",

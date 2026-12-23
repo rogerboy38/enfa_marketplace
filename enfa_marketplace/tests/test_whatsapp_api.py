@@ -35,6 +35,9 @@ class BaseWhatsApp(BaseV5):
 		# transaction (tests that need a channel configure a fake one and patch requests.post)
 		remove_encrypted_password("ENFA Settings", "ENFA Settings", "kapso_api_key")
 		frappe.db.set_single_value("ENFA Settings", "kapso_phone_number_id", "")
+		canal_envios = frappe.db.get_single_value("ENFA Settings", "canal_envios")
+		if canal_envios and frappe.db.exists("Canal WhatsApp", canal_envios):  # the sender id now lives in the channel row
+			frappe.db.set_value("Canal WhatsApp", canal_envios, "phone_number_id", "", update_modified=False)
 		frappe.clear_cache(doctype="ENFA Settings")
 		frappe.db.set_value("Customer", self.cliente, "custom_whatsapp", TEL_CLIENTE)
 		frappe.db.set_value("Supplier", self.t1, "custom_whatsapp", TEL_T1)
@@ -1158,6 +1161,9 @@ class TestAvisoClienteTransportista(BaseWhatsApp):
 		ajustes.kapso_plantilla_aviso_transportista = plantilla
 		ajustes.flags.ignore_permissions = True
 		ajustes.save()
+		from enfa_marketplace.tests.canales_pruebas import fijar_canal
+
+		fijar_canal("canal_envios", "+15559020200", phone_number_id="123456789012345", entorno="sandbox", activo=1)
 		frappe.clear_cache(doctype="ENFA Settings")
 
 	def respuesta_kapso(self):

@@ -35,3 +35,4 @@ enfa_marketplace.patches.v1_2.aviso_cliente_transportista
 enfa_marketplace.patches.v1_2.promocion_referidos
 enfa_marketplace.patches.v1_2.invitaciones_whatsapp
 enfa_marketplace.patches.v1_2.alta_manual
+enfa_marketplace.patches.v1_2.canales_whatsapp

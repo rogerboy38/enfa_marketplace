@@ -13,6 +13,7 @@ from frappe.utils import add_to_date, now_datetime
 
 from enfa_marketplace import alta_manual
 from enfa_marketplace.enfa_marketplace.doctype.solicitud_alta_manual.solicitud_alta_manual import cambiar_estado
+from enfa_marketplace.tests.canales_pruebas import fijar_canal
 from enfa_marketplace.tests.test_whatsapp_api import TEL_CLIENTE, BaseWhatsApp
 
 OPS = "enfa-ops-zz@test.enfa"
@@ -46,6 +47,7 @@ class TestAltaManual(BaseWhatsApp):
 		doc.kapso_phone_number_id = "123456789012345"
 		doc.kapso_api_key = "llave-kapso-de-prueba"
 		doc.save()
+		fijar_canal("canal_envios", "+15559020200", phone_number_id="123456789012345", entorno="sandbox", activo=1)
 		frappe.clear_cache(doctype="ENFA Settings")
 
 	def solicitar(self, telefono=NUEVO, **entrada):

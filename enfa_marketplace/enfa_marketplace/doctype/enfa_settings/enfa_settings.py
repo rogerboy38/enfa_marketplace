@@ -21,13 +21,14 @@ class ENFASettings(Document):
 			self.set(campo, numero)
 
 	def on_update(self):
-		"""instructions-26122203: a new destination or text for the invitation links regenerates the active
-		Invitacion WhatsApp rows (link, share text, QR), so the move to the production line is one settings change."""
+		"""instructions-26122203/16: a new text for the invitation links applies the hybrid rule to the Invitacion WhatsApp
+		rows (drafts regenerate, published ones are marked and regenerated on confirmation). The destination now lives in
+		the Canal WhatsApp rows, whose own controller applies the rule when a channel changes."""
 		from enfa_marketplace.enfa_marketplace.doctype.invitacion_whatsapp.invitacion_whatsapp import (
 			CAMPOS_SETTINGS,
-			regenerar_activas,
+			al_cambiar_textos,
 		)
 
 		antes = self.get_doc_before_save()
 		if antes and any((antes.get(campo) or "") != (self.get(campo) or "") for campo in CAMPOS_SETTINGS):
-			regenerar_activas()
+			al_cambiar_textos()

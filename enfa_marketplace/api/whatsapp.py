@@ -35,7 +35,7 @@ from frappe import _
 from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_datetime, sbool, today
 from werkzeug.wrappers import Response
 
-from enfa_marketplace import alta_manual, comisiones, referidos
+from enfa_marketplace import alta_manual, canales, comisiones, referidos
 
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 ROL_BOT = "ENFA WhatsApp Bot"
@@ -1645,6 +1645,23 @@ def solicitar_alta_manual(telefono, args):
 		"mensaje_usuario": alta_manual.texto_usuario(),
 		**respuesta_referido,
 	}
+
+
+@endpoint
+def canal_whatsapp(telefono, args):
+	"""Read-only (instructions-26122215/16): the WhatsApp channel the workflow should use, so no number is hardcoded in
+	Kapso. `canal` is optional: an ENFA Settings pointer (canal_publico | canal_envios | canal_cotizador |
+	canal_sandbox) or a Canal WhatsApp identifier; default canal_publico. Returns {canal, descripcion, numero (+E.164),
+	digitos, phone_number_id, waba_id, entorno, activo, aprobado, fecha_aprobacion, bloqueado, motivo_bloqueo,
+	enlace_base}; `enlace_base` is null while the channel is blocked (inactive, no number, or productive and not
+	approved). Changing ENFA Settings never moves Kapso's trigger. No caller phone is needed."""
+	pedido = cstr(args.get("canal")).strip().lower()
+	doc = canales.resolver(pedido)
+	if not doc:
+		if not pedido or pedido in canales.PUNTEROS:
+			raise ErrorCanal("canal_no_configurado", canal=pedido or canales.PUNTERO_DEFAULT)
+		raise ErrorCanal("canal_no_encontrado", canal=pedido)
+	return canales.datos_publicos(doc)
 
 
 def oportunidad_de_lead(lead):

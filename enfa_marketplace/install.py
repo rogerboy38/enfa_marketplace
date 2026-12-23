@@ -28,6 +28,7 @@ def after_install():
 	from enfa_marketplace.patches.v1_2 import (
 		alta_manual,
 		aviso_cliente_transportista,
+		canales_whatsapp,
 		consulta_estado_entregados,
 		costos_baseline_cotizacion,
 		dominios_correo_desechable,
@@ -56,6 +57,7 @@ def after_install():
 	promocion_referidos.execute()
 	invitaciones_whatsapp.execute()
 	alta_manual.execute()
+	canales_whatsapp.execute()
 	ensure_datos_maestros()
 
 
