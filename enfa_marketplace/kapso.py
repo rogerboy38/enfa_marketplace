@@ -70,6 +70,31 @@ def enviar_plantilla(telefono, plantilla, parametros, idioma=None, cfg=None):
 	return _enviar(mensaje, telefono, cfg)
 
 
+def bloquear_usuario(telefono, cfg=None):
+	"""Meta's Block Users API through Kapso's proxy (POST /{phone_number_id}/block_users, instructions-26122217):
+	Meta only accepts numbers that wrote within the last 24 h. Raises on HTTP errors or when Meta lists the user as
+	failed; returns Meta's answer."""
+	cfg = cfg or ajustes()
+	if not configurado(cfg):
+		frappe.throw(_("Kapso no está configurado en ENFA Settings (canal de envíos y API key)."))
+	respuesta = requests.post(
+		f"{cfg.url}/{cfg.phone_number_id}/block_users",
+		json={"messaging_product": "whatsapp", "block_users": [{"user": "+" + destinatario_meta(telefono)}]},
+		headers={"X-API-Key": cfg.api_key, "Content-Type": "application/json"},
+		timeout=HTTP_TIMEOUT,
+	)
+	respuesta.raise_for_status()
+	datos = respuesta.json() if respuesta.content else {}
+	fallidos = ((datos or {}).get("block_users") or {}).get("failed_users") or []
+	if fallidos:
+		raise MetaBloqueoError(f"Meta no bloqueó el número: {fallidos}")
+	return datos
+
+
+class MetaBloqueoError(Exception):
+	pass
+
+
 def _enviar(mensaje, telefono, cfg=None):
 	cfg = cfg or ajustes()
 	if not configurado(cfg):

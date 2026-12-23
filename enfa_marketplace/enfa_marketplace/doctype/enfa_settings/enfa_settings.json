@@ -53,7 +53,12 @@
   "canal_envios",
   "column_break_canales",
   "canal_cotizador",
-  "canal_sandbox"
+  "canal_sandbox",
+  "section_bloqueo",
+  "intentos_bloqueo_whatsapp",
+  "ventana_intentos_bloqueo_horas",
+  "column_break_bloqueo",
+  "bloqueo_meta_habilitado"
  ],
  "fields": [
   {
@@ -356,12 +361,42 @@
    "fieldtype": "Link",
    "label": "Canal sandbox (pruebas)",
    "options": "Canal WhatsApp"
+  },
+  {
+   "fieldname": "section_bloqueo",
+   "fieldtype": "Section Break",
+   "label": "Bloqueo de números no deseados"
+  },
+  {
+   "default": "3",
+   "description": "Intentos no deseados dentro de la ventana que activan el bloqueo local del número (registrar_intento_whatsapp).",
+   "fieldname": "intentos_bloqueo_whatsapp",
+   "fieldtype": "Int",
+   "label": "Intentos para bloquear"
+  },
+  {
+   "default": "24",
+   "description": "Horas de la ventana en la que se cuentan los intentos.",
+   "fieldname": "ventana_intentos_bloqueo_horas",
+   "fieldtype": "Int",
+   "label": "Ventana de intentos (horas)"
+  },
+  {
+   "fieldname": "column_break_bloqueo",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "description": "Encendido: al bloquear también se pide a Meta (Block Users API vía Kapso, canal de envíos) cuando el número escribió en las últimas 24 h. Apagado hasta que Meta apruebe el número.",
+   "fieldname": "bloqueo_meta_habilitado",
+   "fieldtype": "Check",
+   "label": "Bloqueo en Meta habilitado"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 21:00:00.000000",
+ "modified": "2026-12-22 21:45:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

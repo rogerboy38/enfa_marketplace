@@ -151,6 +151,8 @@ Alta manual (puente) **[26122212]**: `whatsapp_aviso_alta_manual` (Data, E.164 w
 
 Canales de WhatsApp **[26122216]**: the numbers live in `Canal WhatsApp` rows (E.164 with +, Meta ids, entorno, activo, aprobado); ENFA Settings only points at them: `canal_publico`, `canal_envios`, `canal_cotizador`, `canal_sandbox` (Link). `whatsapp_plataforma`, `kapso_phone_number_id` and `whatsapp_invitaciones` are legacy read-only fields, migrated into the rows by `v1_2.canales_whatsapp` and removed in a later commit (tech spec 12.14).
 
+Bloqueo de números **[26122218]**: `intentos_bloqueo_whatsapp` (Int, seeded 3), `ventana_intentos_bloqueo_horas` (Int, seeded 24) and `bloqueo_meta_habilitado` (Check, off until Meta approves the number) drive `enfa_marketplace/bloqueados.py` and the DocTypes Numero Bloqueado / Intento Numero WhatsApp (tech spec 12.15).
+
 ### 2.5 Viaje (unchanged since Phase 1)
 
 `naming_series`, `cliente` (R), `fecha` (R), `status` (`Borrador/Abierto/Asignado/En Transito/Entregado/Cancelado`), `tipo_de_unidad`, `origen`, `destino`, `distancia_km`, `carga`, `cotizacion_flete` (RO), `cotizacion_aceptada` (Link Cotizacion Transportista, RO), `tarifa` / `moneda` / `transportista` / `vehiculo` (RO, fetched from `cotizacion_aceptada`), `rating`, `comentario`, `enfa_legacy_id`.

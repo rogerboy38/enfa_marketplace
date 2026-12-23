@@ -35,7 +35,7 @@ from frappe import _
 from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_datetime, sbool, today
 from werkzeug.wrappers import Response
 
-from enfa_marketplace import alta_manual, canales, comisiones, referidos
+from enfa_marketplace import alta_manual, bloqueados, canales, comisiones, referidos
 
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 ROL_BOT = "ENFA WhatsApp Bot"
@@ -253,6 +253,10 @@ def endpoint(fn):
 		if isinstance(entrada, dict):
 			args.update({k: v for k, v in entrada.items() if k not in ("phone", "phone_number")})
 		telefono = telefono_del_cuerpo(kwargs)
+		# instructions-26122217: a blocked number gets nothing from this side (no Lead, no data, no notification); only
+		# the block list lookup and the block endpoint stay reachable, so the router can check and act
+		if fn.__name__ not in bloqueados.ENDPOINTS_PERMITIDOS and bloqueados.esta_bloqueado(telefono):
+			return _json({"error": "numero_bloqueado"})
 		frappe.db.savepoint("enfa_whatsapp")
 		try:
 			return _json(fn(telefono, args))
@@ -1662,6 +1666,76 @@ def canal_whatsapp(telefono, args):
 			raise ErrorCanal("canal_no_configurado", canal=pedido or canales.PUNTERO_DEFAULT)
 		raise ErrorCanal("canal_no_encontrado", canal=pedido)
 	return canales.datos_publicos(doc)
+
+
+def _objetivo_bloqueo(telefono, args):
+	"""The number an anti-abuse endpoint acts on: `numero` when given, else the caller; E.164 or falta_campo."""
+	numero = bloqueados.normalizar(args.get("numero") or telefono)
+	if not numero:
+		raise ErrorCanal("falta_campo", campo="numero")
+	return numero
+
+
+@endpoint
+def esta_bloqueado(telefono, args):
+	"""Read-only (instructions-26122218): is this number blocked? The router asks before processing any inbound;
+	when `bloqueado` is true it creates nothing, answers nothing and notifies nobody. `numero` optional (default:
+	the caller). Returns {bloqueado, numero, motivo, fecha_bloqueo, bloqueado_meta}."""
+	return bloqueados.datos(bloqueados.esta_bloqueado(_objetivo_bloqueo(telefono, args)))
+
+
+@endpoint
+def registrar_intento_whatsapp(telefono, args):
+	"""One unwanted inbound from the caller (instructions-26122218): already blocked → {bloqueado: true, accion:
+	"ignorar", numero, motivo, bloqueado_meta}; otherwise the attempt is recorded (Intento Numero WhatsApp; the same
+	`message_id` never counts twice) and, on reaching ENFA Settings.intentos_bloqueo_whatsapp attempts inside
+	ventana_intentos_bloqueo_horas, the number is blocked, Meta included when bloqueo_meta_habilitado is on →
+	{bloqueado: true, accion: "bloquear", bloqueado_meta, motivo, motivo_meta, intentos, umbral, registro}; below the
+	threshold → {bloqueado: false, accion: "contar", intentos, umbral, ventana_horas, repetido}. Optional `run_id`,
+	`message_id`, `origen`, `numero` (default: the caller)."""
+	numero = _objetivo_bloqueo(telefono, args)
+	if bloqueados.es_numero_de_canal(numero):
+		raise ErrorCanal("numero_protegido", numero=numero)
+	return bloqueados.registrar_intento(
+		numero,
+		origen=args.get("origen") if args.get("origen") in (bloqueados.ORIGEN_BOT, bloqueados.ORIGEN_API, bloqueados.ORIGEN_DESK) else bloqueados.ORIGEN_BOT,
+		run_id=args.get("run_id"),
+		message_id=args.get("message_id"),
+	)
+
+
+@endpoint
+def bloquear_numero_whatsapp(telefono, args):
+	"""Block a number now (instructions-26122217/18): the local list (reason, notes, who, when) and, when ENFA
+	Settings.bloqueo_meta_habilitado is on and the number wrote within the last 24 h, Meta's Block Users API through
+	Kapso. `numero` optional (default: the caller, i.e. the sender being handled, which counts as "wrote within 24 h"
+	unless `escribio_24h` says otherwise); `motivo`, `notas`, `escribio_24h` (0/1), `via_meta` (0/1 overrides the
+	switch). Returns {ok, numero, bloqueado: true, bloqueado_meta, motivo, motivo_meta (null when Meta blocked, else
+	meta_deshabilitado | fuera_de_24h | kapso_no_configurado | error_meta | ya_bloqueado_meta), creado, registro}.
+	A platform channel number → numero_protegido."""
+	numero = _objetivo_bloqueo(telefono, args)
+	propio = bloqueados.normalizar(telefono)
+	escribio = args.get("escribio_24h")
+	escribio_24h = sbool(escribio) if escribio not in (None, "") else (propio == numero)
+	via_meta = args.get("via_meta")
+	resultado = bloqueados.bloquear(
+		numero,
+		motivo=_texto_corto(args.get("motivo"), 500),
+		notas=_texto_corto(args.get("notas"), 500),
+		origen=bloqueados.ORIGEN_BOT,
+		escribio_24h=escribio_24h,
+		via_meta=sbool(via_meta) if via_meta not in (None, "") else None,
+	)
+	return {"ok": True, **resultado}
+
+
+@endpoint
+def desbloquear_numero_whatsapp(telefono, args):
+	"""Unblock a number (instructions-26122218): activo = 0 on the row, the reason kept in its notes, and the attempt
+	count starts again. `numero` optional (default: the caller), `motivo`. Returns {ok, numero, bloqueado: false,
+	desbloqueado (false when it was not blocked), registro}."""
+	numero = _objetivo_bloqueo(telefono, args)
+	return {"ok": True, **bloqueados.desbloquear(numero, motivo=_texto_corto(args.get("motivo"), 500))}
 
 
 def oportunidad_de_lead(lead):
