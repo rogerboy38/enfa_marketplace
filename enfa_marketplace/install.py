@@ -31,6 +31,7 @@ def after_install():
 		costos_baseline_cotizacion,
 		dominios_correo_desechable,
 		etapa_venta_cotizar,
+		invitaciones_whatsapp,
 		mensajes_estado_operativo,
 		pagina_privacidad,
 		palabras_aceptacion_cliente,
@@ -52,6 +53,7 @@ def after_install():
 	ruta_cache_dias.execute()
 	aviso_cliente_transportista.execute()
 	promocion_referidos.execute()
+	invitaciones_whatsapp.execute()
 	ensure_datos_maestros()
 
 

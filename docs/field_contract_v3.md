@@ -145,6 +145,8 @@ WhatsApp (Kapso) section **[26122010]**: `kapso_api_url` (Data, seeded `https://
 
 Promoción por referidos **[26122201]**: `dias_promocion_por_referido` (Int, seeded 5; 0 disables crediting) and `tope_dias_promocion_referidos` (Int, seeded 0 = no cap) drive `enfa_marketplace/referidos.py` (tech spec 12.11). The referrer summary fields are Custom Fields on Customer and Supplier created by the patch `v1_2.promocion_referidos` (not fixtures): `custom_referidos_count`, `custom_dias_promocion_acumulados`, `custom_promocion_free_hasta`.
 
+Invitaciones por WhatsApp **[26122203]**: `whatsapp_invitaciones` (Data, E.164 with +, never seeded: the Meta sandbox on the test site, the production line when Meta confirms), `mensaje_invitacion_whatsapp` (Data, seeded "Hola, quiero cotizar un flete") and `mensaje_compartir_invitacion` (Small Text, seeded) feed the Invitacion WhatsApp links and QR (tech spec 12.12); saving ENFA Settings with a change in any of them regenerates the active invitations.
+
 ### 2.5 Viaje (unchanged since Phase 1)
 
 `naming_series`, `cliente` (R), `fecha` (R), `status` (`Borrador/Abierto/Asignado/En Transito/Entregado/Cancelado`), `tipo_de_unidad`, `origen`, `destino`, `distancia_km`, `carga`, `cotizacion_flete` (RO), `cotizacion_aceptada` (Link Cotizacion Transportista, RO), `tarifa` / `moneda` / `transportista` / `vehiculo` (RO, fetched from `cotizacion_aceptada`), `rating`, `comentario`, `enfa_legacy_id`.

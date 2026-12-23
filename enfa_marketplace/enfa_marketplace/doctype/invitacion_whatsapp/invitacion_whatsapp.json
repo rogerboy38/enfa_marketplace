@@ -1,0 +1,209 @@
+{
+ "actions": [],
+ "autoname": "format:INV-{YYYY}-{#####}",
+ "creation": "2026-12-22 19:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "tipo",
+  "nombre",
+  "activo",
+  "column_break_datos",
+  "referidor_tipo",
+  "referidor",
+  "telefono_referidor",
+  "nota",
+  "section_media",
+  "foto",
+  "column_break_media",
+  "ubicacion",
+  "url_mapa",
+  "section_enlace",
+  "codigo_referido",
+  "destino",
+  "enlace",
+  "generado_en",
+  "column_break_enlace",
+  "qr",
+  "mensaje_compartir",
+  "qr_enlace"
+ ],
+ "fields": [
+  {
+   "fieldname": "tipo",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Tipo",
+   "options": "Proveedor\nCliente\nTransportista\nGeneral",
+   "reqd": 1
+  },
+  {
+   "description": "Persona o empresa que comparte el enlace. «General» = enlace base sin código de referido.",
+   "fieldname": "nombre",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Nombre",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "activo",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Activo"
+  },
+  {
+   "fieldname": "column_break_datos",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Customer (cliente) o Supplier (transportista / proveedor).",
+   "fieldname": "referidor_tipo",
+   "fieldtype": "Link",
+   "label": "Tipo de referidor",
+   "options": "DocType"
+  },
+  {
+   "description": "Cliente o transportista cuyo número de WhatsApp da el código REF-. Si se deja vacío se usa el teléfono capturado abajo.",
+   "fieldname": "referidor",
+   "fieldtype": "Dynamic Link",
+   "in_standard_filter": 1,
+   "label": "Referidor",
+   "options": "referidor_tipo"
+  },
+  {
+   "description": "E.164 con o sin +. Se toma del referidor (WhatsApp o contacto principal) cuando está vacío.",
+   "fieldname": "telefono_referidor",
+   "fieldtype": "Data",
+   "label": "Teléfono del referidor"
+  },
+  {
+   "fieldname": "nota",
+   "fieldtype": "Small Text",
+   "label": "Nota"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_media",
+   "fieldtype": "Section Break",
+   "label": "Identificación y ubicación"
+  },
+  {
+   "fieldname": "foto",
+   "fieldtype": "Attach Image",
+   "label": "Foto / identificación"
+  },
+  {
+   "fieldname": "column_break_media",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "ubicacion",
+   "fieldtype": "Geolocation",
+   "label": "Ubicación"
+  },
+  {
+   "fieldname": "url_mapa",
+   "fieldtype": "Data",
+   "label": "Enlace de Google Maps",
+   "options": "URL"
+  },
+  {
+   "fieldname": "section_enlace",
+   "fieldtype": "Section Break",
+   "label": "Enlace y QR"
+  },
+  {
+   "fieldname": "codigo_referido",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Código de referido",
+   "read_only": 1
+  },
+  {
+   "description": "Número de ENFA Settings (WhatsApp destino de las invitaciones) usado al generar; al cambiarlo se regeneran las invitaciones activas.",
+   "fieldname": "destino",
+   "fieldtype": "Data",
+   "label": "Número destino",
+   "read_only": 1
+  },
+  {
+   "fieldname": "enlace",
+   "fieldtype": "Small Text",
+   "label": "Enlace wa.me",
+   "read_only": 1
+  },
+  {
+   "fieldname": "generado_en",
+   "fieldtype": "Datetime",
+   "label": "Generado",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_enlace",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Decodifica exactamente el enlace wa.me.",
+   "fieldname": "qr",
+   "fieldtype": "Attach Image",
+   "label": "QR",
+   "read_only": 1
+  },
+  {
+   "description": "Texto del botón «Compartir por WhatsApp» (ENFA Settings) más el enlace.",
+   "fieldname": "mensaje_compartir",
+   "fieldtype": "Small Text",
+   "label": "Mensaje para compartir",
+   "read_only": 1
+  },
+  {
+   "fieldname": "qr_enlace",
+   "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "Enlace codificado en el QR",
+   "read_only": 1
+  }
+ ],
+ "image_field": "qr",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-22 19:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Invitacion WhatsApp",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Operaciones",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "nombre",
+ "track_changes": 1
+}

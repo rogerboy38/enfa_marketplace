@@ -34,7 +34,12 @@
   "section_referidos",
   "dias_promocion_por_referido",
   "column_break_referidos",
-  "tope_dias_promocion_referidos"
+  "tope_dias_promocion_referidos",
+  "section_invitaciones",
+  "whatsapp_invitaciones",
+  "column_break_invitaciones",
+  "mensaje_invitacion_whatsapp",
+  "mensaje_compartir_invitacion"
  ],
  "fields": [
   {
@@ -218,12 +223,41 @@
    "fieldname": "tope_dias_promocion_referidos",
    "fieldtype": "Int",
    "label": "Tope de días acumulados por referidos"
+  },
+  {
+   "fieldname": "section_invitaciones",
+   "fieldtype": "Section Break",
+   "label": "Invitaciones por WhatsApp (enlaces y QR)"
+  },
+  {
+   "description": "Número E.164 con + al que apuntan los enlaces wa.me y los QR del generador de invitaciones (sandbox de Meta hoy; la línea productiva cuando Meta la confirme). Al cambiarlo se regeneran las invitaciones activas.",
+   "fieldname": "whatsapp_invitaciones",
+   "fieldtype": "Data",
+   "label": "WhatsApp destino de las invitaciones"
+  },
+  {
+   "fieldname": "column_break_invitaciones",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Hola, quiero cotizar un flete",
+   "description": "Texto que el enlace deja escrito en WhatsApp; con referidor se agrega « Ref: REF-<teléfono>».",
+   "fieldname": "mensaje_invitacion_whatsapp",
+   "fieldtype": "Data",
+   "label": "Texto inicial del enlace"
+  },
+  {
+   "default": "Regístrate y cotiza tu flete por WhatsApp con este enlace:",
+   "description": "Texto del botón «Compartir por WhatsApp»; el enlace se agrega al final.",
+   "fieldname": "mensaje_compartir_invitacion",
+   "fieldtype": "Small Text",
+   "label": "Mensaje para compartir"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 18:30:00.000000",
+ "modified": "2026-12-22 19:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",
