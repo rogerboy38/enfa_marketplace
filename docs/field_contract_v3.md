@@ -147,6 +147,8 @@ Promoción por referidos **[26122201]**: `dias_promocion_por_referido` (Int, see
 
 Invitaciones por WhatsApp **[26122203]**: `whatsapp_invitaciones` (Data, E.164 with +, never seeded: the Meta sandbox on the test site, the production line when Meta confirms), `mensaje_invitacion_whatsapp` (Data, seeded "Hola, quiero cotizar un flete") and `mensaje_compartir_invitacion` (Small Text, seeded) feed the Invitacion WhatsApp links and QR (tech spec 12.12); saving ENFA Settings with a change in any of them regenerates the active invitations.
 
+Alta manual (puente) **[26122212]**: `whatsapp_aviso_alta_manual` (Data, E.164 with +, never seeded), `aviso_alta_manual_por_whatsapp` (Check, seeded off), `kapso_plantilla_aviso_alta_manual` (Data), `rol_aviso_alta_manual` (Link Role, seeded Operaciones), `horas_reaviso_alta_manual` (Int, seeded 24; 0 = no re-alert) and `mensaje_alta_manual_usuario` (Small Text, seeded) drive `enfa_marketplace/alta_manual.py` and the DocType Solicitud Alta Manual (tech spec 12.13).
+
 ### 2.5 Viaje (unchanged since Phase 1)
 
 `naming_series`, `cliente` (R), `fecha` (R), `status` (`Borrador/Abierto/Asignado/En Transito/Entregado/Cancelado`), `tipo_de_unidad`, `origen`, `destino`, `distancia_km`, `carga`, `cotizacion_flete` (RO), `cotizacion_aceptada` (Link Cotizacion Transportista, RO), `tarifa` / `moneda` / `transportista` / `vehiculo` (RO, fetched from `cotizacion_aceptada`), `rating`, `comentario`, `enfa_legacy_id`.

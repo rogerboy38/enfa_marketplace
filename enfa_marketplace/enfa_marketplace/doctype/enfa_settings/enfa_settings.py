@@ -13,6 +13,7 @@ class ENFASettings(Document):
 		for campo, etiqueta in (
 			("whatsapp_plataforma", _("WhatsApp de la plataforma")),
 			("whatsapp_invitaciones", _("WhatsApp destino de las invitaciones")),
+			("whatsapp_aviso_alta_manual", _("WhatsApp del administrador para avisos de alta manual")),
 		):
 			numero = normalizar_whatsapp(self.get(campo))
 			if numero and not E164.match(numero):

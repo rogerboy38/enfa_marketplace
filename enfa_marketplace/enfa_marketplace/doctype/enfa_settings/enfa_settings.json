@@ -39,7 +39,15 @@
   "whatsapp_invitaciones",
   "column_break_invitaciones",
   "mensaje_invitacion_whatsapp",
-  "mensaje_compartir_invitacion"
+  "mensaje_compartir_invitacion",
+  "section_alta_manual",
+  "whatsapp_aviso_alta_manual",
+  "aviso_alta_manual_por_whatsapp",
+  "kapso_plantilla_aviso_alta_manual",
+  "column_break_alta_manual",
+  "rol_aviso_alta_manual",
+  "horas_reaviso_alta_manual",
+  "mensaje_alta_manual_usuario"
  ],
  "fields": [
   {
@@ -252,12 +260,62 @@
    "fieldname": "mensaje_compartir_invitacion",
    "fieldtype": "Small Text",
    "label": "Mensaje para compartir"
+  },
+  {
+   "fieldname": "section_alta_manual",
+   "fieldtype": "Section Break",
+   "label": "Alta manual (puente)"
+  },
+  {
+   "description": "Número E.164 con + del administrador u operaciones (p. ej. Victoria) que recibe el aviso de alta manual por WhatsApp. Nunca un número de sandbox por defecto.",
+   "fieldname": "whatsapp_aviso_alta_manual",
+   "fieldtype": "Data",
+   "label": "WhatsApp del administrador para avisos de alta manual"
+  },
+  {
+   "default": "0",
+   "description": "Encendido: además del panel, cada solicitud nueva (y cada reaviso) manda un WhatsApp al administrador con el cliente Kapso. Fuera de la ventana de 24 h hace falta la plantilla aprobada.",
+   "fieldname": "aviso_alta_manual_por_whatsapp",
+   "fieldtype": "Check",
+   "label": "Avisar por WhatsApp al administrador"
+  },
+  {
+   "description": "Nombre de la plantilla aprobada por Meta para el aviso (parámetros: nombre, teléfono, rol, motivo, solicitud). Vacío = texto libre (solo dentro de 24 h).",
+   "fieldname": "kapso_plantilla_aviso_alta_manual",
+   "fieldtype": "Data",
+   "label": "Plantilla Kapso del aviso de alta manual"
+  },
+  {
+   "fieldname": "column_break_alta_manual",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Operaciones",
+   "description": "Rol de escritorio cuyos usuarios reciben la asignación y la notificación de cada solicitud.",
+   "fieldname": "rol_aviso_alta_manual",
+   "fieldtype": "Link",
+   "label": "Rol que recibe el aviso en el panel",
+   "options": "Role"
+  },
+  {
+   "default": "24",
+   "description": "Mientras una solicitud siga Pendiente se vuelve a avisar cada tantas horas (job horario). 0 desactiva el reaviso.",
+   "fieldname": "horas_reaviso_alta_manual",
+   "fieldtype": "Int",
+   "label": "Horas entre reavisos"
+  },
+  {
+   "default": "Gracias, ya avisé al equipo de Kordinia; una persona te contactará para completar tu registro.",
+   "description": "Texto que el bot responde a la persona cuando se registra la solicitud.",
+   "fieldname": "mensaje_alta_manual_usuario",
+   "fieldtype": "Small Text",
+   "label": "Mensaje al usuario"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 19:30:00.000000",
+ "modified": "2026-12-22 20:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

@@ -35,7 +35,7 @@ from frappe import _
 from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_datetime, sbool, today
 from werkzeug.wrappers import Response
 
-from enfa_marketplace import comisiones, referidos
+from enfa_marketplace import alta_manual, comisiones, referidos
 
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 ROL_BOT = "ENFA WhatsApp Bot"
@@ -365,6 +365,8 @@ def identify_contact(telefono, args):
 		# number); role stays "unknown" for a Lead, which is not a customer yet
 		"lead": lead_de(telefono),
 		"whatsapp_registered": False,
+		# instructions-26122212: an open manual-onboarding request for this number (the router does not ask again)
+		"alta_manual_pendiente": False,
 	}
 	if cliente and transportista:
 		datos["role"] = "both"
@@ -391,6 +393,7 @@ def identify_contact(telefono, args):
 		datos["viajes_abiertos"] = viajes_abiertos_para(transportista)
 	datos["locale"] = datos["locale"] or frappe.db.get_single_value("System Settings", "language") or "es"
 	datos["whatsapp_registered"] = bool(cliente or transportista or datos["lead"])
+	datos["alta_manual_pendiente"] = alta_manual.solicitud_abierta(telefono) is not None
 	return datos
 
 
@@ -1590,6 +1593,58 @@ def get_lead_por_telefono(telefono, args):
 
 # Lead → Opportunity → Customer (instructions-26121711, ENFA CRM flow D1/D2). The customer's quote stays Cotizacion
 # Flete + Viaje and carriers keep bidding with Cotizacion Transportista; Buying > Request for Quotation is not used.
+
+
+@endpoint
+def solicitar_alta_manual(telefono, args):
+	"""Bridge while onboarding is manual (instructions-26122212/13): files, or updates, the caller's Solicitud Alta
+	Manual, alerts operations (desk always; WhatsApp to the admin number when enabled) and returns the text the bot
+	gives the person (`mensaje_usuario`). `motivo` is required (rol_ambiguo | transportista_sin_contrato |
+	canal_no_habilitado | error_endpoint | datos_incompletos | otro; anything else becomes otro); optional
+	`rol_declarado` (cliente | transportista), `nombre_perfil` (else the WhatsApp context name), `mensaje`,
+	`codigo_referido` and `crear_lead` (default 1: a number that is not a customer or carrier yet gets its Lead +
+	Contact, crediting a referral exactly as registrar_lead_whatsapp does). One open request per phone: a second
+	message updates it (intentos, mensaje) and sends no second alert; the hourly job re-alerts."""
+	_requerir(args, "motivo")
+	variantes = variantes_telefono(telefono)
+	if not variantes:
+		raise ErrorCanal("falta_campo", campo="phone")
+	numero = variantes[0]
+	motivo = alta_manual.motivo_canonico(args.motivo)
+	rol = alta_manual.rol_canonico(args.get("rol_declarado"))
+	nombre = _texto_corto(args.get("nombre_perfil") or _nombre_para_saludo(args, None), 100)
+	mensaje = _texto_corto(args.get("mensaje"), 1000)
+	cliente, transportista = cliente_de(numero), transportista_de(numero)
+	lead = contacto = referido = None
+	respuesta_referido = {}
+	if sbool(args.get("crear_lead", 1)) and not (cliente or transportista):
+		r = _registrar_lead_whatsapp(
+			numero, frappe._dict(nombre=nombre, mensaje=mensaje, codigo_referido=args.get("codigo_referido"))
+		)
+		lead, contacto, referido = r["lead"], r["contact"], r.get("referido_promocion")
+		respuesta_referido = {k: r[k] for k in referidos.respuesta_sin_codigo()}
+	else:
+		lead = lead_de(numero)
+	codigo = referidos.normalizar_codigo(args.get("codigo_referido")) or respuesta_referido.get("codigo_referido")
+	doc, created = alta_manual.registrar(
+		numero, motivo, rol, nombre, mensaje, codigo=codigo, lead=lead, contacto=contacto, referido=referido,
+		cliente=cliente, transportista=transportista,
+	)
+	aviso = alta_manual.avisar(doc) if created else {"panel": False, "whatsapp": None, "motivo": "solicitud_existente"}
+	return {
+		"ok": True,
+		"solicitud": doc.name,
+		"created": created,
+		"estado": doc.estado,
+		"intentos": doc.intentos,
+		"lead": lead,
+		"contact": contacto,
+		"cliente": cliente,
+		"transportista": transportista,
+		"aviso_admin": aviso,
+		"mensaje_usuario": alta_manual.texto_usuario(),
+		**respuesta_referido,
+	}
 
 
 def oportunidad_de_lead(lead):

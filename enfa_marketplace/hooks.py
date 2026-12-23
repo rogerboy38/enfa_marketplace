@@ -324,6 +324,8 @@ fixtures = [
 
 scheduler_events = {
 	"daily": ["enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.cotizacion_flete.expirar_cotizaciones"],
+	# instructions-26122213: re-alert operations about manual-onboarding requests still pending
+	"hourly": ["enfa_marketplace.alta_manual.reavisar_pendientes"],
 }
 
 # Carrier admins (role Transportista Admin, User.custom_transportista) reach only their own carrier's correction

@@ -216,7 +216,7 @@ class TestAuth(BaseWhatsApp):
 
 class TestIdentificar(BaseWhatsApp):
 	CLAVES = {"role", "customer", "supplier", "display_name", "open_bid_request", "open_viajes", "locale",
-	          "supplier_slug", "viajes_abiertos", "lead", "whatsapp_registered"}
+	          "supplier_slug", "viajes_abiertos", "lead", "whatsapp_registered", "alta_manual_pendiente"}
 
 	def contacto(self, telefono, *links):
 		c = frappe.get_doc({"doctype": "Contact", "first_name": f"{PREFIJO} Contacto",

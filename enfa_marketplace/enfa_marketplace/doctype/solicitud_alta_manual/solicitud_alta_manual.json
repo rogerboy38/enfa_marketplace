@@ -1,0 +1,264 @@
+{
+ "actions": [],
+ "autoname": "format:SAM-{YYYY}-{#####}",
+ "creation": "2026-12-22 20:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "telefono",
+  "nombre_perfil",
+  "rol_declarado",
+  "motivo",
+  "column_break_datos",
+  "estado",
+  "intentos",
+  "fecha_solicitud",
+  "ultimo_contacto",
+  "section_mensaje",
+  "mensaje",
+  "column_break_mensaje",
+  "codigo_referido",
+  "referido_promocion",
+  "lead",
+  "contact",
+  "section_aviso",
+  "aviso_admin_enviado",
+  "canal_aviso",
+  "column_break_aviso",
+  "aviso_whatsapp_error",
+  "section_resolucion",
+  "atendido_por",
+  "fecha_resolucion",
+  "column_break_resolucion",
+  "cliente",
+  "transportista",
+  "notas"
+ ],
+ "fields": [
+  {
+   "description": "Número de WhatsApp del solicitante en E.164 (con +).",
+   "fieldname": "telefono",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Teléfono",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "nombre_perfil",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Nombre de perfil WhatsApp",
+   "read_only": 1
+  },
+  {
+   "default": "Desconocido",
+   "fieldname": "rol_declarado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Rol declarado",
+   "options": "Desconocido\nCliente\nTransportista",
+   "read_only": 1
+  },
+  {
+   "description": "Por qué el bot pidió alta manual.",
+   "fieldname": "motivo",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Motivo del aviso",
+   "options": "rol_ambiguo\ntransportista_sin_contrato\ncanal_no_habilitado\nerror_endpoint\ndatos_incompletos\notro",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_datos",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Pendiente",
+   "description": "Cambia con los botones En proceso / Resuelta / Descartada.",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Pendiente\nEn proceso\nResuelta\nDescartada",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "description": "Veces que la persona volvió a escribir mientras la solicitud seguía abierta.",
+   "fieldname": "intentos",
+   "fieldtype": "Int",
+   "label": "Intentos",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_solicitud",
+   "fieldtype": "Datetime",
+   "label": "Fecha de solicitud",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ultimo_contacto",
+   "fieldtype": "Datetime",
+   "label": "Último contacto",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_mensaje",
+   "fieldtype": "Section Break",
+   "label": "Mensaje y registro"
+  },
+  {
+   "description": "Último mensaje de la persona.",
+   "fieldname": "mensaje",
+   "fieldtype": "Small Text",
+   "label": "Mensaje",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_mensaje",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "codigo_referido",
+   "fieldtype": "Data",
+   "label": "Código de referido",
+   "read_only": 1
+  },
+  {
+   "fieldname": "referido_promocion",
+   "fieldtype": "Link",
+   "label": "Referido Promocion",
+   "options": "Referido Promocion",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead",
+   "fieldtype": "Link",
+   "label": "Lead",
+   "options": "Lead",
+   "read_only": 1
+  },
+  {
+   "fieldname": "contact",
+   "fieldtype": "Link",
+   "label": "Contacto",
+   "options": "Contact",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_aviso",
+   "fieldtype": "Section Break",
+   "label": "Aviso al equipo"
+  },
+  {
+   "fieldname": "aviso_admin_enviado",
+   "fieldtype": "Datetime",
+   "label": "Último aviso enviado",
+   "read_only": 1
+  },
+  {
+   "description": "panel, panel+whatsapp.",
+   "fieldname": "canal_aviso",
+   "fieldtype": "Data",
+   "label": "Canal del aviso",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_aviso",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "aviso_whatsapp_error",
+   "fieldtype": "Small Text",
+   "label": "Error del aviso por WhatsApp",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_resolucion",
+   "fieldtype": "Section Break",
+   "label": "Resolución"
+  },
+  {
+   "fieldname": "atendido_por",
+   "fieldtype": "Link",
+   "label": "Atendido por",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_resolucion",
+   "fieldtype": "Datetime",
+   "label": "Fecha de resolución",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_resolucion",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Cliente dado de alta a partir de esta solicitud.",
+   "fieldname": "cliente",
+   "fieldtype": "Link",
+   "label": "Cliente",
+   "options": "Customer"
+  },
+  {
+   "description": "Transportista dado de alta a partir de esta solicitud.",
+   "fieldname": "transportista",
+   "fieldtype": "Link",
+   "label": "Transportista",
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-22 20:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Solicitud Alta Manual",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Operaciones",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "nombre_perfil",
+ "track_changes": 1
+}
