@@ -381,11 +381,19 @@ class TestLandingRevision(BaseLanding):
 		self.assertEqual((r.status_code, r.headers.get("Location")), (302, f"/transportista/{SLUG}/landing"))
 		if frappe.db.exists("Role", "Transportista Admin"):
 			frappe.get_doc("User", otro).add_roles("Transportista Admin")  # the role alone grants nothing
-			r = self.pagina(ruta, usuario=otro)
-			self.assertEqual(r.status_code, 302)
+			self.assertEqual(self.pagina(ruta, usuario=otro).status_code, 302)
 		if frappe.get_meta("User").has_field("custom_transportista"):
-			frappe.db.set_value("User", otro, "custom_transportista", self.t1)  # now an admin OF this carrier
-			self.assertIn("BORRADOR ZZ", self.html(ruta, usuario=otro))
+			# the field is editable by the user itself, so it must NOT grant access (re-review F2)
+			frappe.db.set_value("User", otro, "custom_transportista", self.t1)
+			self.assertEqual(self.pagina(ruta, usuario=otro).status_code, 302)
+		# ownership comes only from the portal link (supplier_del_usuario), the same gate as /operacion
+		self.assertIn("BORRADOR ZZ", self.html(ruta, usuario=self.dueno()))
+		# staff: Operaciones previews as System Manager does
+		ops = "zz-landing-ops@example.com"
+		if not frappe.db.exists("User", ops):
+			frappe.get_doc({"doctype": "User", "email": ops, "first_name": "ZZ Ops", "send_welcome_email": 0,
+			                "roles": [{"role": "Operaciones"}]}).insert(ignore_permissions=True)
+		self.assertIn("BORRADOR ZZ", self.html(ruta, usuario=ops))
 
 	def test_f3_solo_imagenes_publicas(self):
 		self.plan("Pro")

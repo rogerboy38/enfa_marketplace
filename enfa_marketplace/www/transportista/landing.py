@@ -18,6 +18,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_time, get_url
 
+from enfa_marketplace.api.portal import supplier_del_usuario
 from enfa_marketplace.api.public import privacidad_url, transportista_publico, whatsapp_url
 from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_transportista import (
 	MAX_QUIENES_SOMOS,
@@ -27,7 +28,6 @@ from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_trans
 	PLAN_LIMITS,
 )
 from enfa_marketplace.landing import colores, consultas
-from enfa_marketplace.portal import get_party
 
 no_cache = 1
 
@@ -59,7 +59,7 @@ def get_context(context):
 	limites = PLAN_LIMITS.get(plan) or PLAN_LIMITS[PLAN_DEFAULT]
 	url_landing = RUTA_LANDING.format(slug=quote(slug))
 
-	es_dueno, es_staff = _acceso(supplier)
+	es_dueno, es_staff = _acceso(supplier, slug)
 	vista_previa = cint(frappe.form_dict.get("vista_previa"))
 	if vista_previa and not (es_dueno or es_staff):
 		_redirigir(url_landing)  # the draft is for the owner and staff; anyone else gets the public page
@@ -157,17 +157,20 @@ def _redirigir(url, codigo=302):
 	raise frappe.Redirect(codigo)
 
 
-def _acceso(supplier):
-	"""(the signed-in user is this carrier, the signed-in user is staff). The owner is the carrier linked to the user
-	through Portal User / Contact (get_party) or through User.custom_transportista (carrier admins); staff is
-	Operaciones or System Manager. A Transportista Admin of another carrier is neither (review F2)."""
-	user = frappe.session.user
-	if user == "Guest":
+def _acceso(supplier, slug):
+	"""(the signed-in user is this carrier, the signed-in user is staff). Ownership comes ONLY from the portal helper
+	supplier_del_usuario(slug), the same gate as /operacion: the carrier linked to the user through Portal User /
+	Contact. User.custom_transportista is editable by the user itself and is never trusted here (review F2). Staff is
+	Operaciones or System Manager; Transportista Admin is a carrier role, not staff."""
+	if frappe.session.user == "Guest":
 		return False, False
-	es_dueno = get_party("Supplier") == supplier
-	if not es_dueno and frappe.get_meta("User").has_field("custom_transportista"):
-		es_dueno = frappe.db.get_value("User", user, "custom_transportista") == supplier
-	return es_dueno, bool(set(frappe.get_roles()) & ROLES_STAFF)
+	es_staff = bool(set(frappe.get_roles()) & ROLES_STAFF)
+	try:
+		es_dueno = supplier_del_usuario(slug) == supplier
+	except (frappe.PermissionError, frappe.DoesNotExistError):
+		frappe.local.message_log = []  # the helper's message is for its own callers; the landing just redirects
+		es_dueno = False
+	return es_dueno, es_staff
 
 
 def _imagen_landing(url):
