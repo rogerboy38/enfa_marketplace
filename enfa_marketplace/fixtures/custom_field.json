@@ -499,7 +499,7 @@
   "modified": "2026-12-17 09:00:00.000000",
   "module": "ENFA Marketplace",
   "name": "Lead-custom_origen_widget",
-  "options": "Widget\nWhatsApp\nPortal",
+  "options": "Widget\nWhatsApp\nPortal\nLanding",
   "default": "Widget"
  },
  {
@@ -600,5 +600,158 @@
   "module": "ENFA Marketplace",
   "name": "Vehicle-custom_ejes",
   "description": "Si está vacío se usan los ejes del Tipo de Unidad."
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_destacado",
+  "fieldtype": "Check",
+  "insert_after": "custom_public_enabled",
+  "label": "Destacado en portada",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_destacado"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_constancia_fiscal",
+  "fieldtype": "Attach",
+  "insert_after": "custom_destacado",
+  "label": "Constancia de Situación Fiscal",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_constancia_fiscal"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_permiso_sict_numero",
+  "fieldtype": "Data",
+  "insert_after": "custom_constancia_fiscal",
+  "label": "Número de Permiso SICT",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_permiso_sict_numero"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_permiso_sict_documento",
+  "fieldtype": "Attach",
+  "insert_after": "custom_permiso_sict_numero",
+  "label": "Documento de Permiso SICT",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_permiso_sict_documento"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_verificacion_estado",
+  "fieldtype": "Select",
+  "insert_after": "custom_permiso_sict_documento",
+  "label": "Estado de Verificación",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_verificacion_estado",
+  "options": "Sin verificar\nEn revisión\nVerificado\nRechazado",
+  "default": "Sin verificar",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_verificacion_motivo",
+  "fieldtype": "Small Text",
+  "insert_after": "custom_verificacion_estado",
+  "label": "Motivo de Rechazo",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_verificacion_motivo"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_verificado_por",
+  "fieldtype": "Link",
+  "insert_after": "custom_verificacion_motivo",
+  "label": "Verificado por",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_verificado_por",
+  "options": "User",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_verificado_en",
+  "fieldtype": "Datetime",
+  "insert_after": "custom_verificado_por",
+  "label": "Verificado en",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_verificado_en",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Lead",
+  "fieldname": "custom_perfil_landing",
+  "fieldtype": "Select",
+  "insert_after": "custom_origen_widget",
+  "label": "Perfil Landing",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Lead-custom_perfil_landing",
+  "options": "\nNecesito transporte\nSoy transportista"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Lead",
+  "fieldname": "custom_cargas_4_semanas",
+  "fieldtype": "Select",
+  "insert_after": "custom_perfil_landing",
+  "label": "Cargas en 4 semanas",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Lead-custom_cargas_4_semanas",
+  "options": "\n1\n2-10\n11-30\nMás de 30"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Lead",
+  "fieldname": "custom_aviso_aceptado",
+  "fieldtype": "Link",
+  "insert_after": "custom_cargas_4_semanas",
+  "label": "Aviso de Privacidad aceptado",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Lead-custom_aviso_aceptado",
+  "options": "Aviso Privacidad"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Lead",
+  "fieldname": "custom_aviso_aceptado_en",
+  "fieldtype": "Datetime",
+  "insert_after": "custom_aviso_aceptado",
+  "label": "Aviso aceptado en",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Lead-custom_aviso_aceptado_en"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Lead",
+  "fieldname": "custom_utm_original",
+  "fieldtype": "Small Text",
+  "insert_after": "custom_aviso_aceptado_en",
+  "label": "UTM original",
+  "modified": "2026-12-24 00:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Lead-custom_utm_original",
+  "read_only": 1
  }
 ]
