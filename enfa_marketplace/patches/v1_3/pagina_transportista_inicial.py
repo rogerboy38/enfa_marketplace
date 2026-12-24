@@ -1,5 +1,6 @@
 """Landing P1 (instructions-26122401): seed the public page of every supplier already published, the UTM Source of
-the landing, the verification state of suppliers, the Landing Plataforma single and the website home page.
+the landing, the verification state of suppliers and the Landing Plataforma single. Website Settings.home_page is
+not touched here (OD-1 (a), instructions-26122404): the P2 patch sets home_page = "inicio" once /inicio exists.
 
 Migrate order (instructions-26122402): post_model_sync patches run BEFORE sync_fixtures, so on a fresh migrate the
 Supplier verification Custom Fields shipped in fixtures/custom_field.json do not exist yet. The patch creates the
@@ -84,7 +85,6 @@ def execute():
 	_paginas()
 	_utm_and_verificacion()
 	_landing_plataforma()
-	_home_page()
 
 
 def _paginas():
@@ -193,13 +193,4 @@ def _landing_plataforma():
 	for titulo, texto in PASOS:
 		doc.append("pasos", {"titulo": titulo, "texto": texto})
 	doc.save(ignore_permissions=True)
-	frappe.db.commit()
-
-
-def _home_page():
-	val = frappe.db.get_single_value("Website Settings", "home_page")
-	if val:
-		frappe.log_error(title="landing_patch", message=f"home_page already set: {val}")
-		return
-	frappe.db.set_single_value("Website Settings", "home_page", "inicio")
 	frappe.db.commit()
