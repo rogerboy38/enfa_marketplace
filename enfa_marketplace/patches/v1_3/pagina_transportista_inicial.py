@@ -1,11 +1,14 @@
 """Landing P1 (instructions-26122401): seed the public page of every supplier already published, the UTM Source of
 the landing, the verification state of suppliers, the Landing Plataforma single and the website home page.
 
-Migrate order: post_model_sync patches run BEFORE sync_fixtures, so on a site where the Custom Field
-Supplier.custom_verificacion_estado does not exist yet the backfill is skipped; sync_fixtures then adds the column
-with its default "Sin verificar", which fills the existing rows. On later runs the UPDATE normalizes empties."""
+Migrate order (instructions-26122402): post_model_sync patches run BEFORE sync_fixtures, so on a fresh migrate the
+Supplier verification Custom Fields shipped in fixtures/custom_field.json do not exist yet. The patch creates the
+missing ones itself with the same definitions (create_custom_fields, update=False, like v1_2.promocion_referidos and
+v1_2.transportista_admin) before the backfill UPDATE; the fixtures sync then imports the same records. The UPDATE
+stays guarded by has_column: if the column were still missing it is logged and skipped, never aborted."""
 
 import frappe
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.utils import now
 
 ENFA = {"primario": "#28BAA4", "secundario": "#FD7A55", "fondo": "#FFFFFF", "texto": "#212529"}
@@ -17,6 +20,64 @@ MENU = [
 	("Soy transportista", "Ancla", "#contacto", "Ambas", 5, 1),
 ]
 PASOS = [("Paso 1", "TODO-COPY"), ("Paso 2", "TODO-COPY"), ("Paso 3", "TODO-COPY")]
+
+# the 8 Supplier verification fields, identical to their records in fixtures/custom_field.json
+CAMPOS_VERIFICACION = [
+	{
+		"fieldname": "custom_destacado",
+		"fieldtype": "Check",
+		"insert_after": "custom_public_enabled",
+		"label": "Destacado en portada",
+	},
+	{
+		"fieldname": "custom_constancia_fiscal",
+		"fieldtype": "Attach",
+		"insert_after": "custom_destacado",
+		"label": "Constancia de Situación Fiscal",
+	},
+	{
+		"fieldname": "custom_permiso_sict_numero",
+		"fieldtype": "Data",
+		"insert_after": "custom_constancia_fiscal",
+		"label": "Número de Permiso SICT",
+	},
+	{
+		"fieldname": "custom_permiso_sict_documento",
+		"fieldtype": "Attach",
+		"insert_after": "custom_permiso_sict_numero",
+		"label": "Documento de Permiso SICT",
+	},
+	{
+		"fieldname": "custom_verificacion_estado",
+		"fieldtype": "Select",
+		"insert_after": "custom_permiso_sict_documento",
+		"label": "Estado de Verificación",
+		"options": "Sin verificar\nEn revisión\nVerificado\nRechazado",
+		"default": "Sin verificar",
+		"read_only": 1,
+	},
+	{
+		"fieldname": "custom_verificacion_motivo",
+		"fieldtype": "Small Text",
+		"insert_after": "custom_verificacion_estado",
+		"label": "Motivo de Rechazo",
+	},
+	{
+		"fieldname": "custom_verificado_por",
+		"fieldtype": "Link",
+		"insert_after": "custom_verificacion_motivo",
+		"label": "Verificado por",
+		"options": "User",
+		"read_only": 1,
+	},
+	{
+		"fieldname": "custom_verificado_en",
+		"fieldtype": "Datetime",
+		"insert_after": "custom_verificado_por",
+		"label": "Verificado en",
+		"read_only": 1,
+	},
+]
 
 
 def execute():
@@ -76,13 +137,31 @@ def _paginas():
 		frappe.flags.in_patch = False
 
 
+def _asegurar_campos_verificacion():
+	"""Create the Supplier verification Custom Fields that are still missing (fresh migrate: the fixtures sync has not
+	run yet). update=False never touches a field that already exists, so re-runs are no-ops."""
+	faltantes = [
+		campo
+		for campo in CAMPOS_VERIFICACION
+		if not frappe.db.exists("Custom Field", f"Supplier-{campo['fieldname']}")
+	]
+	if faltantes:
+		create_custom_fields({"Supplier": faltantes}, update=False)
+
+
 def _utm_and_verificacion():
+	_asegurar_campos_verificacion()
 	if not frappe.db.exists("UTM Source", "Landing ENFA"):
 		frappe.get_doc({"doctype": "UTM Source", "name": "Landing ENFA"}).insert(ignore_permissions=True)
 	if frappe.db.has_column("Supplier", "custom_verificacion_estado"):
 		frappe.db.sql(
 			"update `tabSupplier` set custom_verificacion_estado='Sin verificar' "
 			"where ifnull(custom_verificacion_estado,'') in ('','Sin verificar')"
+		)
+	else:
+		frappe.log_error(
+			title="landing_patch",
+			message="Supplier.custom_verificacion_estado still missing after create_custom_fields; backfill skipped",
 		)
 	frappe.db.commit()
 
