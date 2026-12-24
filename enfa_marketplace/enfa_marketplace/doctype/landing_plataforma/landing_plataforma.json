@@ -1,0 +1,271 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-24 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "color_primario",
+  "color_secundario",
+  "color_fondo",
+  "color_texto",
+  "titulo_hero",
+  "subtitulo_hero",
+  "imagen_hero",
+  "cta_primario_texto",
+  "cta_secundario_texto",
+  "quienes_somos",
+  "menu",
+  "pasos",
+  "clientes",
+  "caso_exito_titulo",
+  "caso_exito_texto",
+  "caso_exito_autor",
+  "caso_exito_empresa",
+  "caso_exito_consentimiento",
+  "menciones",
+  "whatsapp_asesor",
+  "invitacion_transportista",
+  "dominio_produccion",
+  "max_destacados",
+  "servicios",
+  "confianza_titulo",
+  "confianza_texto",
+  "mostrar_cifras",
+  "min_transportistas",
+  "min_viajes",
+  "min_estados",
+  "razon_social",
+  "domicilio_publico",
+  "redes"
+ ],
+ "fields": [
+  {
+   "default": "#28BAA4",
+   "fieldname": "color_primario",
+   "fieldtype": "Color",
+   "label": "Color primario"
+  },
+  {
+   "default": "#FD7A55",
+   "fieldname": "color_secundario",
+   "fieldtype": "Color",
+   "label": "Color secundario"
+  },
+  {
+   "default": "#FFFFFF",
+   "fieldname": "color_fondo",
+   "fieldtype": "Color",
+   "label": "Color de fondo"
+  },
+  {
+   "default": "#212529",
+   "fieldname": "color_texto",
+   "fieldtype": "Color",
+   "label": "Color de texto"
+  },
+  {
+   "fieldname": "titulo_hero",
+   "fieldtype": "Data",
+   "label": "Título principal"
+  },
+  {
+   "fieldname": "subtitulo_hero",
+   "fieldtype": "Small Text",
+   "label": "Subtítulo"
+  },
+  {
+   "fieldname": "imagen_hero",
+   "fieldtype": "Attach Image",
+   "label": "Imagen principal"
+  },
+  {
+   "default": "Publicar carga",
+   "fieldname": "cta_primario_texto",
+   "fieldtype": "Data",
+   "label": "Texto del CTA primario"
+  },
+  {
+   "default": "Ir al portal de cargas",
+   "fieldname": "cta_secundario_texto",
+   "fieldtype": "Data",
+   "label": "Texto del CTA secundario"
+  },
+  {
+   "fieldname": "quienes_somos",
+   "fieldtype": "Small Text",
+   "label": "¿Quiénes somos?"
+  },
+  {
+   "fieldname": "menu",
+   "fieldtype": "Table",
+   "label": "Menú",
+   "options": "Menu Landing"
+  },
+  {
+   "fieldname": "pasos",
+   "fieldtype": "Table",
+   "label": "Pasos",
+   "options": "Paso Landing"
+  },
+  {
+   "fieldname": "clientes",
+   "fieldtype": "Table",
+   "label": "Clientes",
+   "options": "Cliente Pagina Transportista"
+  },
+  {
+   "fieldname": "caso_exito_titulo",
+   "fieldtype": "Data",
+   "label": "Caso de éxito: título"
+  },
+  {
+   "fieldname": "caso_exito_texto",
+   "fieldtype": "Small Text",
+   "label": "Caso de éxito: texto"
+  },
+  {
+   "fieldname": "caso_exito_autor",
+   "fieldtype": "Data",
+   "label": "Caso de éxito: autor"
+  },
+  {
+   "fieldname": "caso_exito_empresa",
+   "fieldtype": "Data",
+   "label": "Caso de éxito: empresa"
+  },
+  {
+   "fieldname": "caso_exito_consentimiento",
+   "fieldtype": "Check",
+   "label": "Caso de éxito: consentimiento"
+  },
+  {
+   "fieldname": "menciones",
+   "fieldtype": "Table",
+   "label": "Menciones en medios",
+   "options": "Mencion Medio"
+  },
+  {
+   "fieldname": "whatsapp_asesor",
+   "fieldtype": "Data",
+   "label": "WhatsApp del asesor"
+  },
+  {
+   "fieldname": "invitacion_transportista",
+   "fieldtype": "Link",
+   "label": "Invitación para transportistas",
+   "options": "Invitacion WhatsApp"
+  },
+  {
+   "default": "erp.kordinia.com",
+   "fieldname": "dominio_produccion",
+   "fieldtype": "Data",
+   "label": "Dominio de producción"
+  },
+  {
+   "default": "6",
+   "fieldname": "max_destacados",
+   "fieldtype": "Int",
+   "label": "Máximo de destacados"
+  },
+  {
+   "fieldname": "servicios",
+   "fieldtype": "Table",
+   "label": "Servicios",
+   "options": "Servicio Landing"
+  },
+  {
+   "fieldname": "confianza_titulo",
+   "fieldtype": "Data",
+   "label": "Confianza: título"
+  },
+  {
+   "fieldname": "confianza_texto",
+   "fieldtype": "Small Text",
+   "label": "Confianza: texto"
+  },
+  {
+   "default": "1",
+   "fieldname": "mostrar_cifras",
+   "fieldtype": "Check",
+   "label": "Mostrar cifras"
+  },
+  {
+   "default": "10",
+   "fieldname": "min_transportistas",
+   "fieldtype": "Int",
+   "label": "Mínimo de transportistas"
+  },
+  {
+   "default": "50",
+   "fieldname": "min_viajes",
+   "fieldtype": "Int",
+   "label": "Mínimo de viajes"
+  },
+  {
+   "default": "5",
+   "fieldname": "min_estados",
+   "fieldtype": "Int",
+   "label": "Mínimo de estados"
+  },
+  {
+   "fieldname": "razon_social",
+   "fieldtype": "Data",
+   "label": "Razón social"
+  },
+  {
+   "fieldname": "domicilio_publico",
+   "fieldtype": "Small Text",
+   "label": "Domicilio público"
+  },
+  {
+   "fieldname": "redes",
+   "fieldtype": "Table",
+   "label": "Redes sociales",
+   "options": "Red Social Landing"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-24 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Landing Plataforma",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Operaciones",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Website Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

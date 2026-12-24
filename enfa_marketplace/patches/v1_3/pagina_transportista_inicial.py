@@ -1,0 +1,125 @@
+"""Landing P1 (instructions-26122401): seed the public page of every supplier already published, the UTM Source of
+the landing, the verification state of suppliers, the Landing Plataforma single and the website home page.
+
+Migrate order: post_model_sync patches run BEFORE sync_fixtures, so on a site where the Custom Field
+Supplier.custom_verificacion_estado does not exist yet the backfill is skipped; sync_fixtures then adds the column
+with its default "Sin verificar", which fills the existing rows. On later runs the UPDATE normalizes empties."""
+
+import frappe
+from frappe.utils import now
+
+ENFA = {"primario": "#28BAA4", "secundario": "#FD7A55", "fondo": "#FFFFFF", "texto": "#212529"}
+MENU = [
+	("¿Quiénes somos?", "Ancla", "#quienes-somos", "Ambas", 1, 1),
+	("Necesito transportistas", "Ancla", "#contacto", "Ambas", 2, 1),
+	("Necesito cargas", "Ruta", "/viajes-abiertos", "Ambas", 3, 1),
+	("Soy cliente", "Ruta", "/login?redirect-to=/mis-viajes", "Ambas", 4, 1),
+	("Soy transportista", "Ancla", "#contacto", "Ambas", 5, 1),
+]
+PASOS = [("Paso 1", "TODO-COPY"), ("Paso 2", "TODO-COPY"), ("Paso 3", "TODO-COPY")]
+
+
+def execute():
+	_paginas()
+	_utm_and_verificacion()
+	_landing_plataforma()
+	_home_page()
+
+
+def _paginas():
+	from enfa_marketplace.landing.colores import resolver
+
+	rows = frappe.get_all(
+		"Supplier",
+		filters={"custom_public_enabled": 1},
+		fields=["name", "custom_logo", "custom_color", "custom_descripcion_publica"],
+	)
+	frappe.flags.in_patch = True
+	try:
+		for s in rows:
+			if frappe.db.exists("Pagina Transportista", s.name):
+				continue
+			try:
+				colores = resolver({"primario": s.custom_color} if s.custom_color else None)
+			except ValueError:
+				colores = resolver(None)
+			doc = frappe.new_doc("Pagina Transportista")
+			doc.supplier = s.name
+			doc.estado = "Publicada"
+			doc.logo = s.custom_logo
+			doc.color_primario = colores["primario"]
+			doc.quienes_somos = s.custom_descripcion_publica
+			doc.titulo_hero = s.name
+			doc.contenido_publicado = frappe.as_json(
+				{
+					"schema": 1,
+					"titulo_hero": s.name,
+					"subtitulo_hero": "",
+					"imagen_hero": "",
+					"logo": s.custom_logo or "",
+					"quienes_somos": s.custom_descripcion_publica or "",
+					"anos_experiencia": 0,
+					"colores": colores,
+					"mostrar": {"unidades": True, "cobertura": True, "rutas": True, "horario": True},
+					"galeria": [],
+					"clientes": [],
+					"testimonios": [],
+					"preguntas": [],
+				}
+			)
+			doc.version_publicada = 1
+			doc.publicado_en = now()
+			doc.publicado_por = "Administrator"
+			doc.insert(ignore_permissions=True)
+		frappe.db.commit()
+	finally:
+		frappe.flags.in_patch = False
+
+
+def _utm_and_verificacion():
+	if not frappe.db.exists("UTM Source", "Landing ENFA"):
+		frappe.get_doc({"doctype": "UTM Source", "name": "Landing ENFA"}).insert(ignore_permissions=True)
+	if frappe.db.has_column("Supplier", "custom_verificacion_estado"):
+		frappe.db.sql(
+			"update `tabSupplier` set custom_verificacion_estado='Sin verificar' "
+			"where ifnull(custom_verificacion_estado,'') in ('','Sin verificar')"
+		)
+	frappe.db.commit()
+
+
+def _landing_plataforma():
+	doc = frappe.get_single("Landing Plataforma")
+	if doc.get("menu"):
+		return
+	doc.color_primario = ENFA["primario"]
+	doc.color_secundario = ENFA["secundario"]
+	doc.color_fondo = ENFA["fondo"]
+	doc.color_texto = ENFA["texto"]
+	doc.cta_primario_texto = "Publicar carga"
+	doc.cta_secundario_texto = "Ir al portal de cargas"
+	doc.dominio_produccion = "erp.kordinia.com"
+	doc.max_destacados = 6
+	doc.min_transportistas = 10
+	doc.min_viajes = 50
+	doc.min_estados = 5
+	doc.mostrar_cifras = 1
+	doc.set("menu", [])
+	for etiqueta, tipo, destino, visible, orden, activo in MENU:
+		doc.append(
+			"menu",
+			{"etiqueta": etiqueta, "tipo": tipo, "destino": destino, "visible_en": visible, "orden": orden, "activo": activo},
+		)
+	doc.set("pasos", [])
+	for titulo, texto in PASOS:
+		doc.append("pasos", {"titulo": titulo, "texto": texto})
+	doc.save(ignore_permissions=True)
+	frappe.db.commit()
+
+
+def _home_page():
+	val = frappe.db.get_single_value("Website Settings", "home_page")
+	if val:
+		frappe.log_error(title="landing_patch", message=f"home_page already set: {val}")
+		return
+	frappe.db.set_single_value("Website Settings", "home_page", "inicio")
+	frappe.db.commit()

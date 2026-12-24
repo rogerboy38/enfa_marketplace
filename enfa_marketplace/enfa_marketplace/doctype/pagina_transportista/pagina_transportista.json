@@ -1,0 +1,241 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:supplier",
+ "creation": "2026-12-24 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "supplier",
+  "estado",
+  "motivo_rechazo",
+  "tab_contenido",
+  "titulo_hero",
+  "subtitulo_hero",
+  "imagen_hero",
+  "logo",
+  "quienes_somos",
+  "anos_experiencia",
+  "color_primario",
+  "color_secundario",
+  "color_fondo",
+  "color_texto",
+  "mostrar_unidades",
+  "mostrar_cobertura",
+  "mostrar_rutas",
+  "mostrar_horario",
+  "galeria",
+  "clientes",
+  "testimonios",
+  "preguntas",
+  "tab_publicacion",
+  "contenido_publicado",
+  "version_publicada",
+  "publicado_en",
+  "publicado_por",
+  "enviado_en"
+ ],
+ "fields": [
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Transportista",
+   "options": "Supplier",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "default": "Borrador",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Borrador\nEn revisión\nPublicada\nRechazada",
+   "read_only": 1
+  },
+  {
+   "fieldname": "motivo_rechazo",
+   "fieldtype": "Small Text",
+   "label": "Motivo de rechazo",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tab_contenido",
+   "fieldtype": "Tab Break",
+   "label": "Contenido"
+  },
+  {
+   "fieldname": "titulo_hero",
+   "fieldtype": "Data",
+   "label": "Título principal",
+   "length": 80
+  },
+  {
+   "fieldname": "subtitulo_hero",
+   "fieldtype": "Small Text",
+   "label": "Subtítulo",
+   "length": 200
+  },
+  {
+   "fieldname": "imagen_hero",
+   "fieldtype": "Attach Image",
+   "label": "Imagen principal"
+  },
+  {
+   "fieldname": "logo",
+   "fieldtype": "Attach Image",
+   "label": "Logo"
+  },
+  {
+   "fieldname": "quienes_somos",
+   "fieldtype": "Small Text",
+   "label": "¿Quiénes somos?",
+   "length": 1500
+  },
+  {
+   "fieldname": "anos_experiencia",
+   "fieldtype": "Int",
+   "label": "Años de experiencia",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "color_primario",
+   "fieldtype": "Color",
+   "label": "Color primario"
+  },
+  {
+   "fieldname": "color_secundario",
+   "fieldtype": "Color",
+   "label": "Color secundario"
+  },
+  {
+   "fieldname": "color_fondo",
+   "fieldtype": "Color",
+   "label": "Color de fondo"
+  },
+  {
+   "fieldname": "color_texto",
+   "fieldtype": "Color",
+   "label": "Color de texto"
+  },
+  {
+   "default": "1",
+   "fieldname": "mostrar_unidades",
+   "fieldtype": "Check",
+   "label": "Mostrar unidades"
+  },
+  {
+   "default": "1",
+   "fieldname": "mostrar_cobertura",
+   "fieldtype": "Check",
+   "label": "Mostrar cobertura"
+  },
+  {
+   "default": "1",
+   "fieldname": "mostrar_rutas",
+   "fieldtype": "Check",
+   "label": "Mostrar rutas"
+  },
+  {
+   "default": "1",
+   "fieldname": "mostrar_horario",
+   "fieldtype": "Check",
+   "label": "Mostrar horario"
+  },
+  {
+   "fieldname": "galeria",
+   "fieldtype": "Table",
+   "label": "Galería",
+   "options": "Foto Pagina Transportista"
+  },
+  {
+   "fieldname": "clientes",
+   "fieldtype": "Table",
+   "label": "Clientes",
+   "options": "Cliente Pagina Transportista"
+  },
+  {
+   "fieldname": "testimonios",
+   "fieldtype": "Table",
+   "label": "Testimonios",
+   "options": "Testimonio Pagina Transportista"
+  },
+  {
+   "fieldname": "preguntas",
+   "fieldtype": "Table",
+   "label": "Preguntas frecuentes",
+   "options": "Pregunta Pagina Transportista"
+  },
+  {
+   "fieldname": "tab_publicacion",
+   "fieldtype": "Tab Break",
+   "label": "Publicación"
+  },
+  {
+   "fieldname": "contenido_publicado",
+   "fieldtype": "JSON",
+   "label": "Contenido publicado",
+   "read_only": 1
+  },
+  {
+   "fieldname": "version_publicada",
+   "fieldtype": "Int",
+   "label": "Versión publicada",
+   "read_only": 1
+  },
+  {
+   "fieldname": "publicado_en",
+   "fieldtype": "Datetime",
+   "label": "Publicado en",
+   "read_only": 1
+  },
+  {
+   "fieldname": "publicado_por",
+   "fieldtype": "Link",
+   "label": "Publicado por",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "enviado_en",
+   "fieldtype": "Datetime",
+   "label": "Enviado a revisión en",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-24 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Pagina Transportista",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Operaciones",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
