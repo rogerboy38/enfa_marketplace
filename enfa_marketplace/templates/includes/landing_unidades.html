@@ -1,0 +1,22 @@
+{% from "templates/includes/landing_icons.html" import icono %}
+{#- Section 6 (spec 5.1), #unidades: the carrier's units, live from Vehicle (type, capacity, axles, make, model; never
+    plates). -#}
+<section class="lp-section lp-unidades" id="unidades" aria-labelledby="lp-unidades-titulo">
+	<div class="lp-container">
+		<h2 class="lp-section__titulo" id="lp-unidades-titulo">{{ _("Unidades disponibles") }}</h2>
+		<ul class="lp-cards">
+			{% for v in operacion.vehiculos %}
+				<li class="lp-card">
+					<span class="lp-card__icono" aria-hidden="true">{{ icono("camion") }}</span>
+					<h3 class="lp-card__titulo">{{ (v.tipo_de_unidad or _("Unidad")) | e }}</h3>
+					<p class="lp-card__sub">
+						{% if v.capacidad_ton %}{{ _("Capacidad") }}: {{ "%g" | format(v.capacidad_ton) }} t{% endif %}
+						{% if v.ejes %} · {{ v.ejes }} {{ _("ejes") }}{% endif %}
+						{% if v.marca %} · {{ v.marca | e }}{% endif %}
+						{% if v.modelo %} {{ v.modelo | e }}{% endif %}
+					</p>
+				</li>
+			{% endfor %}
+		</ul>
+	</div>
+</section>

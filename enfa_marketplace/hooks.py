@@ -359,8 +359,19 @@ website_route_rules = [
 	{"from_route": "/viajes-abiertos", "to_route": "viajes_abiertos"},
 	{"from_route": "/cotizar-flete", "to_route": "cotizar_flete"},
 	{"from_route": "/transportista/<slug>/operacion", "to_route": "transportista/operacion"},
-	{"from_route": "/transportista/<slug>/landscape", "to_route": "transportista/landscape"},
-	{"from_route": "/transportista/<slug>", "to_route": "transportista/landscape"},
+	{"from_route": "/transportista/<slug>/landing", "to_route": "transportista/landing"},
+	{"from_route": "/transportista/<slug>", "to_route": "transportista/landing"},
+]
+
+# Landing P2 (spec 9, Decision 5 / Path A): the old /landscape URL answers 301 to /landing. Frappe resolves these
+# before the route rules (frappe/website/path_resolver.py) and, with forward_query_parameters, keeps ?utm_source=...
+website_redirects = [
+	{
+		"source": r"/transportista/([a-z0-9-]+)/landscape/?",
+		"target": r"/transportista/\1/landing",
+		"redirect_http_status": 301,
+		"forward_query_parameters": True,
+	},
 ]
 
 standard_portal_menu_items = [

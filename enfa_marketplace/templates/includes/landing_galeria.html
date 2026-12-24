@@ -1,0 +1,16 @@
+{#- Section 8 (spec 5.1), #galeria: lazy-loaded grid from the snapshot (public images only, N4), capped by the plan. -#}
+<section class="lp-section lp-galeria" id="galeria" aria-labelledby="lp-galeria-titulo">
+	<div class="lp-container">
+		<h2 class="lp-section__titulo" id="lp-galeria-titulo">{{ _("Galería") }}</h2>
+		<ul class="lp-galeria__grid">
+			{% for foto in vista.galeria %}
+				<li class="lp-galeria__item">
+					<figure class="lp-figura">
+						<img class="lp-figura__img" src="{{ foto.imagen | e }}" alt="{{ foto.descripcion | e }}" loading="lazy" decoding="async">
+						{% if foto.descripcion %}<figcaption class="lp-figura__pie">{{ foto.descripcion | e }}</figcaption>{% endif %}
+					</figure>
+				</li>
+			{% endfor %}
+		</ul>
+	</div>
+</section>
