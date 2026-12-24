@@ -13,9 +13,10 @@ import frappe
 from frappe.utils import set_request
 from frappe.website.serve import get_response
 
-from enfa_marketplace.landing import consultas
+from enfa_marketplace.landing import colores, consultas
 from enfa_marketplace.tests.test_public_api import SLUG, TEL_PUBLICO, BasePublico
 from enfa_marketplace.tests.test_whatsapp_api import TEL_T1
+from enfa_marketplace.www.transportista.landing import ROLES_STAFF
 
 DOMINIO = "erp.kordinia.com"
 CLABE = "987654321098765432"
@@ -112,17 +113,33 @@ class BaseLanding(BasePublico):
 		sup.append("custom_horario", {"dia": "Domingo", "cerrado": 1})
 		sup.save(ignore_permissions=True)
 
-	def dueno(self):
-		"""A portal user linked to t1 (Portal User row), the way carriers sign in."""
-		if not frappe.db.exists("User", DUENO):
+	def usuario_portal(self, email, supplier):
+		"""A portal user linked to a carrier (Portal User row), the way carriers sign in."""
+		if not frappe.db.exists("User", email):
 			frappe.get_doc(
-				{"doctype": "User", "email": DUENO, "first_name": "ZZ Dueño", "send_welcome_email": 0,
+				{"doctype": "User", "email": email, "first_name": "ZZ Portal", "send_welcome_email": 0,
 				 "user_type": "Website User"}
 			).insert(ignore_permissions=True)
-		sup = frappe.get_doc("Supplier", self.t1)
-		sup.append("portal_users", {"user": DUENO})
+		sup = frappe.get_doc("Supplier", supplier)
+		sup.append("portal_users", {"user": email})
 		sup.save(ignore_permissions=True)
-		return DUENO
+		return email
+
+	def dueno(self):
+		return self.usuario_portal(DUENO, self.t1)
+
+	def css(self):
+		return open(frappe.get_app_path("enfa_marketplace", "public", "css", "landing.css"), encoding="utf-8").read()
+
+
+def mezclar(a, b, porcentaje_a):
+	"""What the browser computes for color-mix(in srgb, A p%, B): a per-channel sRGB blend, as #RRGGBB."""
+	a, b = colores._normalizar(a), colores._normalizar(b)
+	canales = []
+	for i in (1, 3, 5):
+		va, vb = int(a[i:i + 2], 16), int(b[i:i + 2], 16)
+		canales.append(round(va * porcentaje_a / 100 + vb * (100 - porcentaje_a) / 100))
+	return "#%02X%02X%02X" % tuple(canales)
 
 
 class TestLandingRutas(BaseLanding):
@@ -336,3 +353,108 @@ class TestConsultas(BaseLanding):
 		self.assertNotIn("Inactivo ZZ", etiquetas)
 		self.assertIn("Solo plataforma ZZ", [m["etiqueta"] for m in consultas.contexto_menu("Plataforma")])
 		self.assertRaises(ValueError, consultas.contexto_menu, "Otro")
+
+
+class TestLandingRevision(BaseLanding):
+	"""Comet P2 review F1-F8 (instructions-26122415)."""
+
+	def test_f1_colores_de_boton_no_los_pisa_el_enlace(self):
+		css = self.css()
+		self.assertNotRegex(css, r"\.lp a \{")  # the generic anchor rule no longer beats the button classes
+		self.assertIn(".lp a:not(.lp-btn) { color: inherit; }", css)
+		self.assertRegex(css, r"\.lp-btn--primary \{[^}]*color: var\(--on-c1\)")
+		self.assertRegex(css, r"\.lp-btn--secondary \{[^}]*color: var\(--on-c2\)")
+		self.assertRegex(css, r"\.lp-btn--wa \{[^}]*color: var\(--lp-on-wa\)")
+		self.assertIn("--lp-on-wa: #212529;", css)
+		self.assertGreaterEqual(colores.contraste("#212529", "#25D366"), 4.5)  # dark text on WhatsApp green
+		self.publicar()
+		html = self.html(f"/transportista/{SLUG}/landing")
+		self.assertIn("lp-btn lp-btn--secondary lp-header__cta", html)
+		self.assertIn("lp-btn lp-btn--primary", html)
+
+	def test_f2_otro_transportista_no_ve_el_borrador(self):
+		self.assertNotIn("Transportista Admin", ROLES_STAFF)
+		self.publicar()
+		ruta = f"/transportista/{SLUG}/landing?vista_previa=1"
+		otro = self.usuario_portal("zz-landing-otro@example.com", self.t2)  # carrier B
+		r = self.pagina(ruta, usuario=otro)
+		self.assertEqual((r.status_code, r.headers.get("Location")), (302, f"/transportista/{SLUG}/landing"))
+		if frappe.db.exists("Role", "Transportista Admin"):
+			frappe.get_doc("User", otro).add_roles("Transportista Admin")  # the role alone grants nothing
+			r = self.pagina(ruta, usuario=otro)
+			self.assertEqual(r.status_code, 302)
+		if frappe.get_meta("User").has_field("custom_transportista"):
+			frappe.db.set_value("User", otro, "custom_transportista", self.t1)  # now an admin OF this carrier
+			self.assertIn("BORRADOR ZZ", self.html(ruta, usuario=otro))
+
+	def test_f3_solo_imagenes_publicas(self):
+		self.plan("Pro")
+		frappe.db.set_value("Supplier", self.t1, "custom_logo", "https://evil.example/logo.png")
+		self.publicar(snapshot(
+			imagen_hero="https://evil.example/hero.jpg",
+			logo="/private/files/secreto.png",
+			galeria=[{"imagen": "http://evil.example/a.jpg", "descripcion": "externa"},
+			         {"imagen": "/files/ok.jpg", "descripcion": "publica"},
+			         {"imagen": "/files/../private/files/x.jpg", "descripcion": "traversal"}],
+			clientes=[{"nombre": "Cliente ZZ", "logo": "https://evil.example/c.png", "consentimiento": 1}],
+		))
+		html = self.html(f"/transportista/{SLUG}/landing")
+		for externo in ("evil.example", "/private/files/", "/files/../private"):
+			self.assertNotIn(externo, html, externo)
+		self.assertIn('src="/files/ok.jpg"', html)
+		self.assertEqual(html.count("lp-galeria__item"), 1)
+		self.assertIn("Cliente ZZ", html)  # the client stays, without its external logo
+		self.assertNotIn('property="og:image"', html)  # no public image → no og:image either
+		self.assertNotIn("lp-hero--imagen", html)
+
+	def test_f5_paleta_oscura_legible(self):
+		self.plan("Premium")
+		self.publicar(snapshot(colores={"primario": "#28BAA4", "secundario": "#FD7A55", "fondo": "#111111", "texto": "#FFFFFF"},
+		                       preguntas=[{"pregunta": "¿ZZ?", "respuesta": "ZZ"}]))
+		html = self.html(f"/transportista/{SLUG}/landing")
+		self.assertIn("--bg:#111111;--ink:#FFFFFF;", html)
+		self.assertIn('id="preguntas"', html)
+		css = self.css()
+		for selector in (".lp-card {", ".lp-paso {", ".lp-faq__item {", ".lp-logo {", ".lp-btn {", ".lp-header__toggle {"):
+			regla = css[css.index(selector):]
+			regla = regla[: regla.index("}")]
+			self.assertIn("var(--lp-surface)", regla, selector)
+			self.assertNotIn("#fff", regla, selector)
+		for selector in (".lp-chip {", ".lp-badge {", ".lp-testimonio {", ".lp-footer {", ".lp-figura {"):
+			regla = css[css.index(selector):]
+			regla = regla[: regla.index("}")]
+			self.assertIn("var(--lp-soft)", regla, selector)
+		self.assertIn("--lp-surface: color-mix(in srgb, var(--bg) 94%, var(--ink));", css)
+		self.assertIn("--lp-muted: color-mix(in srgb, var(--ink) 72%, var(--bg));", css)
+		# what the browser computes for #FFFFFF on #111111: ink and muted text stay >= 4.5:1 on every surface
+		for ink, bg in (("#FFFFFF", "#111111"), ("#212529", "#FFFFFF")):
+			superficies = (bg, mezclar(bg, ink, 94), mezclar(bg, ink, 90))
+			apagado = mezclar(ink, bg, 72)
+			for fondo in superficies:
+				self.assertGreaterEqual(colores.contraste(ink, fondo), 4.5, (ink, fondo))
+				self.assertGreaterEqual(colores.contraste(apagado, fondo), 4.5, (apagado, fondo))
+
+	def test_f6_f7_tooltip_y_dimensiones(self):
+		self.plan("Pro")
+		frappe.db.set_value("Supplier", self.t1, "custom_verificacion_estado", "Verificado")
+		self.publicar(snapshot(galeria=[{"imagen": "/files/zz.jpg", "descripcion": "ZZ"}],
+		                       clientes=[{"nombre": "Cliente ZZ", "logo": "/files/zz-logo.png", "consentimiento": 1}]))
+		html = self.html(f"/transportista/{SLUG}/landing")
+		self.assertIn('title="RFC y permiso SICT revisados por ENFA"', html)
+		self.assertRegex(html, r'<img class="lp-figura__img" src="/files/zz.jpg"[^>]*width="800" height="600"')
+		self.assertRegex(html, r'<img class="lp-logo__img" src="/files/zz-logo.png"[^>]*width="40" height="40"')
+
+	def test_f8_desplazamiento_suave_y_banner(self):
+		css = self.css()
+		self.assertIn("html { scroll-behavior: smooth; }", css)
+		self.assertIn("@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; }", css)
+		self.assertNotRegex(css, r"body\.lp-body \{[^}]*scroll-behavior")
+		self.assertIn(".lp-hero, .lp-section { scroll-margin-top: var(--lp-sticky); }", css)
+		self.assertIn("body.lp-body:has(.lp-preview)", css)
+		self.assertIn(".lp-top { position: sticky; top: 0;", css)
+		self.assertNotRegex(css, r"\.lp-preview \{[^}]*position: sticky")
+		self.assertNotRegex(css, r"\.lp-header \{[^}]*position: sticky")
+		self.publicar()
+		html = self.html(f"/transportista/{SLUG}/landing?vista_previa=1", usuario="Administrator")
+		self.assertIn('<div class="lp lp-top">', html)
+		self.assertIn('class="lp-preview"', html)

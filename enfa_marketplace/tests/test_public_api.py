@@ -27,6 +27,23 @@ class BasePublico(BaseWhatsApp):
 		finally:
 			frappe.set_user("Administrator")
 
+	def publicar_pagina(self, snapshot=None, version=1, supplier=None):
+		"""A published Pagina Transportista for the test carrier: since Landing P2 the public page renders the
+		published snapshot, so a carrier without one redirects to /transportista-no-encontrado."""
+		doc = frappe.new_doc("Pagina Transportista")
+		doc.supplier = supplier or self.t1
+		doc.estado = "Publicada"
+		doc.titulo_hero = "Pagina ZZ"
+		doc.contenido_publicado = frappe.as_json(snapshot or {
+			"schema": 1, "titulo_hero": "Pagina ZZ", "subtitulo_hero": "", "imagen_hero": "", "logo": "",
+			"quienes_somos": "Texto ZZ", "anos_experiencia": 0, "colores": {},
+			"mostrar": {"unidades": True, "cobertura": True, "rutas": True, "horario": True},
+			"galeria": [], "clientes": [], "testimonios": [], "preguntas": [],
+		})
+		doc.version_publicada = version
+		doc.insert(ignore_permissions=True)
+		return doc
+
 
 class TestTransportistaPublico(BasePublico):
 	def test_metodos_para_invitados(self):
@@ -143,23 +160,41 @@ class TestPaginaTransportista(BasePublico):
 			frappe.set_user("Administrator")
 
 	def test_pagina_publica(self):
-		for ruta in (f"/transportista/{SLUG}", f"/transportista/{SLUG}/landscape"):
+		"""Landing P2: the public page is /transportista/<slug> (and /landing), rendered from the published snapshot
+		with the ENFA accent by default; the old /landscape URL answers 301 and keeps the query string."""
+		self.publicar_pagina()
+		for ruta in (f"/transportista/{SLUG}", f"/transportista/{SLUG}/landing"):
 			r = self.pagina(ruta)
 			html = r.get_data(as_text=True)
 			self.assertEqual(r.status_code, 200, ruta)
-			self.assertIn('class="t-name"', html)
-			self.assertIn("phone=" + TEL_T1.lstrip("+"), html)
+			self.assertIn('id="lp-hero-titulo"', html)
+			self.assertIn("--c1:#28BAA4;", html)  # no custom_color on the carrier: ENFA default
 			self.assertIn(f'href="/cotizar-flete?transportista={SLUG}"', html)
+			self.assertNotIn("phone=" + TEL_T1.lstrip("+"), html)  # the private number is not a fallback on the landing
+		frappe.db.set_value("Supplier", self.t1, "custom_whatsapp_publico", TEL_PUBLICO)
+		self.assertIn("phone=" + TEL_PUBLICO.lstrip("+"), self.pagina(f"/transportista/{SLUG}").get_data(as_text=True))
+		r = self.pagina(f"/transportista/{SLUG}/landscape?utm_source=x")
+		self.assertEqual((r.status_code, r.headers.get("Location")), (301, f"/transportista/{SLUG}/landing?utm_source=x"))
 
 	def test_escapa_datos_del_transportista(self):
 		frappe.db.set_value("Supplier", self.t1, {
 			"custom_descripcion_publica": '<script>alert("x")</script>',
 			"custom_color": "red;}</style><script>alert(1)</script>",
 		})
+		# Landing P2: the page renders the published snapshot; user text is escaped and a malicious custom_color never
+		# reaches the <style> block (invalid snapshot palette + non-hex accent → ENFA default)
+		self.publicar_pagina({
+			"schema": 1, "titulo_hero": '<script>alert("x")</script>', "quienes_somos": "<b>ZZ</b>",
+			"colores": {"primario": "rojo"}, "mostrar": {}, "galeria": [], "clientes": [], "testimonios": [], "preguntas": [],
+		})
 		html = self.pagina(f"/transportista/{SLUG}").get_data(as_text=True)
 		self.assertNotIn("<script>alert", html)
 		self.assertIn("&lt;script&gt;", html)
-		self.assertIn("--accent: #f97316", html)
+		self.assertNotIn("<b>ZZ</b>", html)
+		self.assertNotIn("</style><script>", html)
+		self.assertIn("--c1:#28BAA4;", html)
+		frappe.db.set_value("Supplier", self.t1, "custom_color", "#f97316")  # a valid carrier accent is used as fallback
+		self.assertIn("--c1:#F97316;", self.pagina(f"/transportista/{SLUG}").get_data(as_text=True))
 
 	def test_no_encontrado_redirige_temporal(self):
 		frappe.db.set_value("Supplier", self.t1, "custom_public_enabled", 0)

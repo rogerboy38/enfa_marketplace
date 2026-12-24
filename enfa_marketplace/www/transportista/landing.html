@@ -19,8 +19,10 @@
 {% endblock %}
 
 {% block navbar %}
-	{% if vista_previa %}<div class="lp lp-preview" role="status">{{ _("Vista previa: no publicada") }}</div>{% endif %}
+<div class="lp lp-top">
+	{% if vista_previa %}<div class="lp-preview" role="status">{{ _("Vista previa: no publicada") }}</div>{% endif %}
 	{% include "templates/includes/landing_header.html" %}
+</div>
 {% endblock %}
 
 {% block content %}

@@ -8,7 +8,7 @@
 			<ul class="lp-logos" aria-label="{{ _('Clientes') }}">
 				{% for cl in vista.clientes %}
 					<li class="lp-logo">
-						{% if cl.logo %}<img class="lp-logo__img" src="{{ cl.logo | e }}" alt="{{ cl.nombre | e }}" loading="lazy" decoding="async">{% endif %}
+						{% if cl.logo %}<img class="lp-logo__img" src="{{ cl.logo | e }}" alt="{{ cl.nombre | e }}" width="40" height="40" loading="lazy" decoding="async">{% endif %}
 						<span class="lp-logo__nombre">{{ cl.nombre | e }}</span>
 					</li>
 				{% endfor %}

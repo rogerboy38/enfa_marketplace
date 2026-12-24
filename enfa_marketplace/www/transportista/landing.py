@@ -18,7 +18,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_time, get_url
 
-from enfa_marketplace.api.public import _imagen_publica, privacidad_url, transportista_publico, whatsapp_url
+from enfa_marketplace.api.public import privacidad_url, transportista_publico, whatsapp_url
 from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_transportista import (
 	MAX_QUIENES_SOMOS,
 	MAX_SUBTITULO_HERO,
@@ -33,7 +33,8 @@ no_cache = 1
 
 COLOR_DEFAULT = "#28BAA4"  # ENFA teal (Decision 1 / spec 1.1); a carrier with its own custom_color keeps it
 COLOR_HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
-ROLES_STAFF = {"Operaciones", "System Manager", "Transportista Admin"}
+ROLES_STAFF = {"Operaciones", "System Manager"}  # review F2: Transportista Admin is a carrier role, not staff
+IMAGEN_PUBLICA_PREFIJO = "/files/"  # review F3 / spec 11.4: only public uploads are rendered, never external URLs
 META_DESCRIPCION_MAX = 155
 RUTA_LANDING = "/transportista/{slug}/landing"
 NO_ENCONTRADO = "/transportista-no-encontrado"
@@ -157,11 +158,29 @@ def _redirigir(url, codigo=302):
 
 
 def _acceso(supplier):
-	"""(the signed-in user is this carrier, the signed-in user is staff)."""
-	if frappe.session.user == "Guest":
+	"""(the signed-in user is this carrier, the signed-in user is staff). The owner is the carrier linked to the user
+	through Portal User / Contact (get_party) or through User.custom_transportista (carrier admins); staff is
+	Operaciones or System Manager. A Transportista Admin of another carrier is neither (review F2)."""
+	user = frappe.session.user
+	if user == "Guest":
 		return False, False
-	roles = set(frappe.get_roles())
-	return get_party("Supplier") == supplier, bool(roles & ROLES_STAFF)
+	es_dueno = get_party("Supplier") == supplier
+	if not es_dueno and frappe.get_meta("User").has_field("custom_transportista"):
+		es_dueno = frappe.db.get_value("User", user, "custom_transportista") == supplier
+	return es_dueno, bool(set(frappe.get_roles()) & ROLES_STAFF)
+
+
+def _imagen_landing(url):
+	"""Only files uploaded as public (/files/...) are rendered on the landing (spec 11.4, review F3): external
+	http(s) URLs, /private/files and path tricks are omitted, so no <img> is emitted for them. A save-time check
+	belongs to the P4 editor."""
+	url = (url or "").strip()
+	if not url.startswith(IMAGEN_PUBLICA_PREFIJO) or ".." in url or "\\" in url:
+		return ""
+	for caracter in url:
+		if caracter.isspace() or ord(caracter) < 32:
+			return ""
+	return url
 
 
 def _enlace_edicion(slug, supplier, es_dueno, es_staff):
@@ -191,8 +210,8 @@ def _vista_snapshot(snapshot, sup):
 	return {
 		"titulo_hero": _texto(snapshot.get("titulo_hero"), MAX_TITULO_HERO) or (sup.supplier_name or sup.name),
 		"subtitulo_hero": _texto(snapshot.get("subtitulo_hero"), MAX_SUBTITULO_HERO),
-		"imagen_hero": _imagen_publica(snapshot.get("imagen_hero")),  # N4
-		"logo": _imagen_publica(snapshot.get("logo")) or sup.custom_logo,
+		"imagen_hero": _imagen_landing(snapshot.get("imagen_hero")),  # N4 / F3: public uploads only
+		"logo": _imagen_landing(snapshot.get("logo")) or _imagen_landing(sup.custom_logo),
 		"quienes_somos": _texto(snapshot.get("quienes_somos"), MAX_QUIENES_SOMOS),
 		"anos_experiencia": _anos(snapshot.get("anos_experiencia")),
 		"colores": _resolver_colores(snapshot.get("colores"), sup),
@@ -275,7 +294,7 @@ def _filas(filas, campos, imagen=None, requerido=None, consentimiento=False):
 			continue  # N10 for the carrier page: only rows the client agreed to show
 		limpia = {campo: _texto(fila.get(campo), 2000) for campo in campos}
 		if imagen:
-			limpia[imagen] = _imagen_publica(limpia.get(imagen)) or ""
+			limpia[imagen] = _imagen_landing(limpia.get(imagen))
 		if requerido and not limpia.get(requerido):
 			continue
 		salida.append(limpia)

@@ -19,7 +19,7 @@
 				{% for m in menu %}
 					<li><a class="lp-header__link" href="{{ m.destino | e }}"{% if m.externo %} target="_blank" rel="noopener"{% endif %}>{{ m.etiqueta | e }}</a></li>
 				{% endfor %}
-				<li><a class="lp-btn lp-btn--primary lp-header__cta" href="{{ cotizar_url | e }}">{{ _("Cotizar") }}</a></li>
+				<li><a class="lp-btn lp-btn--secondary lp-header__cta" href="{{ cotizar_url | e }}">{{ _("Cotizar") }}</a></li>
 			</ul>
 		</nav>
 	</div>

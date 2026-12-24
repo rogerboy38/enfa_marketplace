@@ -214,6 +214,7 @@ class TestWidget(BasePublico):
 		self.assertIn('href="/privacidad" target="_blank" rel="noopener">Aviso de privacidad</a>', html)
 		# the existing pages are unaffected
 		self.assertEqual(self.pagina(f"/cotizar-flete?transportista={SLUG}").status_code, 200)
+		self.publicar_pagina()  # Landing P2: the public page needs a published snapshot
 		self.assertEqual(self.pagina(f"/transportista/{SLUG}").status_code, 200)
 
 	def test_encabezados_marco(self):
