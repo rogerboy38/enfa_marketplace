@@ -31,6 +31,7 @@ class PaginaTransportista(Document):
 			return
 		self._validar_colores()
 		self._validar_longitudes()
+		self._validar_experiencia()
 		self._validar_limites()
 
 	def _validar_colores(self):
@@ -57,6 +58,10 @@ class PaginaTransportista(Document):
 				frappe.throw(
 					_("{0} supera el máximo de {1} caracteres.").format(etiqueta, maximo), frappe.ValidationError
 				)
+
+	def _validar_experiencia(self):
+		if self.anos_experiencia is not None and (self.anos_experiencia < 0 or self.anos_experiencia > 99):
+			frappe.throw(_("Los años de experiencia deben estar entre 0 y 99."), frappe.ValidationError)
 
 	def _validar_limites(self):
 		# the plan caps what the page may hold; rows are never deleted on a downgrade, saving is blocked instead

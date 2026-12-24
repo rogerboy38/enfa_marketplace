@@ -705,7 +705,7 @@
   "modified": "2026-12-24 00:00:00.000000",
   "module": "ENFA Marketplace",
   "name": "Lead-custom_perfil_landing",
-  "options": "Necesito transporte\nSoy transportista"
+  "options": "\nNecesito transporte\nSoy transportista"
  },
  {
   "doctype": "Custom Field",
@@ -717,7 +717,7 @@
   "modified": "2026-12-24 00:00:00.000000",
   "module": "ENFA Marketplace",
   "name": "Lead-custom_cargas_4_semanas",
-  "options": "1\n2-10\n11-30\nMás de 30"
+  "options": "\n1\n2-10\n11-30\nMás de 30"
  },
  {
   "doctype": "Custom Field",

@@ -93,8 +93,9 @@ def _paginas():
 	rows = frappe.get_all(
 		"Supplier",
 		filters={"custom_public_enabled": 1},
-		fields=["name", "custom_logo", "custom_color", "custom_descripcion_publica"],
+		fields=["name", "supplier_name", "custom_logo", "custom_color", "custom_descripcion_publica"],
 	)
+	_prev_in_patch = frappe.flags.in_patch
 	frappe.flags.in_patch = True
 	try:
 		for s in rows:
@@ -110,11 +111,11 @@ def _paginas():
 			doc.logo = s.custom_logo
 			doc.color_primario = colores["primario"]
 			doc.quienes_somos = s.custom_descripcion_publica
-			doc.titulo_hero = s.name
+			doc.titulo_hero = (s.supplier_name or s.name)[:80]
 			doc.contenido_publicado = frappe.as_json(
 				{
 					"schema": 1,
-					"titulo_hero": s.name,
+					"titulo_hero": (s.supplier_name or s.name)[:80],
 					"subtitulo_hero": "",
 					"imagen_hero": "",
 					"logo": s.custom_logo or "",
@@ -134,7 +135,7 @@ def _paginas():
 			doc.insert(ignore_permissions=True)
 		frappe.db.commit()
 	finally:
-		frappe.flags.in_patch = False
+		frappe.flags.in_patch = _prev_in_patch
 
 
 def _asegurar_campos_verificacion():
