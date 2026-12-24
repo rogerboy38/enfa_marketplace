@@ -11,10 +11,13 @@ any signed-in user who can save its own User record could point it at any carrie
 1. ensures the Custom Field exists (same definition as the v1_2 patch);
 2. moves it to permlevel 1 — on User only System Manager holds a permlevel-1 write rule, so other users' edits are
    reset by Document.validate_higher_perm_levels — and refreshes the User meta cache;
-3. audits the existing user -> supplier mapping to Error Log (title "user_transportista_audit") without changing it.
+3. audits the existing user -> supplier mapping to Error Log (title "user_transportista_audit") without changing it;
+   the migrate output prints only the count and redacted user ids, and the Error Log row is temporary (Log Settings
+   clears it after the site's retention period), so the owner reads it soon after the migrate.
 
-Idempotent: a second run finds permlevel 1 and does nothing (no second audit row). The WhatsApp lookup's missing role
-check and the existing values are follow-ups for the owner, not changed here."""
+Idempotent: a second run finds permlevel 1 and does nothing (no second audit row). Fresh installs never run patches
+(they are marked as executed), so install.py calls execute() right after the v1_2 transportista_admin patch that
+creates the field. The WhatsApp lookup's missing role check and the existing values are follow-ups for the owner."""
 
 import json
 
@@ -61,9 +64,19 @@ def execute():
 			indent=1,
 		),
 	)
+	# the migrate output shows only the count and redacted user ids (User.name is an e-mail); the full mapping is in
+	# the Error Log row, which Log Settings clears after the site's retention period (temporary by design)
 	print(f"{CAMPO} -> permlevel {PERMLEVEL}; {len(mapeo)} usuario(s) con transportista auditados en Error Log")
 	for fila in mapeo:
-		print("  ", fila["user"], "->", fila["supplier"], "(habilitado)" if fila["enabled"] else "(deshabilitado)")
+		print("  ", _redactar(fila["user"]), "->", fila["supplier"], "(habilitado)" if fila["enabled"] else "(deshabilitado)")
+
+
+def _redactar(usuario):
+	"""abc…@dominio for an e-mail user id; the first three characters otherwise."""
+	usuario = usuario or ""
+	if "@" in usuario:
+		return usuario[:3] + "…@" + usuario.rsplit("@", 1)[1]
+	return usuario[:3] + "…"
 
 
 def _asegurar_campo():

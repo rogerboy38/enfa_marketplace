@@ -92,6 +92,41 @@ class TestUsuarioTransportistaPermlevel(BaseV5):
 		self.assertEqual(self.ejecutar(), [])  # second run: already permlevel 1, no second audit, no error
 		self.assertEqual(frappe.db.get_value("Custom Field", parche.CAMPO, "permlevel"), parche.PERMLEVEL)
 
+	def test_instalacion_nueva_corre_el_parche_tras_transportista_admin(self):
+		"""install.after_install must call the v1_4 patch right after the v1_2 patch that creates the field (patches
+		are marked as executed on a fresh install, never run). The real after_install seeds many records, so the order
+		is asserted on its source and the two calls are exercised in that order with the field at permlevel 0."""
+		import inspect
+
+		from enfa_marketplace import install
+		from enfa_marketplace.patches.v1_2 import transportista_admin
+
+		fuente = inspect.getsource(install.after_install)
+		self.assertLess(fuente.index("transportista_admin.execute()"), fuente.index("usuario_transportista_permlevel.execute()"))
+		frappe.db.set_value("Custom Field", parche.CAMPO, "permlevel", 0, update_modified=False)  # as on a new site
+		frappe.clear_cache(doctype="User")
+		with patch.object(parche.frappe, "log_error"):
+			transportista_admin.execute()  # field exists: no-op for it
+			parche.execute()
+		self.assertEqual(frappe.db.get_value("Custom Field", parche.CAMPO, "permlevel"), parche.PERMLEVEL)
+		self.assertEqual(frappe.get_meta("User").get_field("custom_transportista").permlevel, parche.PERMLEVEL)
+
+	def test_salida_del_migrate_sin_correos(self):
+		import contextlib
+		import io
+
+		frappe.db.set_value("User", USUARIO, "custom_transportista", self.t1)
+		salida = io.StringIO()
+		with contextlib.redirect_stdout(salida):
+			llamadas = self.ejecutar()
+		texto = salida.getvalue()
+		self.assertIn("1 usuario(s) con transportista auditados", texto)
+		self.assertNotIn(USUARIO, texto)  # User.name is an e-mail: never printed
+		self.assertIn("zz-…@example.com -> " + self.t1, texto)
+		self.assertIn(USUARIO, llamadas[0].kwargs["message"])  # the full mapping stays in the Error Log row
+		self.assertEqual(parche._redactar("ana.perez@example.com"), "ana…@example.com")
+		self.assertEqual(parche._redactar("Administrator"), "Adm…")
+
 	def test_auditoria_lista_el_mapeo_actual(self):
 		frappe.db.set_value("User", PORTAL, "custom_transportista", self.t2)
 		mapeo = parche.auditoria()
