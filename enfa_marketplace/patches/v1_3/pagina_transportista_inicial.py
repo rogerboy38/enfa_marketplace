@@ -1,6 +1,7 @@
 """Landing P1 (instructions-26122401): seed the public page of every supplier already published, the UTM Source of
-the landing, the verification state of suppliers and the Landing Plataforma single. Website Settings.home_page is
-not touched here (OD-1 (a), instructions-26122404): the P2 patch sets home_page = "inicio" once /inicio exists.
+the landing, the verification state of suppliers and the Landing Plataforma single. home_page = inicio is NOT set in
+P1 (OD-1 (a), instructions-26122404); it is set in P5 (platform home) when /inicio ships. The earlier P2 reference
+was a spec-index error (instructions-26122405).
 
 Migrate order (instructions-26122402): post_model_sync patches run BEFORE sync_fixtures, so on a fresh migrate the
 Supplier verification Custom Fields shipped in fixtures/custom_field.json do not exist yet. The patch creates the
