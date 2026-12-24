@@ -81,12 +81,14 @@
   {
    "fieldname": "imagen_hero",
    "fieldtype": "Attach Image",
-   "label": "Imagen principal"
+   "label": "Imagen principal",
+   "make_attachment_public": 1
   },
   {
    "fieldname": "logo",
    "fieldtype": "Attach Image",
-   "label": "Logo"
+   "label": "Logo",
+   "make_attachment_public": 1
   },
   {
    "fieldname": "quienes_somos",

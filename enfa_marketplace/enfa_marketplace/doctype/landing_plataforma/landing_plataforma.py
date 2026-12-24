@@ -37,3 +37,12 @@ class LandingPlataforma(Document):
 					frappe.ValidationError,
 				)
 			self.whatsapp_asesor = numero
+		for row in self.redes or []:
+			# spec 3.2: social links are https only (S3, instructions-26122408)
+			if row.url and not row.url.startswith("https://"):
+				frappe.throw(_("Las redes sociales deben ser enlaces https://."), frappe.ValidationError)
+		if self.invitacion_transportista:
+			# spec 3.2: only invitations of tipo Transportista (S4, instructions-26122408); exact DocType name "Invitacion WhatsApp"
+			tipo = frappe.db.get_value("Invitacion WhatsApp", self.invitacion_transportista, "tipo")
+			if tipo != "Transportista":
+				frappe.throw(_("La invitación debe ser de tipo Transportista."), frappe.ValidationError)

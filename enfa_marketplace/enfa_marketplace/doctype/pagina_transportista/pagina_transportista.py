@@ -27,6 +27,10 @@ class PaginaTransportista(Document):
 	def validate(self):
 		if not self.estado:
 			self.estado = "Borrador"
+		if not self.titulo_hero and self.supplier:
+			# spec 3.1: the hero title defaults to the supplier name (S2, instructions-26122408)
+			sn = frappe.db.get_value("Supplier", self.supplier, "supplier_name") or self.supplier
+			self.titulo_hero = sn[:MAX_TITULO_HERO]
 		if frappe.flags.in_patch:
 			return
 		self._validar_colores()

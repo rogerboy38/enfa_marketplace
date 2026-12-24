@@ -21,7 +21,8 @@
   {
    "fieldname": "logo",
    "fieldtype": "Attach Image",
-   "label": "Logo"
+   "label": "Logo",
+   "make_attachment_public": 1
   },
   {
    "fieldname": "consentimiento",

@@ -15,6 +15,7 @@
    "fieldtype": "Attach Image",
    "in_list_view": 1,
    "label": "Imagen",
+   "make_attachment_public": 1,
    "reqd": 1
   },
   {

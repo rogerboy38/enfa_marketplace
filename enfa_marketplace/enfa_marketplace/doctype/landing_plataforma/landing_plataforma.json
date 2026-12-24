@@ -77,7 +77,8 @@
   {
    "fieldname": "imagen_hero",
    "fieldtype": "Attach Image",
-   "label": "Imagen principal"
+   "label": "Imagen principal",
+   "make_attachment_public": 1
   },
   {
    "default": "Publicar carga",
@@ -154,6 +155,7 @@
    "fieldname": "invitacion_transportista",
    "fieldtype": "Link",
    "label": "Invitación para transportistas",
+   "link_filters": "[[\"Invitacion WhatsApp\",\"tipo\",\"=\",\"Transportista\"]]",
    "options": "Invitacion WhatsApp"
   },
   {
