@@ -12,6 +12,8 @@ del plan. Límites conscientes de una baja de plan (OD-2, spec 3.5): las filas q
 excedan el plan nuevo (la página pública las recorta al renderizar); solo se rechazan filas nuevas por encima del
 límite."""
 
+import re
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -31,6 +33,18 @@ MAX_SUBTITULO_HERO = 200
 ESTADOS = ("Borrador", "En revisión", "Publicada", "Rechazada")
 CAMPOS_PUBLICACION = ("contenido_publicado", "version_publicada", "publicado_en", "publicado_por", "enviado_en")
 TABLAS_LIMITADAS = ("galeria", "clientes", "testimonios")
+# spec 3.1 text limits of the child rows (the DocType JSON lengths), checked here in Spanish before Frappe's own
+# CharacterLengthExceededError and for the Small Text fields Frappe does not cap
+LIMITES_FILAS = (
+	("galeria", "descripcion", 120),
+	("clientes", "nombre", 80),
+	("testimonios", "autor", 60),
+	("testimonios", "empresa", 80),
+	("testimonios", "texto", 400),
+	("preguntas", "pregunta", 140),
+	("preguntas", "respuesta", 600),
+)
+ENTERO = re.compile(r"^-?\d+$")
 IMAGEN_PUBLICA_PREFIJO = "/files/"  # spec 11.4: only public uploads; never external URLs or /private/files
 
 
@@ -109,15 +123,32 @@ class PaginaTransportista(Document):
 				frappe.throw(
 					_("{0} supera el máximo de {1} caracteres.").format(etiqueta, maximo), frappe.ValidationError
 				)
+		# F3 (spec 3.1): the rows too, server side, in Spanish
+		etiquetas = {
+			"galeria": _("Galería"),
+			"clientes": _("Clientes"),
+			"testimonios": _("Testimonios"),
+			"preguntas": _("Preguntas frecuentes"),
+		}
+		for tabla, campo, maximo in LIMITES_FILAS:
+			for fila in self.get(tabla) or []:
+				if len(fila.get(campo) or "") > maximo:
+					frappe.throw(
+						_("{0}, fila {1}: {2} supera el máximo de {3} caracteres.").format(
+							etiquetas[tabla], fila.idx or "?", campo, maximo
+						),
+						frappe.ValidationError,
+					)
 
 	def _validar_experiencia(self):
-		# N7: the editor may post text ("5"); cint keeps the range check safe for any input and stores an integer
+		# N7: the editor may post text ("5"); only an integer 0-99 is accepted and stored as int. Text like "abc" is
+		# refused instead of becoming 0 through cint (review note, instructions-26122514)
 		if self.anos_experiencia in (None, ""):
 			return
-		anos = cint(self.anos_experiencia)
-		if not 0 <= anos <= 99:
-			frappe.throw(_("Los años de experiencia deben estar entre 0 y 99."), frappe.ValidationError)
-		self.anos_experiencia = anos
+		texto = str(self.anos_experiencia).strip()
+		if not ENTERO.match(texto) or not 0 <= cint(texto) <= 99:
+			frappe.throw(_("Los años de experiencia deben ser un número entero entre 0 y 99."), frappe.ValidationError)
+		self.anos_experiencia = cint(texto)
 
 	def _validar_imagenes(self):
 		"""Spec 11.4 (P2 deferred the save-time check to P4): image fields and row images hold public uploads only;

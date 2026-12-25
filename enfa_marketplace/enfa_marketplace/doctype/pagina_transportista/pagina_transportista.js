@@ -22,31 +22,32 @@ frappe.ui.form.on("Pagina Transportista", {
 		if (!frappe.user.has_role(["Operaciones", "System Manager"])) {
 			return;
 		}
+		// F1 (spec 3.4): the review buttons exist only for a page the carrier sent to review; the server enforces the
+		// same rule (and refuses a draft edited after it was sent, until it is re-sent)
+		if (frm.doc.estado !== "En revisión") {
+			return;
+		}
 		const llamar = (method, args) =>
 			frappe.call({ method, args, freeze: true, freeze_message: __("Actualizando la página…") }).then(() => frm.reload_doc());
-		if (frm.doc.estado !== "Publicada") {
-			frm.add_custom_button(
-				__("Aprobar y publicar"),
-				() =>
-					frappe.confirm(
-						__("¿Publicar el borrador actual? La página pública se reemplaza por esta versión."),
-						() => llamar("enfa_marketplace.api.landing.aprobar", { name: frm.doc.name })
-					),
-				__("Revisión")
-			);
-		}
-		if (["Borrador", "En revisión"].includes(frm.doc.estado)) {
-			frm.add_custom_button(
-				__("Rechazar"),
-				() =>
-					frappe.prompt(
-						{ fieldname: "motivo", fieldtype: "Small Text", label: __("Motivo del rechazo"), reqd: 1 },
-						(v) => llamar("enfa_marketplace.api.landing.rechazar", { name: frm.doc.name, motivo: v.motivo }),
-						__("Rechazar página"),
-						__("Rechazar")
-					),
-				__("Revisión")
-			);
-		}
+		frm.add_custom_button(
+			__("Aprobar y publicar"),
+			() =>
+				frappe.confirm(
+					__("¿Publicar la versión enviada a revisión? La página pública se reemplaza por esta versión."),
+					() => llamar("enfa_marketplace.api.landing.aprobar", { name: frm.doc.name })
+				),
+			__("Revisión")
+		);
+		frm.add_custom_button(
+			__("Rechazar"),
+			() =>
+				frappe.prompt(
+					{ fieldname: "motivo", fieldtype: "Small Text", label: __("Motivo del rechazo"), reqd: 1 },
+					(v) => llamar("enfa_marketplace.api.landing.rechazar", { name: frm.doc.name, motivo: v.motivo }),
+					__("Rechazar página"),
+					__("Rechazar")
+				),
+			__("Revisión")
+		);
 	},
 });

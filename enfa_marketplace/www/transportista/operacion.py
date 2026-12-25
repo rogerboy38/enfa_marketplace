@@ -28,7 +28,7 @@ ETIQUETAS_FUNCIONES = (
 	("historial_basico", "Historial básico"),
 	("multiples_vehiculos", "Múltiples vehículos"),
 	("carta_porte", "Carta Porte"),
-	("insignia_verificada", "Insignia de verificado"),
+	# "insignia_verificada" is not listed: verification is available on every plan (spec 3.5 / D9, review F6)
 	("estadisticas", "Estadísticas"),
 	("widget_embebible", "Cotizador embebible"),
 	("marca_blanca", "Marca blanca"),
@@ -153,4 +153,5 @@ def contexto_pagina(supplier, slug):
 		"preview_url": f"/transportista/{quote(slug)}/landing?vista_previa=1",
 		"max_imagen_mb": api_landing.MAX_IMAGEN_BYTES // (1024 * 1024),
 		"max_archivos": api_landing.MAX_ARCHIVOS_PAGINA,
+		"archivos": api_landing.contar_archivos(supplier) if resumen["existe"] else 0,
 	}

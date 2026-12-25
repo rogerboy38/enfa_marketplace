@@ -1,16 +1,20 @@
 # Copyright (c) 2026, AMB WELLNESS and contributors
 # For license information, please see license.txt
 
-"""Landing P4 (spec 3.4, 3.6, 8, 11, 12.1 subset; instructions-26122513): the portal editor "Mi página", the write
-endpoints of api.landing (guardar_borrador, subir_imagen, enviar_revision) and the review endpoints (aprobar,
-rechazar), the snapshot with consent (N2), the plan limits with the downgrade rule (OD-2), the cint years check (N7),
-the state guards (N3), the Supplier sync-back and the cache clear on approval.
+"""Landing P4 (spec 3.4, 3.6, 8, 11, 12.1 subset; instructions-26122513) and Comet's review fixes F1-F6
+(instructions-26122514): the portal editor "Mi página", the write endpoints of api.landing (guardar_borrador,
+subir_imagen, eliminar_imagen, enviar_revision) and the review endpoints (aprobar, rechazar), the snapshot with
+consent (N2) and resolved colors (F5), the plan limits with the downgrade rule (OD-2), the text limits of the rows
+(F3), the cint years check (N7), the state guards (N3) and the En revisión + sent-version rule (F1), the timeline
+notes on every state change (F2), the Supplier sync-back with empty values (F4), the plan list without the badge
+line (F6) and the cache clear on approval.
 
 Every test rolls back to the BaseV5 savepoint. Runs on a site with allow_tests (enfa-fresh), never on enfa-test."""
 
 import base64
 import io
 import json
+import re
 from unittest.mock import patch
 
 import frappe
@@ -18,6 +22,7 @@ from frappe.utils import set_request
 
 from enfa_marketplace.api import landing as api_landing
 from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista import pagina_transportista as controlador
+from enfa_marketplace.landing import colores
 from enfa_marketplace.tests.test_landing import DUENO, BaseLanding, snapshot
 from enfa_marketplace.tests.test_public_api import SLUG
 
@@ -25,6 +30,7 @@ INTRUSO = "zz-landing-otro-transportista@example.com"
 PNG_1X1 = base64.b64decode(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 )
+JPG_ROTO = b"\xff\xd8\xff\xe0" + b"\x00" * 60  # a JPEG signature followed by garbage
 
 
 class BaseEditor(BaseLanding):
@@ -44,8 +50,25 @@ class BaseEditor(BaseLanding):
 	def borrador(self, usuario=DUENO, **datos):
 		return self.como(usuario, "guardar_borrador", SLUG, json.dumps(datos))
 
+	def enviar(self, usuario=DUENO):
+		return self.como(usuario, "enviar_revision", SLUG)
+
+	def aprobar(self, usuario="Administrator"):
+		return self.como(usuario, "aprobar", self.t1)
+
+	def rechazar(self, motivo, usuario="Administrator"):
+		return self.como(usuario, "rechazar", self.t1, motivo)
+
 	def pagina_doc(self):
 		return frappe.get_doc("Pagina Transportista", self.t1)
+
+	def notas(self):
+		return frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Pagina Transportista", "reference_name": self.t1, "comment_type": "Info"},
+			pluck="content",
+			order_by="creation asc",
+		)
 
 	def subir(self, contenido, nombre="foto.png", campo="galeria", usuario=DUENO):
 		set_request(method="POST", path="/api/method/enfa_marketplace.api.landing.subir_imagen", data={"file": (io.BytesIO(contenido), nombre)})
@@ -53,6 +76,15 @@ class BaseEditor(BaseLanding):
 			return self.como(usuario, "subir_imagen", SLUG, campo)
 		finally:
 			del frappe.local.request
+
+	def assert400(self, callable_, *args, texto=None, **kwargs):
+		"""The editor refuses bad input with a 400 (DatosInvalidos) in Spanish, never a 417 or a 500."""
+		with self.assertRaises(frappe.ValidationError) as cm:
+			callable_(*args, **kwargs)
+		self.assertEqual(getattr(cm.exception, "http_status_code", None), 400, str(cm.exception))
+		if texto:
+			self.assertIn(texto, str(cm.exception))
+		return cm.exception
 
 
 class TestEditorBorrador(BaseEditor):
@@ -69,8 +101,9 @@ class TestEditorBorrador(BaseEditor):
 		html = self.html(f"/transportista/{SLUG}/landing?vista_previa=1", usuario=DUENO)
 		self.assertIn("NUEVO TITULO ZZ", html)
 		self.assertIn('content="noindex, nofollow"', html)
-		# approval publishes it: version 4, stamps, cache dropped, public page updated
-		r = self.como("Administrator", "aprobar", self.t1)
+		# sent and approved: version 4, stamps, cache dropped, public page updated
+		self.enviar()
+		r = self.aprobar()
 		self.assertEqual((r["estado"], r["version_publicada"]), ("Publicada", 4))
 		self.assertIsNone(frappe.cache.hget(api_landing.CACHE, self.t1))
 		doc = self.pagina_doc()
@@ -79,46 +112,160 @@ class TestEditorBorrador(BaseEditor):
 		self.assertIn("NUEVO TITULO ZZ", html)
 		self.assertIn('data-version="4"', html)
 
+	def test_f1_aprobar_y_rechazar_solo_en_revision_y_la_version_enviada(self):
+		self.publicar()
+		self.borrador(titulo_hero="PENDIENTE ZZ")
+		# a Borrador can be neither approved nor rejected
+		self.assert400(self.aprobar, texto="Solo se puede aprobar una página En revisión")
+		self.assert400(self.rechazar, "motivo ZZ", texto="Solo se puede rechazar una página En revisión")
+		r = self.enviar()
+		self.assertEqual((r["estado"], bool(r["enviado_en"])), ("En revisión", True))
+		self.assert400(self.enviar, texto="ya está en revisión")  # nothing changed since it was sent
+		# an edit after sending (Desk style: a direct save keeps En revisión) is detected: approve refused until re-sent
+		doc = self.pagina_doc()
+		doc.quienes_somos = "Editado en el Desk durante la revisión ZZ"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(self.pagina_doc().estado, "En revisión")
+		self.assert400(self.aprobar, texto="cambió después de enviarse a revisión")
+		r = self.enviar()  # re-send with the changes
+		self.assertEqual(r["estado"], "En revisión")
+		self.assertTrue(any("Reenviada a revisión" in n for n in self.notas()), self.notas())
+		r = self.aprobar()
+		self.assertEqual((r["estado"], r["version_publicada"]), ("Publicada", 4))
+		self.assertIn("Editado en el Desk durante la revisión ZZ", self.html(f"/transportista/{SLUG}/landing"))
+		# a portal edit after sending moves the page to Borrador: approve refused, re-send required
+		self.borrador(titulo_hero="OTRA RONDA ZZ")
+		self.enviar()
+		self.borrador(titulo_hero="OTRA RONDA EDITADA ZZ")
+		self.assertEqual(self.pagina_doc().estado, "Borrador")
+		self.assert400(self.aprobar)
+		self.enviar()
+		self.assertEqual(self.aprobar()["version_publicada"], 5)
+		# a published page cannot be sent again without an edit
+		self.assert400(self.enviar, texto="ya está publicada")
+
+	def test_f1_botones_del_desk_solo_en_revision(self):
+		fuente = open(
+			frappe.get_app_path("enfa_marketplace", "enfa_marketplace", "doctype", "pagina_transportista", "pagina_transportista.js"),
+			encoding="utf-8",
+		).read()
+		guarda = fuente.index('if (frm.doc.estado !== "En revisión") {\n\t\t\treturn;')
+		self.assertGreater(fuente.index('__("Aprobar y publicar")'), guarda)
+		self.assertGreater(fuente.index('__("Rechazar")'), guarda)
+		self.assertLess(fuente.index('__("Ver vista previa")'), guarda)  # the preview link stays for every state
+		for viejo in ('frm.doc.estado !== "Publicada"', '["Borrador", "En revisión"].includes'):
+			self.assertNotIn(viejo, fuente)
+
+	def test_f2_nota_en_cada_cambio_de_estado(self):
+		self.publicar()
+		self.assertEqual(self.notas(), [])
+		self.borrador(titulo_hero="UNO ZZ")
+		self.assertTrue(any("Borrador editado" in n and "Publicada → Borrador" in n for n in self.notas()), self.notas())
+		antes = len(self.notas())
+		self.borrador(titulo_hero="DOS ZZ")  # Borrador → Borrador: no state change, no note
+		self.assertEqual(len(self.notas()), antes)
+		self.enviar()
+		self.assertTrue(any("Enviada a revisión" in n and "Borrador → En revisión" in n for n in self.notas()), self.notas())
+		self.rechazar("Faltan fotos reales ZZ")
+		self.assertTrue(any("Rechazada: Faltan fotos reales ZZ" in n and "En revisión → Rechazada" in n for n in self.notas()), self.notas())
+		self.borrador(titulo_hero="TRES ZZ")
+		self.assertTrue(any("Rechazada → Borrador" in n for n in self.notas()), self.notas())
+		self.enviar()
+		self.borrador(titulo_hero="CUATRO ZZ")
+		self.assertTrue(any("En revisión → Borrador" in n for n in self.notas()), self.notas())
+		self.enviar()
+		self.aprobar()
+		self.assertTrue(any("Aprobada y publicada (versión 4)" in n and "En revisión → Publicada" in n for n in self.notas()), self.notas())
+		self.assertEqual(len(self.notas()), 8)
+
 	def test_enviar_revision_y_rechazo_conservan_el_snapshot(self):
 		self.publicar()
 		self.borrador(titulo_hero="PENDIENTE ZZ")
-		r = self.como(DUENO, "enviar_revision", SLUG)
-		self.assertEqual((r["estado"], bool(r["enviado_en"])), ("En revisión", True))
-		self.assertRaises(frappe.ValidationError, self.como, DUENO, "enviar_revision", SLUG)  # already in review
+		self.enviar()
 		# a carrier cannot approve or reject
-		self.assertRaises(frappe.PermissionError, self.como, DUENO, "aprobar", self.t1)
-		self.assertRaises(frappe.PermissionError, self.como, DUENO, "rechazar", self.t1, "x")
-		# staff rejects: reason required, state Rechazada, public snapshot untouched, timeline notes written
-		self.assertRaises(frappe.ValidationError, self.como, "Administrator", "rechazar", self.t1, "  ")
-		r = self.como("Administrator", "rechazar", self.t1, "Faltan fotos reales ZZ")
+		self.assertRaises(frappe.PermissionError, self.aprobar, DUENO)
+		self.assertRaises(frappe.PermissionError, self.rechazar, "x", DUENO)
+		# staff rejects: reason required, state Rechazada, public snapshot untouched
+		self.assert400(self.rechazar, "  ", texto="Indica el motivo")
+		r = self.rechazar("Faltan fotos reales ZZ")
 		doc = self.pagina_doc()
 		self.assertEqual((r["estado"], doc.estado, doc.motivo_rechazo, doc.version_publicada), ("Rechazada", "Rechazada", "Faltan fotos reales ZZ", 3))
 		self.assertIn("PUBLICADO ZZ", self.html(f"/transportista/{SLUG}/landing"))
-		notas = frappe.get_all("Comment", filters={"reference_doctype": "Pagina Transportista", "reference_name": self.t1, "comment_type": "Info"}, pluck="content")
-		self.assertTrue(any("Enviada a revisión" in n and "Borrador → En revisión" in n for n in notas), notas)
-		self.assertTrue(any("Rechazada: Faltan fotos reales ZZ" in n and "En revisión → Rechazada" in n for n in notas), notas)
-		# editing a rejected page makes it a draft again; sending it again works; a published page cannot be sent
+		# editing a rejected page makes it a draft again, the reason stays visible until it is re-sent
 		r = self.borrador(titulo_hero="CORREGIDO ZZ")
 		self.assertEqual((r["estado"], r["estado_anterior"], r["motivo_rechazo"]), ("Borrador", "Rechazada", "Faltan fotos reales ZZ"))
-		self.assertEqual(self.como(DUENO, "enviar_revision", SLUG)["estado"], "En revisión")
-		self.como("Administrator", "aprobar", self.t1)
-		self.assertRaises(frappe.ValidationError, self.como, DUENO, "enviar_revision", SLUG)
+		r = self.enviar()
+		self.assertEqual((r["estado"], r["motivo_rechazo"]), ("En revisión", ""))  # cleared on re-send (review note)
+		self.assertIsNone(self.pagina_doc().motivo_rechazo)
+		self.aprobar()
 		self.assertEqual(self.pagina_doc().motivo_rechazo, None)
+		self.assertIn("CORREGIDO ZZ", self.html(f"/transportista/{SLUG}/landing"))
 
-	def test_aprobar_sincroniza_supplier(self):
+	def test_f3_limites_de_texto_de_las_filas(self):
+		self.plan("Premium")
+		self.publicar()
+		largo = "x" * 5000
+		casos = (
+			({"testimonios": [{"autor": "A", "empresa": "", "texto": largo, "consentimiento": 1}]}, "Testimonios, fila 1: texto supera el máximo de 400"),
+			({"preguntas": [{"pregunta": "¿ZZ?", "respuesta": largo}]}, "Preguntas frecuentes, fila 1: respuesta supera el máximo de 600"),
+			({"clientes": [{"nombre": "c" * 81, "logo": "", "consentimiento": 1}]}, "Clientes, fila 1: nombre supera el máximo de 80"),
+			({"galeria": [{"imagen": "/files/a.jpg", "descripcion": "d" * 121}]}, "Galería, fila 1: descripcion supera el máximo de 120"),
+			({"testimonios": [{"autor": "a" * 61, "empresa": "", "texto": "ok", "consentimiento": 1}]}, "autor supera el máximo de 60"),
+			({"testimonios": [{"autor": "A", "empresa": "e" * 81, "texto": "ok", "consentimiento": 1}]}, "empresa supera el máximo de 80"),
+			({"preguntas": [{"pregunta": "p" * 141, "respuesta": "ok"}]}, "pregunta supera el máximo de 140"),
+			({"titulo_hero": "t" * 81}, "Título principal supera el máximo de 80"),
+			({"subtitulo_hero": "s" * 201}, "Subtítulo supera el máximo de 200"),
+			({"quienes_somos": "q" * 1501}, "¿Quiénes somos? supera el máximo de 1500"),
+		)
+		for datos, mensaje in casos:
+			with self.assertRaises(frappe.ValidationError) as cm:
+				self.borrador(**datos)
+			self.assertIn(mensaje, str(cm.exception), datos)
+		# the limits themselves are fine
+		self.borrador(
+			testimonios=[{"autor": "a" * 60, "empresa": "e" * 80, "texto": "t" * 400, "consentimiento": 1}],
+			preguntas=[{"pregunta": "p" * 140, "respuesta": "r" * 600}],
+			clientes=[{"nombre": "c" * 80, "logo": "", "consentimiento": 1}],
+			galeria=[{"imagen": "/files/a.jpg", "descripcion": "d" * 120}],
+		)
+		doc = self.pagina_doc()
+		self.assertEqual((len(doc.testimonios[0].texto), len(doc.preguntas[0].respuesta)), (400, 600))
+
+	def test_f4_sincroniza_supplier_tambien_vacios(self):
 		self.plan("Pro")
 		self.publicar()
 		texto = "Texto público ZZ. " * 30  # 540 chars
 		self.borrador(color_primario="#123456", logo="/files/logo-zz.png", quienes_somos=texto)
-		self.como("Administrator", "aprobar", self.t1)
+		self.enviar()
+		self.aprobar()
 		sup = frappe.db.get_value("Supplier", self.t1, ["custom_color", "custom_logo", "custom_descripcion_publica"], as_dict=True)
 		self.assertEqual((sup.custom_color, sup.custom_logo), ("#123456", "/files/logo-zz.png"))
 		self.assertEqual(sup.custom_descripcion_publica, texto.strip()[:300])
 		self.assertEqual(len(sup.custom_descripcion_publica), 300)
-		# a page without logo keeps the Supplier's own logo
-		self.borrador(logo="")
-		self.como("Administrator", "aprobar", self.t1)
-		self.assertEqual(frappe.db.get_value("Supplier", self.t1, "custom_logo"), "/files/logo-zz.png")
+		self.assertIn("/files/logo-zz.png", self.html(f"/transportista/{SLUG}/landing"))
+		# owner decision 4(a): clearing logo, colour and description on the page clears the Supplier and the public page follows
+		self.borrador(logo="", color_primario="", quienes_somos="")
+		self.enviar()
+		self.aprobar()
+		sup = frappe.db.get_value("Supplier", self.t1, ["custom_color", "custom_logo", "custom_descripcion_publica"], as_dict=True)
+		self.assertEqual((sup.custom_color or "", sup.custom_logo or "", sup.custom_descripcion_publica or ""), ("", "", ""))
+		html = self.html(f"/transportista/{SLUG}/landing")
+		self.assertNotIn("/files/logo-zz.png", html)
+		self.assertIn("lp-header__inicial", html)  # the header shows the initial, not a logo
+		self.assertNotIn('property="og:image"', html)
+
+	def test_f5_snapshot_con_colores_resueltos(self):
+		self.publicar()
+		self.borrador(color_primario="#abc", color_secundario="", color_fondo="", color_texto="")
+		self.enviar()
+		self.aprobar()
+		snap = json.loads(self.pagina_doc().contenido_publicado)
+		self.assertEqual(snap["colores"], colores.resolver({"primario": "#abc"}))
+		self.assertEqual(snap["colores"]["primario"], "#AABBCC")
+		self.assertEqual((snap["colores"]["secundario"], snap["colores"]["fondo"], snap["colores"]["texto"]), ("#FD7A55", "#FFFFFF", "#212529"))
+		self.assertIn(snap["colores"]["on_primario"], ("#FFFFFF", "#212529"))
+		self.assertTrue(all(re.fullmatch(r"#[0-9A-F]{6}", v) for v in snap["colores"].values()), snap["colores"])
+		self.assertIn("--c1:#AABBCC", self.html(f"/transportista/{SLUG}/landing"))
 
 	def test_consentimiento_en_el_snapshot(self):
 		self.plan("Pro")
@@ -128,7 +275,8 @@ class TestEditorBorrador(BaseEditor):
 			testimonios=[{"autor": "Autor Si ZZ", "empresa": "", "texto": "Excelente servicio ZZ", "consentimiento": "1"},
 			             {"autor": "Autor No ZZ", "empresa": "", "texto": "Sin permiso ZZ", "consentimiento": 0}],
 		)
-		self.como("Administrator", "aprobar", self.t1)
+		self.enviar()
+		self.aprobar()
 		snap = json.loads(self.pagina_doc().contenido_publicado)
 		self.assertEqual(snap["clientes"], [{"nombre": "Cliente Si ZZ", "logo": "", "consentimiento": 1}])
 		self.assertEqual([t["autor"] for t in snap["testimonios"]], ["Autor Si ZZ"])
@@ -165,19 +313,20 @@ class TestEditorBorrador(BaseEditor):
 			self.borrador(galeria=filas + [{"imagen": "/files/zz-7.jpg", "descripcion": "nueva"}])
 		self.assertIn("las filas que ya tenías se conservan", str(cm.exception))
 		# approval keeps the six rows in the snapshot; the public page renders the plan's three (render-time cap)
-		self.como("Administrator", "aprobar", self.t1)
+		self.enviar()
+		self.aprobar()
 		self.assertEqual(len(json.loads(self.pagina_doc().contenido_publicado)["galeria"]), 6)
 		self.assertEqual(self.html(f"/transportista/{SLUG}/landing").count("lp-galeria__item"), 3)
 
 	def test_permisos_de_los_endpoints(self):
 		self.publicar()
 		self.usuario_portal(INTRUSO, self.t2)
-		for funcion, args in (("guardar_borrador", (SLUG, "{}")), ("enviar_revision", (SLUG,))):
+		for funcion, args in (("guardar_borrador", (SLUG, "{}")), ("enviar_revision", (SLUG,)), ("eliminar_imagen", (SLUG, "/files/x.png"))):
 			self.assertRaises(frappe.PermissionError, self.como, INTRUSO, funcion, *args)
 			self.assertRaises(frappe.PermissionError, self.como, "Guest", funcion, *args)
 		self.assertRaises(frappe.PermissionError, self.subir, PNG_1X1, usuario=INTRUSO)  # refused before any file is read
 		self.assertRaises(frappe.PermissionError, self.como, "Guest", "aprobar", self.t1)
-		for funcion in ("guardar_borrador", "subir_imagen", "enviar_revision", "aprobar", "rechazar"):
+		for funcion in ("guardar_borrador", "subir_imagen", "eliminar_imagen", "enviar_revision", "aprobar", "rechazar"):
 			self.assertIn(getattr(api_landing, funcion), frappe.whitelisted)
 			self.assertNotIn(getattr(api_landing, funcion), frappe.guest_methods)
 
@@ -185,21 +334,28 @@ class TestEditorBorrador(BaseEditor):
 		self.publicar()
 		self.borrador(anos_experiencia="5")
 		self.assertEqual(self.pagina_doc().anos_experiencia, 5)
-		self.assertRaises(frappe.ValidationError, self.borrador, anos_experiencia="120")
-		self.assertRaises(frappe.ValidationError, self.borrador, anos_experiencia=-1)
+		for malo in ("120", -1, "abc", "5 años", "7.5"):
+			with self.assertRaises(frappe.ValidationError) as cm:
+				self.borrador(anos_experiencia=malo)
+			self.assertIn("número entero entre 0 y 99", str(cm.exception), malo)
+		self.assertEqual(self.pagina_doc().anos_experiencia, 5)  # "abc" was never stored as 0
 		doc = self.pagina_doc()
 		doc.anos_experiencia = "7"
 		doc.save(ignore_permissions=True)  # the Desk may post text too: no TypeError, stored as an integer
 		self.assertEqual(self.pagina_doc().anos_experiencia, 7)
+		self.borrador(anos_experiencia="")
+		self.assertEqual(self.pagina_doc().anos_experiencia, 0)
 
 	def test_n2_n3_guardas_de_estado_e_imagenes(self):
 		self.publicar()
-		# N3: estado and publication fields are not draft keys
+		# N3: estado and publication fields are not draft keys; malformed rows are a 400, never a 500
 		for clave in ("estado", "contenido_publicado", "version_publicada", "publicado_en", "motivo_rechazo", "supplier"):
-			with self.assertRaises(frappe.ValidationError) as cm:
-				self.borrador(**{clave: "x"})
-			self.assertIn("Campos no permitidos", str(cm.exception))
-		self.assertRaises(frappe.ValidationError, self.borrador, galeria=[{"imagen": "/files/a.jpg", "estado": "Publicada"}])
+			self.assert400(self.borrador, texto="Campos no permitidos", **{clave: "x"})
+		self.assert400(self.borrador, texto="campos no permitidos en la fila", galeria=[{"imagen": "/files/a.jpg", "estado": "Publicada"}])
+		self.assert400(self.borrador, texto="fila no válida", galeria=["no-es-una-fila"])
+		self.assert400(self.borrador, texto="se esperaba una lista", galeria={"imagen": "/files/a.jpg"})
+		self.assert400(self.como, DUENO, "guardar_borrador", SLUG, "{no es json", texto="no válidos")
+		self.assert400(self.como, DUENO, "guardar_borrador", SLUG, "[1, 2]", texto="no válidos")
 		# N3: a direct save that moves the state machine is refused; the flag the endpoints use lets it through
 		doc = self.pagina_doc()
 		doc.estado = "En revisión"
@@ -222,37 +378,50 @@ class TestEditorBorrador(BaseEditor):
 		self.borrador(logo="/files/ok-zz.png", imagen_hero="")
 		self.assertEqual(self.pagina_doc().logo, "/files/ok-zz.png")
 
-	def test_subir_imagen(self):
+	def test_subir_y_eliminar_imagen(self):
 		self.publicar()
 		self.assertEqual(api_landing.tipo_imagen(b"\xff\xd8\xff\xe0" + b"\x00" * 8), "jpg")
 		self.assertEqual(api_landing.tipo_imagen(b"RIFF\x00\x00\x00\x00WEBPVP8 "), "webp")
 		self.assertIsNone(api_landing.tipo_imagen(b"GIF89a" + b"\x00" * 8))
 		self.assertIsNone(api_landing.tipo_imagen(b"<svg xmlns='http://www.w3.org/2000/svg'/>"))
-		# sniffed by content: a GIF named .png is refused, a PNG named .txt is accepted
-		self.assertRaises(frappe.ValidationError, self.subir, b"GIF89a" + b"\x00" * 20, nombre="foto.png")
-		self.assertRaises(frappe.ValidationError, self.subir, b"", nombre="vacio.png")
-		self.assertRaises(frappe.ValidationError, self.subir, PNG_1X1, campo="estado")
+		self.assertTrue(api_landing.imagen_decodificable(PNG_1X1))
+		self.assertFalse(api_landing.imagen_decodificable(JPG_ROTO))
+		# every refusal is a 400 in Spanish: wrong type, corrupt JPG, empty, bad field, too big
+		self.assert400(self.subir, b"GIF89a" + b"\x00" * 20, nombre="foto.png", texto="Solo se aceptan")
+		self.assert400(self.subir, JPG_ROTO, nombre="foto.jpg", texto="dañada o incompleta")
+		self.assert400(self.subir, b"", nombre="vacio.png", texto="Adjunta una imagen")
+		self.assert400(self.subir, PNG_1X1, campo="estado", texto="Campo de imagen no válido")
 		with patch.object(api_landing, "MAX_IMAGEN_BYTES", 32):
-			self.assertRaises(frappe.ValidationError, self.subir, PNG_1X1)
-		r = self.subir(PNG_1X1, nombre="imagen.txt", campo="logo")
+			self.assert400(self.subir, PNG_1X1, texto="supera")
+		r = self.subir(PNG_1X1, nombre="imagen.txt", campo="logo")  # sniffed by content: a PNG named .txt is accepted
 		self.assertTrue(r["ok"])
-		self.assertTrue(r["file_url"].startswith("/files/"), r["file_url"])
-		self.assertTrue(r["file_url"].endswith(".png"), r["file_url"])
+		self.assertTrue(r["file_url"].startswith("/files/") and r["file_url"].endswith(".png"), r["file_url"])
 		archivo = frappe.get_doc("File", {"file_url": r["file_url"]})
 		self.assertEqual((archivo.is_private, archivo.attached_to_doctype, archivo.attached_to_name), (0, "Pagina Transportista", self.t1))
-		self.assertEqual((r["archivos"], r["maximo"]), (1, 40))
-		# the URL is then a valid draft value; the per-page cap applies
-		self.borrador(logo=r["file_url"])
-		self.assertEqual(self.pagina_doc().logo, r["file_url"])
+		self.assertEqual((r["archivos"], r["maximo"]), (1, 60))
+		# the URL is then a valid draft value; the resumen carries the slot count
+		r2 = self.borrador(logo=r["file_url"])
+		self.assertEqual((self.pagina_doc().logo, r2["archivos"], r2["maximo_archivos"]), (r["file_url"], 1, 60))
+		# the per-page cap, with the message that tells the carrier how to free space
 		with patch.object(api_landing, "MAX_ARCHIVOS_PAGINA", 1):
-			with self.assertRaises(frappe.ValidationError) as cm:
-				self.subir(PNG_1X1)
-			self.assertIn("ya tiene 1 archivos", str(cm.exception))
+			self.assert400(self.subir, PNG_1X1, texto="quita alguna imagen con «Quitar»")
+		# eliminar_imagen frees the slot: only the page's own file, nothing else
+		self.assert400(self.como, DUENO, "eliminar_imagen", SLUG, "/files/no-es-de-la-pagina.png", texto="no pertenece a tu página")
+		# a file that is not the page's (distinct bytes: Frappe reuses the URL of an identical upload by content hash)
+		otro = frappe.get_doc({"doctype": "File", "file_name": "ajeno-zz.txt", "is_private": 0, "content": b"archivo ajeno zz"}).insert(ignore_permissions=True)
+		self.assert400(self.como, DUENO, "eliminar_imagen", SLUG, otro.file_url, texto="no pertenece a tu página")
+		r3 = self.como(DUENO, "eliminar_imagen", SLUG, r["file_url"])
+		self.assertEqual((r3["ok"], r3["archivos"]), (True, 0))
+		self.assertFalse(frappe.db.exists("File", {"file_url": r["file_url"]}))
+		self.assertTrue(frappe.db.exists("File", otro.name))
+		self.assertFalse(self.pagina_doc().logo)  # the draft no longer points at the deleted file
+		self.assertEqual(frappe.db.count("File", {"attached_to_doctype": "Pagina Transportista", "attached_to_name": self.t1}), 0)
 
 	def test_pagina_sin_borrador_previo(self):
 		# a carrier with no page yet: the first save creates it as Borrador; sending without a page is refused
-		frappe.delete_doc("Pagina Transportista", self.t1, force=1, ignore_permissions=True) if frappe.db.exists("Pagina Transportista", self.t1) else None
-		self.assertRaises(frappe.ValidationError, self.como, DUENO, "enviar_revision", SLUG)
+		if frappe.db.exists("Pagina Transportista", self.t1):
+			frappe.delete_doc("Pagina Transportista", self.t1, force=1, ignore_permissions=True)
+		self.assert400(self.enviar, texto="Guarda primero")
 		r = self.borrador(titulo_hero="Primera vez ZZ")
 		self.assertEqual((r["estado"], r["version_publicada"], r["existe"]), ("Borrador", 0, True))
 		self.assertEqual(self.pagina_doc().titulo_hero, "Primera vez ZZ")
@@ -264,13 +433,17 @@ class TestEditorEnElPortal(BaseEditor):
 	def test_mi_pagina_en_operacion(self):
 		self.plan("Gratis")
 		self.publicar()
-		self.borrador(titulo_hero="Borrador en revisión ZZ")  # a published page is rejected only once it is a draft again
-		self.como("Administrator", "rechazar", self.t1, "Sube el logo real ZZ")
+		self.borrador(titulo_hero="Borrador en revisión ZZ")
+		self.enviar()
+		self.rechazar("Sube el logo real ZZ")
 		html = self.html(f"/transportista/{SLUG}/operacion", usuario=DUENO)
 		for esperado in ('id="mi-pagina"', "Mi página", "Rechazada", "Sube el logo real ZZ", "Funciones de su plan", "Guardar borrador",
-		                 "Vista previa", "Enviar a revisión", "plan Gratis", f"/transportista/{SLUG}/landing?vista_previa=1"):
+		                 "Vista previa", "Enviar a revisión", "plan Gratis", "de 60 archivos", f"/transportista/{SLUG}/landing?vista_previa=1"):
 			self.assertIn(esperado, html, esperado)
 		self.assertRegex(html, r'"galeria":\s*3')  # the plan limits reach the editor script
+		self.assertNotIn("Insignia de verificado", html)  # F6: verification is on every plan (spec 3.5 / D9)
+		self.assertNotIn("Te avisaremos", html)  # review note: no notice is sent, the page must not promise one
+		self.assertIn("Aquí verás el resultado", html)
 		# the landing footer of the owner points to the editor; a guest sees no editing link
 		html = self.html(f"/transportista/{SLUG}/landing?vista_previa=1", usuario=DUENO)
 		self.assertIn(f'href="/transportista/{SLUG}/operacion#mi-pagina"', html)
