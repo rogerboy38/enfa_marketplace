@@ -1,0 +1,64 @@
+{#- Landing P3 (spec 7.1 / 7.2): the short lead form, included by landing_contacto.html through the P2 seam on the
+    carrier pages (with slug) and reusable by the platform home (P5, no slug). It posts to
+    enfa_marketplace.api.landing.registrar_contacto: without JS the browser follows the POST and gets a rendered
+    result page; landing.js intercepts the submit, sends it with fetch() and shows the answer inside the aria-live
+    wrapper (.lp-contacto__form). Frappe's Jinja does not autoescape: every value that comes from the request goes
+    through | e. Hidden fields: slug, the UTM values and ref from the query string, t0 (render time, for the
+    fast-submit check) and the csrf_token of a signed-in session (empty for guests, whose session has no token).
+    The honeypot sitio_web sits off-screen, out of the tab order and hidden from assistive technology. -#}
+{% set q = frappe.form_dict %}
+<form class="lp-form" id="lp-form" method="post" action="/api/method/enfa_marketplace.api.landing.registrar_contacto">
+	<h3 class="lp-form__titulo">{{ _("Déjanos tus datos y te contactamos") }}</h3>
+	<fieldset class="lp-form__grupo lp-form__perfil">
+		<legend class="lp-form__legend">{{ _("Selecciona tu perfil") }}</legend>
+		<label class="lp-form__radio"><input type="radio" name="perfil" value="Necesito transporte" id="lp-perfil-cliente" required> <span>{{ _("Necesito transporte") }}</span></label>
+		<label class="lp-form__radio"><input type="radio" name="perfil" value="Soy transportista" id="lp-perfil-transportista"> <span>{{ _("Soy transportista") }}</span></label>
+	</fieldset>
+	<div class="lp-form__grupo lp-form__whatsapp">
+		<label class="lp-form__label" for="lp-whatsapp">{{ _("WhatsApp") }}</label>
+		<div class="lp-form__tel">
+			<select class="lp-form__select lp-form__pais" name="pais" id="lp-pais" aria-label="{{ _('País') }}">
+				<option value="52" selected>MX +52</option>
+				<option value="1">US +1</option>
+				<option value="502">GT +502</option>
+				<option value="57">CO +57</option>
+			</select>
+			<input class="lp-form__input" type="tel" name="whatsapp" id="lp-whatsapp" inputmode="tel" autocomplete="tel-national" required minlength="8" maxlength="20" placeholder="55 1234 5678" aria-describedby="lp-whatsapp-ayuda">
+		</div>
+		<p class="lp-form__ayuda" id="lp-whatsapp-ayuda">{{ _("Usa el número con WhatsApp que más utilices") }}</p>
+	</div>
+	<div class="lp-form__grupo">
+		<label class="lp-form__label" for="lp-nombre">{{ _("Nombre") }} <span class="lp-form__opcional">{{ _("(opcional)") }}</span></label>
+		<input class="lp-form__input" type="text" name="nombre" id="lp-nombre" maxlength="100" autocomplete="name">
+	</div>
+	<div class="lp-form__grupo">
+		<label class="lp-form__label" for="lp-correo">{{ _("Correo electrónico") }} <span class="lp-form__opcional">{{ _("(opcional)") }}</span></label>
+		<input class="lp-form__input" type="email" name="correo" id="lp-correo" maxlength="140" autocomplete="email">
+	</div>
+	<div class="lp-form__grupo lp-form__cargas" data-lp-cargas>
+		<label class="lp-form__label" for="lp-cargas">{{ _("¿Cuántas cargas necesitas cubrir en las próximas 4 semanas?") }}</label>
+		<select class="lp-form__select" name="cargas" id="lp-cargas">
+			<option value="">{{ _("Elige una opción") }}</option>
+			<option value="1">1</option>
+			<option value="2-10">2-10</option>
+			<option value="11-30">11-30</option>
+			<option value="Más de 30">{{ _("Más de 30") }}</option>
+		</select>
+	</div>
+	<div class="lp-form__grupo lp-form__consentimiento">
+		<label class="lp-form__check"><input type="checkbox" name="acepto_aviso" value="1" id="lp-acepto" required> <span>{{ _("Acepto el") }} <a href="{{ (privacidad_url or '/privacidad') | e }}" target="_blank" rel="noopener">{{ _("Aviso de Privacidad") }}</a></span></label>
+	</div>
+	<input type="hidden" name="slug" value="{{ (slug or '') | e }}">
+	<input type="hidden" name="utm_source" value="{{ (q.utm_source or '') | e }}">
+	<input type="hidden" name="utm_medium" value="{{ (q.utm_medium or '') | e }}">
+	<input type="hidden" name="utm_campaign" value="{{ (q.utm_campaign or '') | e }}">
+	<input type="hidden" name="utm_content" value="{{ (q.utm_content or '') | e }}">
+	<input type="hidden" name="ref" value="{{ (q.ref or '') | e }}">
+	<input type="hidden" name="t0" value="{{ frappe.utils.now() | e }}">
+	<input type="hidden" name="csrf_token" value="{{ (frappe.session.csrf_token or '') | e }}">
+	<div class="lp-form__hp" aria-hidden="true"><label for="lp-sitio-web">Sitio web</label><input type="text" name="sitio_web" id="lp-sitio-web" tabindex="-1" autocomplete="off"></div>
+	<div class="lp-form__acciones">
+		<button class="lp-btn lp-btn--primary lp-form__enviar" type="submit" data-lp-enviar><span class="lp-form__enviar--cliente">{{ _("Encontrar transportistas") }}</span><span class="lp-form__enviar--transportista">{{ _("Quiero registrarme") }}</span></button>
+	</div>
+	<div class="lp-form__resultado" id="lp-form-resultado" tabindex="-1" hidden></div>
+</form>

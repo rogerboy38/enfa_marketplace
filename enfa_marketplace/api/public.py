@@ -4,6 +4,7 @@ Guests only ever get public data. The carrier's private WhatsApp stays private w
 plates are not listed, and a folio lookup shows the customer / lead details only to the WhatsApp bot or desk staff.
 """
 
+import json
 import re
 import secrets
 from urllib.parse import quote
@@ -11,10 +12,10 @@ from urllib.parse import quote
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import flt, getdate, today
+from frappe.utils import flt, getdate, now_datetime, today
 
 from enfa_marketplace import comisiones
-from enfa_marketplace.api.whatsapp import E164, normalizar_whatsapp
+from enfa_marketplace.api.whatsapp import E164, normalizar_whatsapp, variantes_telefono
 
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 FOLIO = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
@@ -395,34 +396,105 @@ def cotizar_publico(origen, destino, tipo_de_unidad, transportista=None, fecha=N
 	}
 
 
-def registrar_lead(folio, slug, nombre, telefono, email):
-	"""Lead for the public quote's contact data. A returning visitor (same WhatsApp or email) keeps one Lead, which
-	takes the newest folio: ERPNext refuses a second Lead with the same email."""
-	origen = "Widget" if slug else "Portal"
+def registrar_lead(folio, slug, nombre, telefono, email, origen=None, extras=None, solo_si_vacio=(), fusionar_json=()):
+	"""Lead for a public contact: the quote forms and widget (with a folio) and the landing form (Landing P3, no
+	folio). A returning visitor (same WhatsApp, else same email) keeps one Lead, which takes the newest folio when one
+	is given: ERPNext refuses a second Lead with the same email. `origen` defaults to the quote forms' rule (Widget on
+	a carrier page, else Portal); only the landing passes "Landing". `extras` are more Lead fields (P3: profile, UTM,
+	consent); on an existing Lead only the values given (not None) are written, the fields named in `solo_si_vacio`
+	only while the Lead has them empty (first-touch attribution: the landing's four UTM fields), the JSON-object
+	fields named in `fusionar_json` merged key by key into the stored value, stored keys winning (the landing's
+	custom_utm_original: first touch per key), and custom_folio_cotizacion is never blanked. A known email arriving
+	with another WhatsApp keeps its stored numbers and gets the new one as a timestamped Comment
+	(anotar_whatsapp_nuevo; owner decision, instructions-26122503)."""
+	origen = origen or ("Widget" if slug else "Portal")
+	extras = {campo: valor for campo, valor in (extras or {}).items() if valor is not None}
 	existente = None
 	if telefono:
 		existente = frappe.db.get_value("Lead", {"mobile_no": telefono}, "name")
 	if not existente and email:
 		existente = frappe.db.get_value("Lead", {"email_id": email}, "name")
+		if existente and telefono:
+			extras.update(anotar_whatsapp_nuevo(existente, telefono, origen))
 	if existente:
-		frappe.db.set_value(
-			"Lead", existente,
-			{"custom_folio_cotizacion": folio, "custom_origen_widget": origen,
-			 "custom_transportista_slug": slug},
-		)
+		valores = {"custom_origen_widget": origen, "custom_transportista_slug": slug}
+		if folio:
+			valores["custom_folio_cotizacion"] = folio
+		valores.update(extras)
+		campos = [campo for campo in (*solo_si_vacio, *fusionar_json) if campo in valores]
+		if campos:
+			actuales = frappe.db.get_value("Lead", existente, campos, as_dict=True) or {}
+			for campo in solo_si_vacio:
+				if actuales.get(campo):
+					valores.pop(campo, None)
+			for campo in fusionar_json:
+				if campo in valores:
+					fusionado = fusionar_json_guardado(actuales.get(campo), valores[campo])
+					if fusionado is None:
+						valores.pop(campo)
+					else:
+						valores[campo] = fusionado
+		frappe.db.set_value("Lead", existente, valores)
 		return existente
 	return frappe.get_doc(
 		{
 			"doctype": "Lead",
-			"first_name": (nombre or "").strip()[:100] or _("Prospecto {0}").format(folio),
+			"first_name": (nombre or "").strip()[:100] or _("Prospecto {0}").format(folio or origen),
 			"mobile_no": telefono,
 			"whatsapp_no": telefono,
 			"email_id": email or None,
 			"custom_folio_cotizacion": folio,
 			"custom_origen_widget": origen,
 			"custom_transportista_slug": slug,
+			**extras,
 		}
 	).insert(ignore_permissions=True).name
+
+
+def fusionar_json_guardado(guardado, nuevo):
+	"""First touch key by key for a field holding a JSON object (Landing P3's custom_utm_original, instructions-26122509):
+	the keys already stored win, the keys the new value brings are added. Returns the merged JSON text, or None when
+	nothing would change (the field is then left alone). A stored value that is not a JSON object is never replaced."""
+	try:
+		actual = json.loads(guardado) if guardado else {}
+		entrante = json.loads(nuevo) if nuevo else {}
+	except (TypeError, ValueError):
+		return None if guardado else nuevo
+	if not isinstance(actual, dict) or not isinstance(entrante, dict):
+		return None if guardado else nuevo
+	combinado = {**entrante, **actual}
+	if combinado == actual:
+		return None
+	return json.dumps(combinado, ensure_ascii=False)
+
+
+def anotar_whatsapp_nuevo(lead, telefono, origen):
+	"""A Lead found by email whose stored WhatsApp is another number: mobile_no / whatsapp_no stay as they are (the
+	dedup by mobile keeps finding the known number) and the new number is appended once, with the time and the
+	origin, as a Comment on the Lead's timeline. The legacy +521 form of the same Mexican number is not another
+	number. A Lead without any number takes the one received: the fields to write are returned."""
+	actual = frappe.db.get_value("Lead", lead, ["mobile_no", "whatsapp_no"], as_dict=True) or frappe._dict()
+	guardados = [numero for numero in (actual.mobile_no, actual.whatsapp_no) if numero]
+	if not guardados:
+		return {"mobile_no": telefono, "whatsapp_no": telefono}
+	conocidos = set()
+	for numero in guardados:
+		conocidos.update(variantes_telefono(numero) or [numero])
+	if telefono in conocidos:
+		return {}
+	filtros = {"reference_doctype": "Lead", "reference_name": lead, "comment_type": "Comment"}
+	if frappe.db.exists("Comment", {**filtros, "content": ["like", f"%{telefono}%"]}):
+		return {}
+	frappe.get_doc(
+		{
+			"doctype": "Comment",
+			**filtros,
+			"content": _("Nuevo WhatsApp recibido el {0} desde {1}: {2}. Se conserva el registrado: {3}.").format(
+				now_datetime().strftime("%Y-%m-%d %H:%M"), origen, telefono, guardados[0]
+			),
+		}
+	).insert(ignore_permissions=True)
+	return {}
 
 
 # Embeddable widget (/widget/cotizar and the loader script, instructions-26121713/14): Victoria's approved widget,

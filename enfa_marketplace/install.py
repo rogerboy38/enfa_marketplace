@@ -72,6 +72,13 @@ def after_install():
 	canales_whatsapp.execute()
 	bloqueo_numeros.execute()
 	politica_intentos.execute()
+	from enfa_marketplace.patches.v1_3 import pagina_transportista_inicial
+
+	# Landing P1 seed (F1, instructions-26122503): UTM Source "Landing ENFA", the Landing Plataforma defaults (menu,
+	# pasos, ENFA colours, thresholds) and the public page of every published carrier. Patches never run on a fresh
+	# install, so the seed runs here, after the v1_2 patches above (the order a migrate follows); idempotent, a second
+	# run changes nothing. The fixtures sync comes later in install_app, so the patch guards its Supplier reads.
+	pagina_transportista_inicial.execute()
 	ensure_datos_maestros()
 
 
