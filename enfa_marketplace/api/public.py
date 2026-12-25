@@ -395,32 +395,38 @@ def cotizar_publico(origen, destino, tipo_de_unidad, transportista=None, fecha=N
 	}
 
 
-def registrar_lead(folio, slug, nombre, telefono, email):
-	"""Lead for the public quote's contact data. A returning visitor (same WhatsApp or email) keeps one Lead, which
-	takes the newest folio: ERPNext refuses a second Lead with the same email."""
-	origen = "Widget" if slug else "Portal"
+def registrar_lead(folio, slug, nombre, telefono, email, origen=None, extras=None):
+	"""Lead for a public contact: the quote forms and widget (with a folio) and the landing form (Landing P3, no
+	folio). A returning visitor (same WhatsApp, else same email) keeps one Lead, which takes the newest folio when one
+	is given: ERPNext refuses a second Lead with the same email. `origen` defaults to the quote forms' rule (Widget on
+	a carrier page, else Portal); only the landing passes "Landing". `extras` are more Lead fields (P3: profile, UTM,
+	consent); on an existing Lead only the values given (not None) are written and custom_folio_cotizacion is never
+	blanked."""
+	origen = origen or ("Widget" if slug else "Portal")
+	extras = {campo: valor for campo, valor in (extras or {}).items() if valor is not None}
 	existente = None
 	if telefono:
 		existente = frappe.db.get_value("Lead", {"mobile_no": telefono}, "name")
 	if not existente and email:
 		existente = frappe.db.get_value("Lead", {"email_id": email}, "name")
 	if existente:
-		frappe.db.set_value(
-			"Lead", existente,
-			{"custom_folio_cotizacion": folio, "custom_origen_widget": origen,
-			 "custom_transportista_slug": slug},
-		)
+		valores = {"custom_origen_widget": origen, "custom_transportista_slug": slug}
+		if folio:
+			valores["custom_folio_cotizacion"] = folio
+		valores.update(extras)
+		frappe.db.set_value("Lead", existente, valores)
 		return existente
 	return frappe.get_doc(
 		{
 			"doctype": "Lead",
-			"first_name": (nombre or "").strip()[:100] or _("Prospecto {0}").format(folio),
+			"first_name": (nombre or "").strip()[:100] or _("Prospecto {0}").format(folio or origen),
 			"mobile_no": telefono,
 			"whatsapp_no": telefono,
 			"email_id": email or None,
 			"custom_folio_cotizacion": folio,
 			"custom_origen_widget": origen,
 			"custom_transportista_slug": slug,
+			**extras,
 		}
 	).insert(ignore_permissions=True).name
 

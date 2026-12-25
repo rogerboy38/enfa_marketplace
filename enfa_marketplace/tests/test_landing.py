@@ -275,7 +275,8 @@ class TestLandingContenido(BaseLanding):
 		self.publicar()
 		html = self.html(f"/transportista/{SLUG}/landing")
 		self.assertIn('id="contacto"', html)
-		self.assertNotIn("<form", html)  # P3 ships templates/includes/landing_form.html
+		# P3 ships templates/includes/landing_form.html through the P2 include seam (its tests: test_landing_form.py)
+		self.assertIn('<form class="lp-form"', html)
 
 
 class TestLandingPlanes(BaseLanding):

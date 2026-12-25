@@ -426,5 +426,7 @@ doc_events = {
 			"enfa_marketplace.api.whatsapp.validar_whatsapp",
 			"enfa_marketplace.api.public.validar_pagina_publica",
 		],
+		# Landing P3 (spec 15.4): a Supplier change drops the carrier's cached public snapshot (enfa_landing)
+		"on_update": "enfa_marketplace.api.landing.limpiar_cache",
 	},
 }

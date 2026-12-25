@@ -1,0 +1,516 @@
+# Copyright (c) 2026, AMB WELLNESS and contributors
+# For license information, please see license.txt
+
+"""Landing P3 (landing spec v1.2 section 12.1, lead endpoint; instructions-26122502): the short lead form of the
+landing pages, enfa_marketplace.api.landing.registrar_contacto, the snapshot cache (15.4) and the Supplier.on_update
+hook line.
+
+Every test rolls back to the BaseV5 savepoint. Outbound HTTP (Kapso) and the MX lookup are patched; the staff alert
+callback is captured from frappe.db.after_commit and run by hand (a test transaction never commits). Runs on a site
+with allow_tests (enfa-fresh), never on enfa-test."""
+
+import json
+import secrets
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qsl, urlsplit
+
+import frappe
+from frappe.utils import now_datetime, set_request
+from frappe.utils.response import build_response
+from frappe.website.serve import get_response
+
+from enfa_marketplace import bloqueados
+from enfa_marketplace.api import landing as api_landing
+from enfa_marketplace.api import public
+from enfa_marketplace.enfa_marketplace.doctype.invitacion_whatsapp.invitacion_whatsapp import InvitacionWhatsApp
+from enfa_marketplace.landing import consultas
+from enfa_marketplace.tests.canales_pruebas import fijar_canal
+from enfa_marketplace.tests.test_landing import BaseLanding, snapshot
+from enfa_marketplace.tests.test_public_api import SLUG
+
+ENDPOINT = "enfa_marketplace.api.landing.registrar_contacto"
+RUTA_API = "/api/method/" + ENDPOINT
+TEL_FORM = "+525512345678"  # what the form's default country (+52) and "55 1234 5678" become
+OPS = "enfa-ops-landing-zz@test.enfa"
+CANAL_NUMERO = "+15559020200"
+CLIENTE, TRANSPORTISTA = api_landing.PERFIL_CLIENTE, api_landing.PERFIL_TRANSPORTISTA
+
+
+class BaseFormulario(BaseLanding):
+	def setUp(self):
+		super().setUp()
+		api_landing.limpiar_cache_todo()
+		self.ip = "10.%d.%d.%d" % tuple(secrets.randbelow(250) + 1 for _ in range(3))
+		self.addCleanup(frappe.cache.delete_value, f"rl:{ENDPOINT}:{self.ip}:60")
+		if not frappe.db.exists("User", OPS):
+			frappe.get_doc(
+				{"doctype": "User", "email": OPS, "first_name": "Ops Landing ZZ", "user_type": "System User",
+				 "send_welcome_email": 0, "roles": [{"role": "Operaciones"}]}
+			).insert(ignore_permissions=True)
+		for campo, valor in (("aviso_alta_manual_por_whatsapp", 0), ("whatsapp_aviso_alta_manual", ""),
+		                     ("kapso_plantilla_aviso_alta_manual", ""), ("rol_aviso_alta_manual", "Operaciones")):
+			frappe.db.set_single_value("ENFA Settings", campo, valor)
+		frappe.clear_cache(doctype="ENFA Settings")
+		self.aviso = api_landing._aviso_publicado() or self.publicar_aviso()
+		mx = patch("enfa_marketplace.api.public.dominio_recibe_correo", return_value=True)  # no DNS in tests
+		mx.start()
+		self.addCleanup(mx.stop)
+
+	def tearDown(self):
+		frappe.db.after_commit.reset()  # a captured-but-unrun staff alert must not fire on a later commit
+		super().tearDown()
+
+	def publicar_aviso(self):
+		return frappe.get_doc(
+			{"doctype": "Aviso Privacidad", "titulo": "Aviso ZZ", "contenido": "<p>ZZ</p>", "version": "zz-1",
+			 "vigente_desde": "2026-01-01", "publicado": 1}
+		).insert(ignore_permissions=True).name
+
+	def datos(self, **cambios):
+		base = {
+			"perfil": CLIENTE, "pais": "52", "whatsapp": "55 1234 5678", "nombre": "Cliente ZZ", "correo": "",
+			"cargas": "2-10", "acepto_aviso": "1", "slug": SLUG, "utm_source": "", "utm_medium": "",
+			"utm_campaign": "", "utm_content": "", "ref": "", "sitio_web": "",
+			"t0": str(now_datetime() - timedelta(seconds=30)),
+		}
+		base.update(cambios)
+		return base
+
+	def enviar(self, usuario="Guest", json_=True, contar=False, **cambios):
+		"""Call the endpoint the way frappe.handler does for a POST from `usuario`. Returns (HTTP status, body): the
+		dict on the fetch() path, the rendered page text on the plain-POST path. The per-IP counter of the rate
+		limiter is reset after the call unless `contar` (the 429 test counts)."""
+		datos = self.datos(**cambios)
+		cabeceras = (
+			{"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
+			if json_
+			else {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
+		)
+		frappe.set_user(usuario)
+		set_request(method="POST", path=RUTA_API, headers=cabeceras)
+		frappe.local.request_ip = self.ip
+		frappe.local.form_dict = frappe._dict(cmd=ENDPOINT, **datos)
+		frappe.local.response = frappe._dict({"docs": []})
+		frappe.db.after_commit.reset()  # so avisos_en_cola() sees only what this call queues
+		try:
+			resultado = api_landing.registrar_contacto(**datos)
+			if json_:
+				return frappe.local.response.get("http_status_code") or 200, resultado
+			self.assertIsNone(resultado)
+			self.assertEqual(frappe.local.response.get("type"), "page")
+			r = build_response("json")  # what frappe.handler.handle does: the page type set by respond_as_web_page wins
+			return r.status_code, frappe.safe_decode(r.get_data())
+		finally:
+			if not contar:
+				frappe.cache.delete_value(f"rl:{ENDPOINT}:{self.ip}:60")
+			frappe.clear_messages()
+			del frappe.local.request
+			frappe.local.form_dict = frappe._dict()
+			frappe.local.response = frappe._dict({"docs": []})
+			for atributo in ("message", "message_title"):
+				if hasattr(frappe.local, atributo):
+					delattr(frappe.local, atributo)
+			frappe.set_user("Administrator")
+
+	def pagina_con_token(self, ruta, usuario, token):
+		"""Render a route for a signed-in session that carries a CSRF token (BaseLanding.pagina resets the session)."""
+		frappe.set_user(usuario)
+		frappe.local.session.data.csrf_token = token
+		set_request(method="GET", path=ruta)
+		frappe.local.form_dict = frappe._dict(parse_qsl(urlsplit(ruta).query))
+		try:
+			r = get_response()
+			self.assertEqual(r.status_code, 200)
+			return frappe.safe_decode(r.get_data())
+		finally:
+			del frappe.local.request
+			frappe.local.form_dict = frappe._dict()
+			frappe.set_user("Administrator")
+
+	def invitacion_transportista(self):
+		"""Landing Plataforma.invitacion_transportista: an Invitacion WhatsApp of tipo Transportista on a sandbox
+		channel (the QR file is not generated in tests)."""
+		fijar_canal("canal_publico", CANAL_NUMERO, entorno="sandbox", activo=1)
+		with patch.object(InvitacionWhatsApp, "generar_qr"):
+			inv = frappe.get_doc(
+				{"doctype": "Invitacion WhatsApp", "tipo": "Transportista", "nombre": "Transportistas ZZ",
+				 "telefono_referidor": "+5215511110002", "activo": 1}
+			).insert(ignore_permissions=True)
+		frappe.db.set_single_value("Landing Plataforma", "invitacion_transportista", inv.name)
+		frappe.clear_document_cache("Landing Plataforma", "Landing Plataforma")
+		return inv
+
+	def solicitudes(self, telefono=TEL_FORM):
+		return frappe.db.count("Solicitud Alta Manual", {"telefono": telefono})
+
+	def avisos_en_cola(self):
+		"""Staff alerts queued for after the commit by the last call: partials of avisar_alta in frappe.db.after_commit
+		(the queue is emptied before every enviar())."""
+		return [f for f in frappe.db.after_commit._functions if getattr(f, "func", None) is api_landing.avisar_alta]
+
+
+class TestRegistrarContacto(BaseFormulario):
+	def test_metodo_publico_solo_post(self):
+		self.assertIn(api_landing.registrar_contacto, frappe.guest_methods)
+		self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[api_landing.registrar_contacto], ["POST"])
+
+	def test_crea_lead_con_campos_y_utm(self):
+		frappe.get_doc({"doctype": "UTM Medium", "name": "zz-medio"}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "UTM Campaign", "name": "zz-campana"}).insert(ignore_permissions=True)
+		leads = frappe.db.count("Lead")
+		status, r = self.enviar(correo="Cliente.ZZ@Example.com", utm_source="zz-no-existe", utm_medium="zz-medio",
+		                        utm_campaign="zz-campana", utm_content="banner-1", ref="REF-5215511110001")
+		self.assertEqual((status, r), (200, {"ok": True, "mensaje": r["mensaje"], "whatsapp_url": None}))
+		self.assertIn("Recibimos tu solicitud", r["mensaje"])
+		self.assertEqual(frappe.db.count("Lead"), leads + 1)
+		lead = frappe.get_doc("Lead", {"mobile_no": TEL_FORM})
+		self.assertNotIn(lead.name, frappe.as_json(r))  # never a record id
+		self.assertEqual((lead.first_name, lead.whatsapp_no, lead.email_id), ("Cliente ZZ", TEL_FORM, "cliente.zz@example.com"))
+		self.assertEqual(
+			(lead.custom_origen_widget, lead.custom_transportista_slug, lead.custom_perfil_landing, lead.custom_cargas_4_semanas),
+			("Landing", SLUG, CLIENTE, "2-10"),
+		)
+		# UTM rules (3.3): unknown source → "Landing ENFA"; existing medium / campaign linked; content is plain data
+		self.assertEqual((lead.utm_source, lead.utm_medium, lead.utm_campaign, lead.utm_content),
+		                 ("Landing ENFA", "zz-medio", "zz-campana", "banner-1"))
+		self.assertEqual(
+			json.loads(lead.custom_utm_original),
+			{"utm_source": "zz-no-existe", "utm_medium": "zz-medio", "utm_campaign": "zz-campana",
+			 "utm_content": "banner-1", "ref": "REF-5215511110001"},
+		)
+		self.assertEqual(lead.custom_aviso_aceptado, self.aviso)
+		self.assertTrue(lead.custom_aviso_aceptado_en)
+		self.assertFalse(frappe.db.exists("UTM Source", "zz-no-existe"))
+		self.assertEqual(self.solicitudes(), 0)  # a shipper never opens a manual-onboarding request
+		self.assertEqual(self.avisos_en_cola(), [])
+
+	def test_utm_desconocida_no_crea_maestros(self):
+		utm = (frappe.db.count("UTM Source"), frappe.db.count("UTM Medium"), frappe.db.count("UTM Campaign"))
+		status, r = self.enviar(utm_source="zz-fuente-x", utm_medium="zz-medio-x", utm_campaign="zz-campana-x")
+		self.assertEqual((status, r["ok"]), (200, True))
+		lead = frappe.get_doc("Lead", {"mobile_no": TEL_FORM})
+		self.assertEqual((lead.utm_source, lead.utm_medium, lead.utm_campaign), ("Landing ENFA", None, None))
+		self.assertEqual(json.loads(lead.custom_utm_original),
+		                 {"utm_source": "zz-fuente-x", "utm_medium": "zz-medio-x", "utm_campaign": "zz-campana-x"})
+		self.assertEqual((frappe.db.count("UTM Source"), frappe.db.count("UTM Medium"), frappe.db.count("UTM Campaign")), utm)
+		# nothing in the query string: the default source only, no raw record
+		status, r = self.enviar(whatsapp="55 1234 0099")
+		lead = frappe.get_doc("Lead", {"mobile_no": "+525512340099"})
+		self.assertEqual((lead.utm_source, lead.custom_utm_original), ("Landing ENFA", None))
+
+	def test_telefono_repetido_actualiza_sin_borrar_folio(self):
+		# the quote forms keep their rule: Portal without slug, Widget with it, newest folio (fix 1)
+		previo = public.registrar_lead("KOR-ZZ11", None, "Antes ZZ", TEL_FORM, None)
+		self.assertEqual(frappe.db.get_value("Lead", previo, ["custom_origen_widget", "custom_folio_cotizacion"]),
+		                 ("Portal", "KOR-ZZ11"))
+		con_slug = public.registrar_lead("KOR-ZZ12", SLUG, "Widget ZZ", "+525512340000", None)
+		self.assertEqual(frappe.db.get_value("Lead", con_slug, ["custom_origen_widget", "custom_folio_cotizacion"]),
+		                 ("Widget", "KOR-ZZ12"))
+		leads = frappe.db.count("Lead")
+		status, r = self.enviar(cargas="11-30")
+		self.assertEqual((status, r["ok"], frappe.db.count("Lead")), (200, True, leads))
+		lead = frappe.get_doc("Lead", previo)
+		self.assertEqual(
+			(lead.custom_folio_cotizacion, lead.custom_origen_widget, lead.custom_perfil_landing, lead.custom_cargas_4_semanas, lead.utm_source),
+			("KOR-ZZ11", "Landing", CLIENTE, "11-30", "Landing ENFA"),  # the folio stays (fix 2)
+		)
+		public.registrar_lead("KOR-ZZ13", None, None, TEL_FORM, None)
+		self.assertEqual(frappe.db.get_value("Lead", previo, "custom_folio_cotizacion"), "KOR-ZZ13")
+		# dedup by e-mail when the phone is new
+		frappe.db.set_value("Lead", previo, "email_id", "repetido.zz@example.com")
+		status, r = self.enviar(whatsapp="55 9999 0000", correo="repetido.zz@example.com")
+		self.assertEqual((status, r["ok"], frappe.db.count("Lead")), (200, True, leads))
+		self.assertEqual(frappe.db.get_value("Lead", previo, ["custom_folio_cotizacion", "mobile_no"]), ("KOR-ZZ13", TEL_FORM))
+
+	def test_trampas_y_bloqueados_misma_respuesta_sin_registro(self):
+		status, esperado = self.enviar(whatsapp="55 0000 0001")  # a real submission gives the shape of the answer
+		self.assertEqual((status, esperado["ok"]), (200, True))
+		bloqueados.bloquear("+525500000002", motivo="prueba ZZ", origen="Desk")
+		leads, solicitudes = frappe.db.count("Lead"), frappe.db.count("Solicitud Alta Manual")
+		casos = (
+			{"sitio_web": "http://spam.zz"},
+			{"t0": str(now_datetime())},
+			{"t0": ""},
+			{"t0": "no-es-fecha"},
+			{"whatsapp": "55 0000 0002"},  # blocked number
+			{"whatsapp": "+52 55 0000 0002", "pais": "1"},  # blocked, typed with its own country code
+		)
+		for caso in casos:
+			status, r = self.enviar(**caso)
+			self.assertEqual((status, r), (200, esperado), caso)
+			self.assertEqual(self.avisos_en_cola(), [], caso)
+		# a trap with the carrier profile gets the carrier answer, still without a record or an alert
+		status, r = self.enviar(perfil=TRANSPORTISTA, sitio_web="x")
+		self.assertEqual((status, r, self.avisos_en_cola()), (200, api_landing._exito(TRANSPORTISTA), []))
+		status, r = self.enviar(perfil=TRANSPORTISTA, whatsapp="55 0000 0002")
+		self.assertEqual((status, r, self.avisos_en_cola()), (200, api_landing._exito(TRANSPORTISTA), []))
+		self.assertEqual((frappe.db.count("Lead"), frappe.db.count("Solicitud Alta Manual")), (leads, solicitudes))
+		self.assertNotIn("bloque", frappe.as_json(r).lower())
+
+	def test_validaciones_400(self):
+		leads = frappe.db.count("Lead")
+		casos = (
+			({"acepto_aviso": ""}, "Aviso de Privacidad"),
+			({"acepto_aviso": "0"}, "Aviso de Privacidad"),
+			({"perfil": ""}, "perfil"),
+			({"perfil": "Otro"}, "perfil"),
+			({"whatsapp": ""}, "WhatsApp"),
+			({"whatsapp": "abc"}, "WhatsApp no válido"),
+			({"whatsapp": "12"}, "WhatsApp no válido"),
+			({"whatsapp": "55 1234 5678 9012 3456"}, "WhatsApp no válido"),
+			({"pais": "99"}, "país"),
+			({"correo": "no-es-correo"}, "correo válido"),
+		)
+		for cambios, texto in casos:
+			status, r = self.enviar(**cambios)
+			self.assertEqual((status, r["ok"]), (400, False), cambios)
+			self.assertIn(texto, r["mensaje"], cambios)
+		with patch("enfa_marketplace.api.public.dominio_recibe_correo", return_value=False):
+			status, r = self.enviar(correo="alguien@zz-sin-mx.test")
+		self.assertEqual((status, r["ok"]), (400, False))
+		self.assertIn("no puede recibir", r["mensaje"])
+		frappe.db.set_single_value("ENFA Settings", "dominios_correo_desechable", "zz-temporal.test")
+		frappe.clear_cache(doctype="ENFA Settings")
+		status, r = self.enviar(correo="alguien@mail.zz-temporal.test")
+		self.assertEqual((status, r["ok"]), (400, False))
+		self.assertIn("temporales", r["mensaje"])
+		self.assertEqual(frappe.db.count("Lead"), leads)
+
+	def test_sin_aviso_publicado_503(self):
+		leads = frappe.db.count("Lead")
+		for nombre in frappe.get_all("Aviso Privacidad", filters={"publicado": 1}, pluck="name"):
+			frappe.db.set_value("Aviso Privacidad", nombre, "publicado", 0)
+		status, r = self.enviar()
+		self.assertEqual((status, r), (503, {"ok": False, "mensaje": "Formulario no disponible."}))
+		status, html = self.enviar(json_=False)
+		self.assertEqual(status, 503)
+		self.assertIn("Formulario no disponible", html)
+		self.assertEqual(frappe.db.count("Lead"), leads)
+
+	def test_transportista_crea_solicitud_y_enlace_whatsapp(self):
+		inv = self.invitacion_transportista()
+		self.assertTrue(inv.enlace.startswith("https://wa.me/15559020200?text="), inv.enlace)
+		self.assertIn("REF-5215511110002", inv.enlace)
+		leads = frappe.db.count("Lead")
+		status, r = self.enviar(perfil=TRANSPORTISTA, nombre="Trans ZZ", cargas="2-10", ref="ref-5215511110001")
+		self.assertEqual((status, r["ok"], r["whatsapp_url"]), (200, True, inv.enlace))
+		self.assertIn("solicitud de alta", r["mensaje"])
+		self.assertEqual(frappe.db.count("Lead"), leads + 1)
+		lead = frappe.get_doc("Lead", {"mobile_no": TEL_FORM})
+		self.assertEqual((lead.custom_perfil_landing, lead.custom_cargas_4_semanas or None, lead.custom_origen_widget),
+		                 (TRANSPORTISTA, None, "Landing"))  # the cargas question is not asked of carriers
+		solicitud = frappe.get_doc("Solicitud Alta Manual", {"telefono": TEL_FORM})
+		self.assertEqual(
+			(solicitud.rol_declarado, solicitud.motivo, solicitud.mensaje, solicitud.codigo_referido, solicitud.lead,
+			 solicitud.nombre_perfil, solicitud.estado, solicitud.intentos),
+			("Transportista", "alta_landing", "Alta desde landing", "REF-5215511110001", lead.name, "Trans ZZ", "Pendiente", 1),
+		)
+		for secreto in (lead.name, solicitud.name):
+			self.assertNotIn(secreto, frappe.as_json(r))
+		# the staff alert is queued for after the commit, once
+		cola = self.avisos_en_cola()
+		self.assertEqual(len(cola), 1)
+		callback = cola[0]
+		self.assertEqual((callback.func, callback.args), (api_landing.avisar_alta, (solicitud.name,)))
+		frappe.db.after_commit.reset()
+		with patch("enfa_marketplace.kapso.requests.post") as post:
+			resultado = callback()  # what frappe.db.after_commit runs when the request commits
+		self.assertEqual(resultado, {"panel": True, "whatsapp": None, "motivo": None})
+		self.assertFalse(post.called)  # WhatsApp alert off on the site
+		self.assertEqual(frappe.db.count("ToDo", {"reference_type": "Solicitud Alta Manual", "reference_name": solicitud.name,
+		                                           "allocated_to": OPS, "status": "Open"}), 1)
+		self.assertEqual(frappe.db.get_value("Solicitud Alta Manual", solicitud.name, "canal_aviso"), "panel")
+		# a repeat from the same number updates the open request and alerts nobody
+		status, r = self.enviar(perfil=TRANSPORTISTA, nombre="Trans ZZ")
+		self.assertEqual((status, r["ok"], self.solicitudes(), frappe.db.count("Lead")), (200, True, 1, leads + 1))
+		self.assertEqual(frappe.db.get_value("Solicitud Alta Manual", solicitud.name, "intentos"), 2)
+		self.assertEqual(self.avisos_en_cola(), [])
+		# a signed-in visitor (a portal user) signs up the same way
+		status, r = self.enviar(usuario=self.dueno(), perfil=TRANSPORTISTA, whatsapp="55 7777 0001", nombre="Trans dos ZZ")
+		self.assertEqual((status, r["ok"], r["whatsapp_url"]), (200, True, inv.enlace))
+		self.assertEqual(len(self.avisos_en_cola()), 1)
+		frappe.db.after_commit.reset()
+		self.assertEqual(self.solicitudes("+525577770001"), 1)
+		# no invitation configured: no link, same message
+		frappe.db.set_single_value("Landing Plataforma", "invitacion_transportista", None)
+		frappe.clear_document_cache("Landing Plataforma", "Landing Plataforma")
+		self.assertIsNone(api_landing.whatsapp_invitacion())
+		# an inactive invitation is not offered either
+		frappe.db.set_single_value("Landing Plataforma", "invitacion_transportista", inv.name)
+		frappe.clear_document_cache("Landing Plataforma", "Landing Plataforma")
+		frappe.db.set_value("Invitacion WhatsApp", inv.name, "activo", 0)
+		self.assertIsNone(api_landing.whatsapp_invitacion())
+
+	def test_aviso_whatsapp_al_admin_con_kapso_simulado(self):
+		doc = frappe.get_single("ENFA Settings")
+		doc.kapso_api_url = "https://kapso.test/meta/whatsapp/v24.0/"
+		doc.kapso_phone_number_id = "123456789012345"
+		doc.kapso_api_key = "llave-kapso-de-prueba"
+		doc.save()
+		fijar_canal("canal_envios", CANAL_NUMERO, phone_number_id="123456789012345", entorno="sandbox", activo=1)
+		frappe.db.set_single_value("ENFA Settings", "aviso_alta_manual_por_whatsapp", 1)
+		frappe.db.set_single_value("ENFA Settings", "whatsapp_aviso_alta_manual", "+5215500000099")
+		frappe.clear_cache(doctype="ENFA Settings")
+		status, r = self.enviar(perfil=TRANSPORTISTA, nombre="Trans WA ZZ")
+		self.assertEqual((status, r["ok"]), (200, True))
+		callback = self.avisos_en_cola()[0]
+		frappe.db.after_commit.reset()
+		respuesta = MagicMock(status_code=200, content=b"{}", json=lambda: {"messages": [{"id": "wamid.zz"}]})
+		with patch("enfa_marketplace.kapso.requests.post", return_value=respuesta) as post:
+			resultado = callback()
+		self.assertEqual(resultado, {"panel": True, "whatsapp": True, "motivo": None})
+		cuerpo = post.call_args.kwargs["json"]
+		self.assertEqual((cuerpo["to"], cuerpo["type"]), ("5215500000099", "text"))
+		for parte in ("Trans WA ZZ", TEL_FORM, "Transportista", "alta_landing", "Alta desde landing"):
+			self.assertIn(parte, cuerpo["text"]["body"])
+		self.assertEqual(frappe.db.get_value("Solicitud Alta Manual", {"telefono": TEL_FORM}, ["canal_aviso", "aviso_whatsapp_error"]),
+		                 ("panel+whatsapp", None))
+
+	def test_csrf_ambos_casos(self):
+		"""frappe.auth.HTTPRequest.validate_csrf_token on v16.17.5: skipped when the session has no saved token (a
+		guest), required when it has one (a signed-in visitor): form field csrf_token or X-Frappe-CSRF-Token header."""
+		from frappe.auth import HTTPRequest
+
+		validador = HTTPRequest.__new__(HTTPRequest)
+		try:
+			frappe.set_user("Guest")
+			set_request(method="POST", path=RUTA_API)
+			frappe.local.form_dict = frappe._dict(self.datos())
+			self.assertFalse(frappe.local.session.data.get("csrf_token"))
+			self.assertIsNone(validador.validate_csrf_token())  # guest without token: passes
+			frappe.set_user("Administrator")
+			frappe.local.session.data.csrf_token = "token-zz"
+			frappe.local.form_dict = frappe._dict(self.datos())
+			with self.assertRaises(frappe.CSRFTokenError) as e:
+				validador.validate_csrf_token()  # signed in without token: refused
+			self.assertEqual(e.exception.http_status_code, 400)
+			frappe.clear_messages()
+			frappe.local.form_dict = frappe._dict(self.datos(), csrf_token="token-zz")
+			self.assertIsNone(validador.validate_csrf_token())  # the hidden form field
+			self.assertNotIn("csrf_token", frappe.local.form_dict)  # consumed before the method sees it
+			frappe.local.form_dict = frappe._dict(self.datos(), csrf_token="otro")
+			self.assertRaises(frappe.CSRFTokenError, validador.validate_csrf_token)
+			frappe.clear_messages()
+			set_request(method="POST", path=RUTA_API, headers={"X-Frappe-CSRF-Token": "token-zz"})
+			frappe.local.form_dict = frappe._dict(self.datos())
+			self.assertIsNone(validador.validate_csrf_token())  # the header landing.js sends
+			set_request(method="GET", path=RUTA_API)
+			frappe.local.session.data.csrf_token = "token-zz"
+			self.assertIsNone(validador.validate_csrf_token())  # safe methods are never checked
+		finally:
+			frappe.flags.disable_traceback = False
+			frappe.clear_messages()
+			del frappe.local.request
+			frappe.local.form_dict = frappe._dict()
+			frappe.set_user("Administrator")
+
+	def test_post_sin_js_devuelve_html(self):
+		inv = self.invitacion_transportista()
+		status, html = self.enviar(json_=False)
+		self.assertEqual(status, 200)
+		self.assertIn("¡Listo!", html)
+		self.assertIn("Recibimos tu solicitud", html)
+		self.assertIn(f"/transportista/{SLUG}/landing", html)  # the primary action goes back to the landing
+		self.assertNotIn(frappe.db.get_value("Lead", {"mobile_no": TEL_FORM}, "name"), html)
+		status, html = self.enviar(json_=False, perfil=TRANSPORTISTA, whatsapp="55 1234 0002")
+		self.assertEqual(status, 200)
+		self.assertIn(frappe.utils.escape_html(inv.enlace), html)
+		status, html = self.enviar(json_=False, acepto_aviso="")
+		self.assertEqual(status, 400)
+		self.assertIn("No se pudo enviar", html)
+		self.assertIn("Aviso de Privacidad", html)
+		status, html = self.enviar(json_=False, whatsapp="abc")
+		self.assertEqual(status, 400)
+		self.assertIn("WhatsApp no válido", html)
+
+	def test_limite_por_ip_429(self):
+		for i in range(10):
+			status, r = self.enviar(whatsapp=f"55 1000 {i:04d}", contar=True)
+			self.assertEqual((status, r["ok"]), (200, True))
+		with self.assertRaises(frappe.RateLimitExceededError) as e:
+			self.enviar(whatsapp="55 1000 0010", contar=True)
+		self.assertEqual(e.exception.http_status_code, 429)
+
+
+class TestFormularioEnLaPagina(BaseFormulario):
+	def test_formulario_con_campos_ocultos_escapados(self):
+		self.publicar()
+		ruta = (f"/transportista/{SLUG}/landing?utm_source=x-zz&utm_campaign=%3Cscript%3Ealert(1)%3C/script%3E"
+		        "&ref=REF-1&utm_content=a%22b&utm_medium=m-zz")
+		html = self.html(ruta)
+		self.assertIn('<form class="lp-form" id="lp-form" method="post" '
+		              'action="/api/method/enfa_marketplace.api.landing.registrar_contacto">', html)
+		self.assertIn(f'<input type="hidden" name="slug" value="{SLUG}">', html)
+		self.assertIn('<input type="hidden" name="utm_source" value="x-zz">', html)
+		self.assertIn('<input type="hidden" name="utm_medium" value="m-zz">', html)
+		self.assertIn('name="utm_campaign" value="&lt;script&gt;alert(1)&lt;/script&gt;"', html)
+		self.assertIn('name="utm_content" value="a&#34;b"', html)
+		self.assertNotIn("<script>alert(1)", html)
+		self.assertIn('name="ref" value="REF-1"', html)
+		self.assertRegex(html, r'<input type="hidden" name="t0" value="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}')
+		self.assertIn('<input type="hidden" name="csrf_token" value="">', html)  # a guest session has no token
+		self.assertIn('class="lp-form__hp" aria-hidden="true"', html)
+		self.assertIn('name="sitio_web" id="lp-sitio-web" tabindex="-1" autocomplete="off"', html)
+		for texto in ("Necesito transporte", "Soy transportista", 'value="52" selected', 'value="1">US +1', 'value="502"',
+		              'value="57"', 'value="Más de 30"', "Usa el número con WhatsApp que más utilices", "Aviso de Privacidad",
+		              "Encontrar transportistas", "Quiero registrarme", 'name="acepto_aviso" value="1" id="lp-acepto" required',
+		              'type="radio" name="perfil" value="Necesito transporte" id="lp-perfil-cliente" required',
+		              'class="lp-contacto__form" aria-live="polite"', 'id="lp-form-resultado"'):
+			self.assertIn(texto, html, texto)
+		self.assertIn('href="/privacidad"', html)
+		# a signed-in session that carries a CSRF token puts it in the hidden field (the no-JS path)
+		html = self.pagina_con_token(f"/transportista/{SLUG}/landing", "Administrator", "token-zz")
+		self.assertIn('<input type="hidden" name="csrf_token" value="token-zz">', html)
+		# the form's CSS and JS ship with the landing assets
+		css = self.css()
+		for regla in (".lp-form {", ".lp-form__hp {", ".lp-form:has(#lp-perfil-transportista:checked) .lp-form__cargas { display: none; }",
+		              ".lp-form__resultado--error {"):
+			self.assertIn(regla, css, regla)
+		js = open(frappe.get_app_path("enfa_marketplace", "public", "js", "landing.js"), encoding="utf-8").read()
+		for parte in ('document.getElementById("lp-form")', '"X-Requested-With": "XMLHttpRequest"', "X-Frappe-CSRF-Token",
+		              "ev.preventDefault()", "textContent"):
+			self.assertIn(parte, js, parte)
+		self.assertNotIn("innerHTML", js)
+
+
+class TestCacheSnapshot(BaseFormulario):
+	def test_cache_snapshot_y_hook_supplier(self):
+		self.assertIsNone(api_landing.snapshot_publico(self.t1))
+		self.assertIsNone(api_landing.snapshot_publico(None))
+		self.publicar()
+		self.assertEqual(api_landing.snapshot_publico(self.t1)["titulo_hero"], "PUBLICADO ZZ")
+		guardado = frappe.cache.hget(api_landing.CACHE, self.t1)
+		self.assertEqual(guardado["snapshot"]["titulo_hero"], "PUBLICADO ZZ")
+		self.assertTrue(guardado["sello"])
+		# a current entry is served without re-reading and parsing the JSON
+		with patch("enfa_marketplace.landing.consultas.snapshot_publico", wraps=consultas.snapshot_publico) as lector:
+			self.assertEqual(api_landing.snapshot_publico(self.t1)["titulo_hero"], "PUBLICADO ZZ")
+			lector.assert_not_called()
+		# a direct edit of the published JSON (new modified stamp) refreshes the entry instead of serving stale content
+		frappe.db.set_value("Pagina Transportista", self.t1, "contenido_publicado", frappe.as_json(snapshot(titulo_hero="NUEVO ZZ")))
+		self.assertEqual(api_landing.snapshot_publico(self.t1)["titulo_hero"], "NUEVO ZZ")
+		self.assertEqual(frappe.cache.hget(api_landing.CACHE, self.t1)["snapshot"]["titulo_hero"], "NUEVO ZZ")
+		# limpiar_cache drops the carrier's entry (the Supplier.on_update hook line, P4's aprobar)
+		api_landing.limpiar_cache(frappe.get_doc("Supplier", self.t1))
+		self.assertIsNone(frappe.cache.hget(api_landing.CACHE, self.t1))
+		api_landing.snapshot_publico(self.t1)
+		self.assertIsNotNone(frappe.cache.hget(api_landing.CACHE, self.t1))
+		api_landing.limpiar_cache(self.t1)
+		self.assertIsNone(frappe.cache.hget(api_landing.CACHE, self.t1))
+		# the hook line is in hooks.py and a Supplier save runs it
+		hooks = frappe.get_hooks("doc_events") or {}
+		self.assertIn("enfa_marketplace.api.landing.limpiar_cache", hooks.get("Supplier", {}).get("on_update", []))
+		api_landing.snapshot_publico(self.t1)
+		sup = frappe.get_doc("Supplier", self.t1)
+		sup.custom_descripcion_publica = "Cambio ZZ"
+		sup.save(ignore_permissions=True)
+		self.assertIsNone(frappe.cache.hget(api_landing.CACHE, self.t1))
+		# the page reads through the cache and still renders the published content
+		html = self.html(f"/transportista/{SLUG}/landing")
+		self.assertIn("NUEVO ZZ", html)
+		self.assertIsNotNone(frappe.cache.hget(api_landing.CACHE, self.t1))
+		api_landing.limpiar_cache_todo()
+		self.assertIsNone(frappe.cache.hget(api_landing.CACHE, self.t1))
+		# the read seam keeps its contract
+		self.assertEqual(consultas.snapshot_publico(self.t1)["titulo_hero"], "NUEVO ZZ")

@@ -5,7 +5,8 @@
 10 and 11; instructions-26122412 / 26122413).
 
 The public sees the published snapshot (Pagina Transportista.contenido_publicado, read through
-landing.consultas.snapshot_publico); the editable fields are the draft and only the owner or staff see them, with
+api.landing.snapshot_publico, the enfa_landing cache in front of landing.consultas since P3); the editable fields
+are the draft and only the owner or staff see them, with
 ?vista_previa=1. Units, coverage, routes and schedule come live from the Supplier tables and Ruta Transportista,
 never with tarifa_base, plates or notes. The private WhatsApp never reaches the page: only custom_whatsapp_publico
 does. Colors are resolved by landing.colores and reach the template as CSS variables, never as free text."""
@@ -18,6 +19,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_time, get_url
 
+from enfa_marketplace.api import landing as api_landing
 from enfa_marketplace.api.portal import supplier_del_usuario
 from enfa_marketplace.api.public import privacidad_url, transportista_publico, whatsapp_url
 from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_transportista import (
@@ -68,7 +70,7 @@ def get_context(context):
 		vista = _vista_borrador(supplier, sup)
 		version = 0
 	else:
-		snapshot = consultas.snapshot_publico(supplier)
+		snapshot = api_landing.snapshot_publico(supplier)  # P3: the enfa_landing cache in front of consultas (spec 15.4)
 		if not snapshot:
 			_redirigir(NO_ENCONTRADO)
 		vista = _vista_snapshot(snapshot, sup)
