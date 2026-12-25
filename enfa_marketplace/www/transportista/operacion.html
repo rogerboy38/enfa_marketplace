@@ -71,7 +71,10 @@
   .pg-tabla { margin-top:16px; border:1px solid var(--line); border-radius:12px; padding:12px; background:#fff; }
   .pg-tabla__head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   .pg-tabla__head h4 { margin:0; font-size:14px; } .pg-tabla__head .op-muted { flex:1; margin:0; }
-  .pg-fila { display:grid; gap:8px; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); align-items:end; padding:10px 0; border-top:1px solid #f1f5f9; }
+  .pg-fila { display:grid; gap:8px; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); align-items:end; padding:10px 0; border-top:1px solid #f1f5f9; min-width:0; }
+  .pg-fila > * { min-width:0; }
+  .pg-fila__img { flex-wrap:wrap; min-width:0; }
+  .pg-fila__img input[type=file], .pg-imagen__fila input[type=file] { flex:1 1 100%; max-width:100%; min-width:0; width:100%; font-size:12px; }
   .pg-aviso { color:var(--warn); }
   .pg-plan { margin-top:14px; } .pg-plan h4 { font-size:13px; margin:0 0 6px; }
   .pg-funciones { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; margin:0; }
@@ -569,9 +572,18 @@ document.querySelectorAll("[data-avanzar]").forEach((btn) => {
   root.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.quitar) { const k = b.dataset.quitar; eliminar(B[k], () => { B[k] = ""; pinta(); }); }
-    if (b.dataset.quitarFila) { const t = b.dataset.quitarFila, i = +b.dataset.i, c = b.dataset.c; eliminar(B[t][i][c], () => { B[t][i][c] = ""; pinta(); }); }
+    if (b.dataset.quitarFila) {
+      // a gallery photo is its row (the image is required): quitting it removes the row, as the server does
+      const t = b.dataset.quitarFila, i = +b.dataset.i, c = b.dataset.c;
+      eliminar(B[t][i][c], () => { if (t === "galeria") B[t].splice(i, 1); else B[t][i][c] = ""; pinta(); });
+    }
     if (b.dataset.addFila) { const t = b.dataset.addFila; B[t] = B[t] || []; B[t].push(Object.fromEntries(TABLAS[t].campos.map(([c, , tipo]) => [c, tipo === "check" ? 0 : ""]))); pinta(); }
-    if (b.dataset.delFila) { B[b.dataset.delFila].splice(+b.dataset.i, 1); pinta(); }
+    if (b.dataset.delFila) {
+      // ✕ frees the slot like "Quitar": the row's upload is deleted (or kept while the live version shows it)
+      const t = b.dataset.delFila, i = +b.dataset.i, f = B[t][i] || {};
+      const url = t === "galeria" ? f.imagen : (t === "clientes" ? f.logo : "");
+      eliminar(url, () => { B[t].splice(i, 1); pinta(); });
+    }
   });
 
   const msg = (t) => { document.getElementById("pg-msg").textContent = t; };
@@ -579,13 +591,13 @@ document.querySelectorAll("[data-avanzar]").forEach((btn) => {
   const archivos = (n, max) => { const el = document.getElementById("pg-archivos"); if (el && n != null) el.textContent = `${n} de ${max || PG.max_archivos} archivos`; };
 
   function eliminar(url, hecho) {
-    // the carrier frees a slot: the page's own file is deleted on the server; a URL that is not one of its files
-    // (nothing uploaded, or already deleted) is simply removed from the field
+    // the server removes the image from the saved draft and deletes the file only when the live version does not
+    // show it (otherwise it waits for the next approval); a real error is shown as an error, nothing is changed locally
     if (!url) { hecho(); return; }
     msg("Quitando imagen…");
     frappe.call({ method: "enfa_marketplace.api.landing.eliminar_imagen", type: "POST", args: { slug: PG.slug, file_url: url } })
-      .then(({ message: r }) => { archivos(r.archivos, r.maximo); })
-      .always(() => { msg(""); hecho(); caja("", "Imagen quitada. Recuerda guardar el borrador."); });
+      .then(({ message: r }) => { msg(""); archivos(r.archivos, r.maximo); hecho(); caja(r.eliminado ? "ok" : "", esc(r.mensaje) + " Recuerda guardar el borrador."); })
+      .fail((err) => { msg(""); caja("bad", esc(errorDe(err))); });
   }
   const errorDe = (err) => {
     try {
@@ -605,13 +617,11 @@ document.querySelectorAll("[data-avanzar]").forEach((btn) => {
       .then(async (r) => { const j = await r.json(); if (!r.ok) throw j; return j.message; })
       .then((r) => {
         msg(""); archivos(r.archivos, r.maximo);
-        caja("", `Imagen subida (${r.archivos} de ${r.maximo} archivos de la página). Recuerda guardar el borrador.`);
+        // replacing an image: the previous upload is freed by the server when the draft is saved, or after the next
+        // approval if the published version still shows it (never deleted while live)
+        const nota = anterior && anterior !== r.file_url ? " La imagen anterior se libera al guardar el borrador, o al aprobar si la versión publicada la usa." : "";
+        caja("", `Imagen subida (${r.archivos} de ${r.maximo} archivos de la página). Recuerda guardar el borrador.${nota}`);
         hecho(r.file_url);
-        // replacing an image frees the slot of the previous upload
-        if (anterior && anterior !== r.file_url && anterior.startsWith("/files/")) {
-          frappe.call({ method: "enfa_marketplace.api.landing.eliminar_imagen", type: "POST", args: { slug: PG.slug, file_url: anterior } })
-            .then(({ message: q }) => { archivos(q.archivos, q.maximo); });
-        }
       })
       .catch((err) => { msg(""); caja("bad", esc(errorDe(err))); });
   }

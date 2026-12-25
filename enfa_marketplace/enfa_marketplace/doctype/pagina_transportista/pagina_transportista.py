@@ -48,6 +48,13 @@ ENTERO = re.compile(r"^-?\d+$")
 IMAGEN_PUBLICA_PREFIJO = "/files/"  # spec 11.4: only public uploads; never external URLs or /private/files
 
 
+class DatosInvalidos(frappe.ValidationError):
+	"""A value the carrier (or the visitor, for the P3 form) can fix: HTTP 400 in Spanish. frappe.ValidationError alone
+	answers 417; the editor, the Desk and the public form all read the message from _server_messages."""
+
+	http_status_code = 400
+
+
 def imagen_publica(url):
 	"""The URL when it is a public upload (/files/...), else "" : external http(s) URLs, /private/files, path tricks and
 	control characters are refused. Used by the landing at render time (P2) and by the controller at save time (P4)."""
@@ -83,7 +90,7 @@ class PaginaTransportista(Document):
 		page with a state (patches, staff, tests) stays allowed: a carrier never inserts one directly (the portal
 		endpoints create it as Borrador)."""
 		if self.estado not in ESTADOS:
-			frappe.throw(_("Estado de página no válido."), frappe.ValidationError)
+			frappe.throw(_("Estado de página no válido."), DatosInvalidos)
 		antes = self.get_doc_before_save()
 		if antes is None or self.flags.transicion_permitida:
 			return
@@ -96,7 +103,7 @@ class PaginaTransportista(Document):
 				_("El estado y la publicación de la página solo cambian con los botones del portal y del Desk ({0}).").format(
 					", ".join(cambios)
 				),
-				frappe.ValidationError,
+				DatosInvalidos,
 			)
 
 	def _validar_colores(self):
@@ -110,7 +117,7 @@ class PaginaTransportista(Document):
 				}
 			)
 		except ValueError as e:
-			frappe.throw(str(e), frappe.ValidationError)
+			frappe.throw(str(e), DatosInvalidos)
 
 	def _validar_longitudes(self):
 		# length-only rejection: the text is never stripped nor mutated
@@ -121,7 +128,7 @@ class PaginaTransportista(Document):
 		):
 			if len(self.get(campo) or "") > maximo:
 				frappe.throw(
-					_("{0} supera el máximo de {1} caracteres.").format(etiqueta, maximo), frappe.ValidationError
+					_("{0} supera el máximo de {1} caracteres.").format(etiqueta, maximo), DatosInvalidos
 				)
 		# F3 (spec 3.1): the rows too, server side, in Spanish
 		etiquetas = {
@@ -137,7 +144,7 @@ class PaginaTransportista(Document):
 						_("{0}, fila {1}: {2} supera el máximo de {3} caracteres.").format(
 							etiquetas[tabla], fila.idx or "?", campo, maximo
 						),
-						frappe.ValidationError,
+						DatosInvalidos,
 					)
 
 	def _validar_experiencia(self):
@@ -147,7 +154,7 @@ class PaginaTransportista(Document):
 			return
 		texto = str(self.anos_experiencia).strip()
 		if not ENTERO.match(texto) or not 0 <= cint(texto) <= 99:
-			frappe.throw(_("Los años de experiencia deben ser un número entero entre 0 y 99."), frappe.ValidationError)
+			frappe.throw(_("Los años de experiencia deben ser un número entero entre 0 y 99."), DatosInvalidos)
 		self.anos_experiencia = cint(texto)
 
 	def _validar_imagenes(self):
@@ -162,7 +169,7 @@ class PaginaTransportista(Document):
 					_(
 						"Las imágenes deben subirse desde el editor (archivos públicos en /files/); no se aceptan URLs externas ni archivos privados."
 					),
-					frappe.ValidationError,
+					DatosInvalidos,
 				)
 
 	def _validar_limites(self):
@@ -182,12 +189,12 @@ class PaginaTransportista(Document):
 					_(
 						"{0}: el plan {1} permite como máximo {2} elementos; las filas que ya tenías se conservan, pero no se pueden añadir más."
 					).format(etiquetas[tabla], plan, limites[tabla]),
-					frappe.ValidationError,
+					DatosInvalidos,
 				)
 		preguntas = self.get("preguntas") or []
 		if preguntas and not limites["faq"] and self._filas_nuevas(preguntas, antes, "preguntas"):
 			frappe.throw(
-				_("Las preguntas frecuentes no están incluidas en el plan {0}.").format(plan), frappe.ValidationError
+				_("Las preguntas frecuentes no están incluidas en el plan {0}.").format(plan), DatosInvalidos
 			)
 
 	@staticmethod

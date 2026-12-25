@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.utils import set_request
+from PIL import Image
 
 from enfa_marketplace.api import landing as api_landing
 from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista import pagina_transportista as controlador
@@ -31,6 +32,25 @@ PNG_1X1 = base64.b64decode(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 )
 JPG_ROTO = b"\xff\xd8\xff\xe0" + b"\x00" * 60  # a JPEG signature followed by garbage
+
+
+def png_de(color):
+	"""A small real PNG with its own bytes (Frappe reuses the URL of an identical upload by content hash)."""
+	buf = io.BytesIO()
+	Image.new("RGB", (2, 2), color).save(buf, format="PNG")
+	return buf.getvalue()
+
+
+def jpg_de(lado=96):
+	"""A real JPEG big enough to be cut in half for the truncation check."""
+	imagen = Image.new("RGB", (lado, lado))
+	pixeles = imagen.load()
+	for x in range(lado):
+		for y in range(lado):
+			pixeles[x, y] = (x * 255 // lado, y * 255 // lado, 128)
+	buf = io.BytesIO()
+	imagen.save(buf, format="JPEG", quality=90)
+	return buf.getvalue()
 
 
 class BaseEditor(BaseLanding):
@@ -411,7 +431,7 @@ class TestEditorBorrador(BaseEditor):
 		otro = frappe.get_doc({"doctype": "File", "file_name": "ajeno-zz.txt", "is_private": 0, "content": b"archivo ajeno zz"}).insert(ignore_permissions=True)
 		self.assert400(self.como, DUENO, "eliminar_imagen", SLUG, otro.file_url, texto="no pertenece a tu página")
 		r3 = self.como(DUENO, "eliminar_imagen", SLUG, r["file_url"])
-		self.assertEqual((r3["ok"], r3["archivos"]), (True, 0))
+		self.assertEqual((r3["ok"], r3["eliminado"], r3["diferido"], r3["archivos"]), (True, True, False, 0))  # not live: deleted now
 		self.assertFalse(frappe.db.exists("File", {"file_url": r["file_url"]}))
 		self.assertTrue(frappe.db.exists("File", otro.name))
 		self.assertFalse(self.pagina_doc().logo)  # the draft no longer points at the deleted file
@@ -427,6 +447,101 @@ class TestEditorBorrador(BaseEditor):
 		self.assertEqual(self.pagina_doc().titulo_hero, "Primera vez ZZ")
 		# the public page is still not published
 		self.assertEqual(self.pagina(f"/transportista/{SLUG}/landing").status_code, 302)
+
+
+	def test_fail1_archivos_en_vivo_nunca_se_borran(self):
+		self.plan("Pro")
+		self.publicar()
+		u_logo = self.subir(png_de((10, 20, 30)), campo="logo")["file_url"]
+		u_hero = self.subir(png_de((40, 50, 60)), campo="imagen_hero")["file_url"]
+		u_foto = self.subir(png_de((70, 80, 90)), campo="galeria")["file_url"]
+		self.assertEqual(len({u_logo, u_hero, u_foto}), 3)
+		self.borrador(logo=u_logo, imagen_hero=u_hero, galeria=[{"imagen": u_foto, "descripcion": "Foto viva ZZ"}])
+		self.enviar()
+		self.aprobar()
+		html = self.html(f"/transportista/{SLUG}/landing")
+		for u in (u_logo, u_hero, u_foto):
+			self.assertIn(u, html)
+		self.assertEqual(api_landing.contar_archivos(self.t1), 3)
+		# remove the logo and the photo, replace the hero: the live version keeps every file until the next approval
+		r = self.como(DUENO, "eliminar_imagen", SLUG, u_logo)
+		self.assertEqual((r["ok"], r["eliminado"], r["diferido"]), (True, False, True))
+		self.assertIn("sigue en la versión publicada", r["mensaje"])
+		r = self.como(DUENO, "eliminar_imagen", SLUG, u_foto)
+		self.assertEqual((r["eliminado"], r["diferido"]), (False, True))
+		u_hero2 = self.subir(png_de((1, 2, 3)), campo="imagen_hero")["file_url"]
+		self.borrador(imagen_hero=u_hero2)  # replacing: the old hero leaves the draft but stays live
+		doc = self.pagina_doc()
+		self.assertEqual((bool(doc.logo), doc.imagen_hero, len(doc.galeria)), (False, u_hero2, 0))
+		for u in (u_logo, u_hero, u_foto, u_hero2):
+			self.assertTrue(frappe.db.exists("File", {"file_url": u, "attached_to_name": self.t1}), u)
+		self.assertEqual(api_landing.contar_archivos(self.t1), 4)
+		html = self.html(f"/transportista/{SLUG}/landing")  # the public page still serves the old files
+		for u in (u_logo, u_hero, u_foto):
+			self.assertIn(u, html)
+		self.assertNotIn(u_hero2, html)
+		# approval: the new version serves the new hero, the three old files are deleted, the new one stays
+		self.enviar()
+		self.aprobar()
+		html = self.html(f"/transportista/{SLUG}/landing")
+		self.assertIn(u_hero2, html)
+		for u in (u_logo, u_hero, u_foto):
+			self.assertNotIn(u, html)
+			self.assertFalse(frappe.db.exists("File", {"file_url": u}), u)
+		self.assertTrue(frappe.db.exists("File", {"file_url": u_hero2, "attached_to_name": self.t1}))
+		self.assertEqual(api_landing.contar_archivos(self.t1), 1)
+
+	def test_fail2_quitar_fila_de_galeria_guardada(self):
+		self.plan("Pro")
+		self.publicar()  # the live snapshot has no gallery: the photo is not live
+		u = self.subir(png_de((5, 6, 7)), campo="galeria")["file_url"]
+		self.borrador(galeria=[{"imagen": u, "descripcion": "Guardada ZZ"}, {"imagen": "/files/otra-zz.jpg", "descripcion": "Otra"}])
+		self.assertEqual(len(self.pagina_doc().galeria), 2)
+		r = self.como(DUENO, "eliminar_imagen", SLUG, u)  # no 417: the whole row goes first, the file last
+		self.assertEqual((r["ok"], r["eliminado"], r["diferido"], r["archivos"]), (True, True, False, 0))
+		self.assertEqual([f.descripcion for f in self.pagina_doc().galeria], ["Otra"])
+		self.assertFalse(frappe.db.exists("File", {"file_url": u}))
+		# an empty gallery row is a 400 in Spanish, not Frappe's 417 mandatory error
+		self.assert400(self.borrador, texto="sube una imagen o quita la fila", galeria=[{"imagen": "", "descripcion": "sin imagen"}])
+		self.assert400(self.borrador, texto="sube una imagen o quita la fila", galeria=[{"descripcion": "sin clave imagen"}])
+		# the editor reports real errors (never "quitada" on failure) and ✕ frees the slot through the same call
+		fuente = open(frappe.get_app_path("enfa_marketplace", "www", "transportista", "operacion.html"), encoding="utf-8").read()
+		eliminar = fuente[fuente.index("function eliminar(url, hecho)") : fuente.index("function estadoUI(r)")]
+		self.assertIn('.fail((err) => { msg(""); caja("bad", esc(errorDe(err))); });', eliminar)
+		self.assertNotIn(".always(", eliminar)
+		self.assertIn("if (b.dataset.delFila) {", fuente)
+		self.assertIn("eliminar(url, () => { B[t].splice(i, 1); pinta(); });", fuente)
+		self.assertIn(".pg-fila__img input[type=file], .pg-imagen__fila input[type=file] { flex:1 1 100%; max-width:100%;", fuente)
+
+	def test_fail3_nombre_de_fila_no_texto(self):
+		self.publicar()
+		for nombre in (["a", "b"], {"name": "x"}, 5):
+			self.assert400(self.borrador, texto="identificador de la fila", galeria=[{"name": nombre, "imagen": "/files/a.jpg", "descripcion": ""}])
+		self.borrador(galeria=[{"name": "fila-que-no-existe", "imagen": "/files/a.jpg", "descripcion": "nueva"}])  # unknown text name: a new row
+		self.assertEqual(len(self.pagina_doc().galeria), 1)
+
+	def test_recomendaciones_version_abierta_jpg_truncado_y_400(self):
+		self.publicar()
+		self.borrador(titulo_hero="V1 ZZ")
+		self.enviar()
+		abierto = self.pagina_doc().enviado_en  # what the reviewer's form shows
+		self.borrador(titulo_hero="V2 ZZ")  # the carrier edits and re-sends while that tab is open
+		self.enviar()
+		self.assert400(self.como, "Administrator", "aprobar", self.t1, abierto, texto="versión que abriste")
+		actual = self.pagina_doc().enviado_en
+		self.assertEqual(self.como("Administrator", "aprobar", self.t1, str(actual))["estado"], "Publicada")
+		self.assertIn("V2 ZZ", self.html(f"/transportista/{SLUG}/landing"))
+		# truncated JPEG: verify passes the header, the full decode refuses the cut file
+		completo = jpg_de()
+		self.assertTrue(api_landing.imagen_decodificable(completo))
+		cortado = completo[: len(completo) * 6 // 10]
+		self.assertFalse(api_landing.imagen_decodificable(cortado))
+		self.assert400(self.subir, cortado, nombre="foto.jpg", texto="dañada o incompleta")
+		self.assertTrue(self.subir(completo, nombre="foto.jpg")["ok"])
+		# validation paths answer 400 (DatosInvalidos), never 417
+		self.assert400(self.borrador, texto="número entero", anos_experiencia="abc")
+		self.assert400(self.borrador, texto="supera el máximo", quienes_somos="q" * 1501)
+		self.assert400(self.borrador, texto="supera el máximo", testimonios=[{"autor": "A", "empresa": "", "texto": "x" * 5000, "consentimiento": 1}])
 
 
 class TestEditorEnElPortal(BaseEditor):

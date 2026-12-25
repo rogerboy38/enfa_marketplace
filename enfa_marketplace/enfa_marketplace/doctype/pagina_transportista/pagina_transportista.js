@@ -34,7 +34,8 @@ frappe.ui.form.on("Pagina Transportista", {
 			() =>
 				frappe.confirm(
 					__("¿Publicar la versión enviada a revisión? La página pública se reemplaza por esta versión."),
-					() => llamar("enfa_marketplace.api.landing.aprobar", { name: frm.doc.name })
+					// the version the reviewer opened travels with the call: a re-send in between is refused by the server
+					() => llamar("enfa_marketplace.api.landing.aprobar", { name: frm.doc.name, enviado_en: frm.doc.enviado_en })
 				),
 			__("Revisión")
 		);
