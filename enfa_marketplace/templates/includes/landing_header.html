@@ -1,0 +1,26 @@
+{% from "templates/includes/landing_icons.html" import icono %}
+{#- Section 1 (spec 5.1): logo, carrier name, platform menu (Landing Plataforma.menu for Transportista/Ambas) and the
+    "Cotizar" button. The menu toggle is wired by public/js/landing.js; without JS the list is always visible. -#}
+<header class="lp lp-header" id="top">
+	<div class="lp-container lp-header__bar">
+		<a class="lp-header__brand" href="#inicio">
+			{% if vista.logo %}
+				<img class="lp-header__logo" src="{{ vista.logo | e }}" alt="" width="40" height="40">
+			{% else %}
+				<span class="lp-header__inicial" aria-hidden="true">{{ (nombre or "T")[0] | e }}</span>
+			{% endif %}
+			<span class="lp-header__nombre">{{ nombre | e }}</span>
+		</a>
+		<button class="lp-header__toggle" type="button" aria-expanded="false" aria-controls="lp-nav" aria-label="{{ _('Abrir menú') }}">
+			{{ icono("menu", "lp-ico lp-ico--menu") }}{{ icono("cerrar", "lp-ico lp-ico--cerrar") }}
+		</button>
+		<nav class="lp-header__nav" id="lp-nav" aria-label="{{ _('Secciones') }}">
+			<ul class="lp-header__lista">
+				{% for m in menu %}
+					<li><a class="lp-header__link" href="{{ m.destino | e }}"{% if m.externo %} target="_blank" rel="noopener"{% endif %}>{{ m.etiqueta | e }}</a></li>
+				{% endfor %}
+				<li><a class="lp-btn lp-btn--secondary lp-header__cta" href="{{ cotizar_url | e }}">{{ _("Cotizar") }}</a></li>
+			</ul>
+		</nav>
+	</div>
+</header>

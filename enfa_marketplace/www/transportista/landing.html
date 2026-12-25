@@ -1,0 +1,49 @@
+{% extends "templates/web.html" %}
+{#- Landing P2 (spec 5.1): the carrier's public page. Blocks overridden (defined in templates/base.html, inherited
+    through templates/web.html): title, meta_block, head_include, style, navbar, content, footer, script.
+    Frappe's Jinja environment does not autoescape: every user field below and in the partials goes through | e. -#}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{% block meta_block %}{{ super() }}
+	<link rel="canonical" href="{{ canonical_landing | e }}">
+{% endblock %}
+
+{% block head_include %}{{ super() }}
+	<link rel="stylesheet" href="/assets/enfa_marketplace/css/landing.css">
+	{% if json_ld %}<script type="application/ld+json">{{ json_ld }}</script>{% endif %}
+{% endblock %}
+
+{% block style %}{{ super() }}
+	<style>.lp{--c1:{{ c.primario | e }};--c2:{{ c.secundario | e }};--bg:{{ c.fondo | e }};--ink:{{ c.texto | e }};--on-c1:{{ c.on_primario | e }};--on-c2:{{ c.on_secundario | e }}}</style>
+{% endblock %}
+
+{% block navbar %}
+<div class="lp lp-top">
+	{% if vista_previa %}<div class="lp-preview" role="status">{{ _("Vista previa: no publicada") }}</div>{% endif %}
+	{% include "templates/includes/landing_header.html" %}
+</div>
+{% endblock %}
+
+{% block content %}
+<main class="lp lp-main" id="lp-main" data-version="{{ version }}">
+	{% include "templates/includes/landing_hero.html" %}
+	{% include "templates/includes/landing_contacto.html" %}
+	{% include "templates/includes/landing_quienes_somos.html" %}
+	{% if secciones.como_funciona %}{% include "templates/includes/landing_como_funciona.html" %}{% endif %}
+	{% if secciones.unidades %}{% include "templates/includes/landing_unidades.html" %}{% endif %}
+	{% if secciones.cobertura %}{% include "templates/includes/landing_cobertura.html" %}{% endif %}
+	{% if secciones.galeria %}{% include "templates/includes/landing_galeria.html" %}{% endif %}
+	{% if secciones.clientes %}{% include "templates/includes/landing_clientes.html" %}{% endif %}
+	{% if secciones.preguntas %}{% include "templates/includes/landing_preguntas.html" %}{% endif %}
+</main>
+{% endblock %}
+
+{% block footer %}
+	{% include "templates/includes/landing_footer.html" %}
+	{% if whatsapp_url %}{% include "templates/includes/landing_whatsapp.html" %}{% endif %}
+{% endblock %}
+
+{% block script %}{{ super() }}
+	<script src="/assets/enfa_marketplace/js/landing.js" defer></script>
+{% endblock %}
