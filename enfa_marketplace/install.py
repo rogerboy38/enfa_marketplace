@@ -57,6 +57,11 @@ def after_install():
 	# transportista_admin creates User.custom_transportista at permlevel 0 and patches never run on a fresh install:
 	# restrict the field (permlevel 1) and audit it here too, in the same order as a migrate would
 	usuario_transportista_permlevel.execute()
+	from enfa_marketplace.patches.v1_4 import contacto_permiso_rol_all
+
+	# stock Frappe lets the role All create and edit Contacts (if_owner), which forges WhatsApp identities by phone:
+	# retire create/write here too (patches never run on a fresh install); read if_owner stays
+	contacto_permiso_rol_all.execute()
 	costos_baseline_cotizacion.execute()
 	perfiles_costos_unidades.execute()
 	ruta_cache_dias.execute()

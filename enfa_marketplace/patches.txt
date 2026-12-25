@@ -40,3 +40,4 @@ enfa_marketplace.patches.v1_2.bloqueo_numeros
 enfa_marketplace.patches.v1_2.politica_intentos
 enfa_marketplace.patches.v1_3.pagina_transportista_inicial
 enfa_marketplace.patches.v1_4.usuario_transportista_permlevel
+enfa_marketplace.patches.v1_4.contacto_permiso_rol_all
