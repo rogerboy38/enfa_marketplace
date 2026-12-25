@@ -7,7 +7,11 @@ Migrate order (instructions-26122402): post_model_sync patches run BEFORE sync_f
 Supplier verification Custom Fields shipped in fixtures/custom_field.json do not exist yet. The patch creates the
 missing ones itself with the same definitions (create_custom_fields, update=False, like v1_2.promocion_referidos and
 v1_2.transportista_admin) before the backfill UPDATE; the fixtures sync then imports the same records. The UPDATE
-stays guarded by has_column: if the column were still missing it is logged and skipped, never aborted."""
+stays guarded by has_column: if the column were still missing it is logged and skipped, never aborted.
+
+Fresh install (F1, instructions-26122503): patches are marked completed without running on a fresh install, so
+install.after_install runs execute() too, before sync_fixtures; every step is idempotent and the carrier step returns
+when the Supplier public fields (fixtures) are not there yet."""
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
@@ -91,6 +95,10 @@ def execute():
 def _paginas():
 	from enfa_marketplace.landing.colores import resolver
 
+	# a fresh install runs execute() from install.after_install before sync_fixtures: without the Supplier public
+	# fields no carrier can be published, there is nothing to seed, and the query itself would fail on the column
+	if not frappe.db.has_column("Supplier", "custom_public_enabled"):
+		return
 	rows = frappe.get_all(
 		"Supplier",
 		filters={"custom_public_enabled": 1},
