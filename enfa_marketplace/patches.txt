@@ -39,3 +39,4 @@ enfa_marketplace.patches.v1_2.canales_whatsapp
 enfa_marketplace.patches.v1_2.bloqueo_numeros
 enfa_marketplace.patches.v1_2.politica_intentos
 enfa_marketplace.patches.v1_3.pagina_transportista_inicial
+enfa_marketplace.patches.v1_4.usuario_transportista_permlevel

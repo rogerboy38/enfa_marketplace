@@ -52,6 +52,11 @@ def after_install():
 	mensajes_estado_operativo.execute()
 	consulta_estado_entregados.execute()
 	transportista_admin.execute()
+	from enfa_marketplace.patches.v1_4 import usuario_transportista_permlevel
+
+	# transportista_admin creates User.custom_transportista at permlevel 0 and patches never run on a fresh install:
+	# restrict the field (permlevel 1) and audit it here too, in the same order as a migrate would
+	usuario_transportista_permlevel.execute()
 	costos_baseline_cotizacion.execute()
 	perfiles_costos_unidades.execute()
 	ruta_cache_dias.execute()
