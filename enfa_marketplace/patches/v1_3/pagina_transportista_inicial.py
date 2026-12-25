@@ -25,10 +25,12 @@ MENU = [
 	("Soy cliente", "Ruta", "/login?redirect-to=/mis-viajes", "Ambas", 4, 1),
 	("Soy transportista", "Ancla", "#contacto", "Ambas", 5, 1),
 ]
+# (titulo, texto, icono). Paso Landing.icono is a Select: when a row carries no value Frappe writes the first option,
+# "documento", for every step (model.create_new.get_default_value), so the icon is seeded per step (instructions-26122509)
 PASOS = [
-	("Publica tu carga", "Cotiza tu flete en línea y publica tu carga en minutos."),
-	("Recibe cotizaciones", "Transportistas verificados te envían sus tarifas."),
-	("Elige y da seguimiento", "Compara, elige y sigue tu viaje hasta la entrega."),
+	("Publica tu carga", "Cotiza tu flete en línea y publica tu carga en minutos.", "documento"),
+	("Recibe cotizaciones", "Transportistas verificados te envían sus tarifas.", "camion"),
+	("Elige y da seguimiento", "Compara, elige y sigue tu viaje hasta la entrega.", "reloj"),
 ]
 
 # the 8 Supplier verification fields, identical to their records in fixtures/custom_field.json
@@ -203,7 +205,7 @@ def _landing_plataforma():
 			{"etiqueta": etiqueta, "tipo": tipo, "destino": destino, "visible_en": visible, "orden": orden, "activo": activo},
 		)
 	doc.set("pasos", [])
-	for titulo, texto in PASOS:
-		doc.append("pasos", {"titulo": titulo, "texto": texto})
+	for titulo, texto, icono in PASOS:
+		doc.append("pasos", {"titulo": titulo, "texto": texto, "icono": icono})
 	doc.save(ignore_permissions=True)
 	frappe.db.commit()

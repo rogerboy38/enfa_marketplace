@@ -7,7 +7,8 @@ hook line.
 
 Review round (instructions-26122503): phone length and validity per country, first-touch utm_source, the Comment for
 a known e-mail with another WhatsApp and the visible 400 for a missing render time (the F1 fresh-install seed is
-tested in test_install_seed).
+tested in test_install_seed). Final review (instructions-26122509): a render time with a timezone is a 400, not a
+500, and the first-touch rule covers the four UTM fields and the raw JSON key by key.
 
 Every test rolls back to the BaseV5 savepoint. Outbound HTTP (Kapso) and the MX lookup are patched; the staff alert
 callback is captured from frappe.db.after_commit and run by hand (a test transaction never commits). Runs on a site
@@ -16,7 +17,7 @@ with allow_tests (enfa-fresh), never on enfa-test."""
 import json
 import os
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qsl, urlsplit
 
@@ -283,6 +284,13 @@ class TestRegistrarContacto(BaseFormulario):
 			({"t0": ""}, "Recarga la página"),
 			({"t0": "no-es-fecha"}, "Recarga la página"),
 			({"t0": None}, "Recarga la página"),
+			({"t0": "0001-01-01"}, "Recarga la página"),
+			# a render time carrying a timezone (Z or an offset) answered 500: naive now_datetime() minus an aware
+			# value, outside _t0's try (Comet's final review, instructions-26122509); it is refused like a missing one
+			({"t0": "2026-01-01T00:00:00Z"}, "Recarga la página"),
+			({"t0": "2026-01-01 00:00:00+00:00"}, "Recarga la página"),
+			({"t0": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}, "Recarga la página"),
+			({"t0": (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()}, "Recarga la página"),
 		)
 		for cambios, texto in casos:
 			status, r = self.enviar(**cambios)
@@ -490,8 +498,8 @@ class TestRegistrarContacto(BaseFormulario):
 
 	def test_visita_repetida_conserva_utm_source(self):
 		"""Comet (instructions-26122503): first-touch attribution. utm_source is written only while the Lead has none;
-		a later visit without UTMs, or with another known source, never replaces it; the raw values of each visit
-		still go to custom_utm_original."""
+		a later visit without UTMs, or with another known source, never replaces it; custom_utm_original keeps the raw
+		value of the first visit that carried each key (instructions-26122509; the four-field rule is the next test)."""
 		for nombre in ("zz-google", "zz-otra"):
 			frappe.get_doc({"doctype": "UTM Source", "name": nombre}).insert(ignore_permissions=True)
 		status, r = self.enviar(utm_source="zz-google", utm_medium="cpc-zz")
@@ -505,8 +513,10 @@ class TestRegistrarContacto(BaseFormulario):
 		                 ("zz-google", "11-30", {"utm_source": "zz-google", "utm_medium": "cpc-zz"}))
 		status, r = self.enviar(utm_source="zz-otra", utm_content="b2")  # another known source later
 		lead.reload()
-		self.assertEqual((lead.utm_source, lead.utm_content), ("zz-google", "b2"))
-		self.assertEqual(json.loads(lead.custom_utm_original), {"utm_source": "zz-otra", "utm_content": "b2"})
+		self.assertEqual((lead.utm_source, lead.utm_content), ("zz-google", "b2"))  # content was empty: first touch
+		# the raw JSON follows the same rule key by key: the first source stays, the new content key is added
+		self.assertEqual(json.loads(lead.custom_utm_original),
+		                 {"utm_source": "zz-google", "utm_medium": "cpc-zz", "utm_content": "b2"})
 		# a Lead that still has no source takes the default on its next visit
 		previo = public.registrar_lead("KOR-ZZ21", None, "Sin fuente ZZ", "+525512340021", None)
 		self.assertFalse(frappe.db.get_value("Lead", previo, "utm_source"))
@@ -516,6 +526,45 @@ class TestRegistrarContacto(BaseFormulario):
 		frappe.db.set_value("Lead", previo, "utm_source", "zz-otra")
 		self.enviar(whatsapp="55 1234 0021")
 		self.assertEqual(frappe.db.get_value("Lead", previo, ["utm_source", "custom_folio_cotizacion"]), ("zz-otra", "KOR-ZZ21"))
+
+	def test_visita_repetida_conserva_las_cuatro_utm(self):
+		"""Comet's final review (instructions-26122509): first touch for all four UTM fields, not only the source. A
+		Lead that already has utm_medium / utm_campaign / utm_content keeps them on a later visit with other values;
+		a field still empty is filled by the first visit that brings it; custom_utm_original keeps, key by key, the raw
+		value of the first visit that carried the key; the other extras (cargas) keep taking the latest value."""
+		for doctype, nombres in (("UTM Source", ("zz-google", "zz-otra")), ("UTM Medium", ("zz-cpc", "zz-display")),
+		                         ("UTM Campaign", ("zz-verano", "zz-invierno"))):
+			for nombre in nombres:
+				frappe.get_doc({"doctype": doctype, "name": nombre}).insert(ignore_permissions=True)
+		status, r = self.enviar(utm_source="zz-google", utm_medium="zz-cpc", utm_content="banner-a", cargas="1")
+		self.assertEqual((status, r["ok"]), (200, True))
+		lead = frappe.get_doc("Lead", {"mobile_no": TEL_FORM})
+		self.assertEqual((lead.utm_source, lead.utm_medium, lead.utm_campaign, lead.utm_content, lead.custom_cargas_4_semanas),
+		                 ("zz-google", "zz-cpc", None, "banner-a", "1"))
+		# second visit: other values for the fields already set, a campaign and a referral code for the empty ones
+		status, r = self.enviar(utm_source="zz-otra", utm_medium="zz-display", utm_campaign="zz-invierno",
+		                        utm_content="banner-b", ref="REF-5215511110001", cargas="11-30")
+		self.assertEqual((status, r["ok"]), (200, True))
+		lead.reload()
+		self.assertEqual((lead.utm_source, lead.utm_medium, lead.utm_campaign, lead.utm_content, lead.custom_cargas_4_semanas),
+		                 ("zz-google", "zz-cpc", "zz-invierno", "banner-a", "11-30"))
+		self.assertEqual(json.loads(lead.custom_utm_original),
+		                 {"utm_source": "zz-google", "utm_medium": "zz-cpc", "utm_content": "banner-a",
+		                  "utm_campaign": "zz-invierno", "ref": "REF-5215511110001"})
+		# a third visit without UTMs changes nothing in the attribution, and there is still one Lead
+		self.enviar(cargas="2-10")
+		lead.reload()
+		self.assertEqual((lead.utm_source, lead.utm_medium, lead.utm_campaign, lead.utm_content, lead.custom_cargas_4_semanas),
+		                 ("zz-google", "zz-cpc", "zz-invierno", "banner-a", "2-10"))
+		self.assertEqual(json.loads(lead.custom_utm_original),
+		                 {"utm_source": "zz-google", "utm_medium": "zz-cpc", "utm_content": "banner-a",
+		                  "utm_campaign": "zz-invierno", "ref": "REF-5215511110001"})
+		self.assertEqual(frappe.db.count("Lead", {"mobile_no": TEL_FORM}), 1)
+		# the merge helper itself: stored keys win, new keys are added, nothing to change answers None
+		self.assertIsNone(public.fusionar_json_guardado('{"a": "1"}', '{"a": "2"}'))
+		self.assertEqual(json.loads(public.fusionar_json_guardado('{"a": "1"}', '{"a": "2", "b": "3"}')), {"a": "1", "b": "3"})
+		self.assertEqual(public.fusionar_json_guardado(None, '{"a": "1"}'), '{"a": "1"}')
+		self.assertIsNone(public.fusionar_json_guardado("no-json", '{"a": "1"}'))
 
 	def test_correo_conocido_con_otro_whatsapp_deja_nota(self):
 		"""Owner (instructions-26122503): dedup by e-mail with another WhatsApp keeps the stored numbers and appends

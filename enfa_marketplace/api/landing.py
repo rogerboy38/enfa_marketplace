@@ -11,7 +11,9 @@ alta_manual.avisar after the request's DB commit. Validation errors answer HTTP 
 notice HTTP 503: as JSON for the fetch() path and as a rendered page for the plain POST (no JS), never the 417 that
 frappe.throw would give. Review round (instructions-26122503): the phone must have its country's mobile length and be
 valid (phonenumbers), a missing render time is a visible 400 instead of a silent trap, an existing Lead keeps its
-utm_source, and a known e-mail arriving with another WhatsApp gets a Comment (public.registrar_lead).
+utm_source, and a known e-mail arriving with another WhatsApp gets a Comment (public.registrar_lead). Final review
+(instructions-26122509): a render time carrying a timezone gets the same 400 (it answered 500), and the first-touch
+rule covers the four UTM fields and, key by key, the raw JSON in custom_utm_original.
 
 snapshot_publico is the cached reader in front of landing.consultas.snapshot_publico (spec 15.4): one Redis hash per
 site, enfa_landing, one field per carrier, cleared by limpiar_cache (the Supplier.on_update hook line recorded since
@@ -44,6 +46,7 @@ NOMBRES_PAIS = {"52": "México", "1": "Estados Unidos", "502": "Guatemala", "57"
 UTM_SOURCE_DEFAULT = "Landing ENFA"  # UTM Source created by patches.v1_3.pagina_transportista_inicial
 UTM_MAX = 80  # per raw value kept in custom_utm_original (Small Text, 500 characters in all)
 UTM_CONTENT_MAX = 140
+UTM_PRIMER_TOQUE = ("utm_source", "utm_medium", "utm_campaign", "utm_content")  # written on an existing Lead only while empty
 MOTIVO_ALTA = "alta_landing"  # Solicitud Alta Manual.motivo option added by P1
 MENSAJE_ALTA = "Alta desde landing"
 SEGUNDOS_MINIMOS = 3  # a form answered faster than this since it was rendered is a bot (spec 7.2)
@@ -166,10 +169,13 @@ def _procesar(d):
 		"custom_aviso_aceptado_en": now_datetime(),
 	}
 	extras.update(_utm(d))
-	# first-touch attribution: an existing Lead keeps a non-empty utm_source (the default or another source is
-	# written only while the field is empty); the raw values of this visit still go to custom_utm_original
+	# first-touch attribution for the four UTM fields (Comet's final review, instructions-26122509): an existing Lead
+	# keeps every non-empty utm_source / utm_medium / utm_campaign / utm_content (each is written only while empty, so
+	# a later visit fills gaps but never replaces); custom_utm_original follows the same rule key by key (the raw
+	# value of the first visit that carried each key stays, keys of later visits are added)
 	lead = public.registrar_lead(
-		None, d.slug, nombre, telefono, correo, origen=ORIGEN, extras=extras, solo_si_vacio=("utm_source",)
+		None, d.slug, nombre, telefono, correo, origen=ORIGEN, extras=extras,
+		solo_si_vacio=UTM_PRIMER_TOQUE, fusionar_json=("custom_utm_original",),
 	)
 
 	if perfil == PERFIL_TRANSPORTISTA:
@@ -217,14 +223,17 @@ def _slug(valor):
 
 
 def _t0(valor):
-	"""The render time the form carries (hidden field t0), or None when it is missing or unparseable."""
+	"""The render time the form carries (hidden field t0) as the naive site-time datetime landing.html renders, or
+	None when it is missing, unparseable or carries a timezone: an aware value cannot be subtracted from the naive
+	now_datetime() in _es_trampa, which answered 500 (Comet's final review, instructions-26122509)."""
 	inicio = cstr(valor).strip()
 	if not inicio:
 		return None
 	try:
-		return get_datetime(inicio)
+		fecha = get_datetime(inicio)
 	except Exception:
 		return None
+	return None if fecha is None or fecha.tzinfo else fecha
 
 
 def _es_trampa(sitio_web, t0):
@@ -317,7 +326,9 @@ def _utm(d):
 	"""UTM rules (spec 3.3): utm_source / utm_medium / utm_campaign are Links set only when the master record already
 	exists (a guest never creates one); with no matching source the Lead gets UTM Source "Landing ENFA"; the raw
 	values (and the referral code) always stay in custom_utm_original; utm_content is plain Data. On an existing Lead
-	utm_source is written only while empty (registrar_lead solo_si_vacio): a repeat visit never erases the source."""
+	each of the four fields is written only while empty (registrar_lead solo_si_vacio: first touch) and the raw JSON
+	is merged key by key into the stored one, stored keys winning (fusionar_json): a repeat visit never erases
+	attribution, it only fills what the Lead did not have yet."""
 	crudo = {}
 	enlaces = {}
 	for campo, doctype in (("utm_source", "UTM Source"), ("utm_medium", "UTM Medium"), ("utm_campaign", "UTM Campaign")):

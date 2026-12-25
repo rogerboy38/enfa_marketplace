@@ -71,3 +71,20 @@ class TestSemillaP1(BasePublico):
 		]
 		self.assertEqual(consultas_supplier, [])
 		self.assertEqual(estado(), antes)
+
+		# the seed content itself (owner Q2 copy, instructions-26122506; icons, instructions-26122509): on a single
+		# that has no menu yet the step writes the three demo steps with their own icons, not the Select's first
+		# option ("documento") for all of them, which is what Frappe fills when a row carries no icono
+		plataforma = frappe.get_single("Landing Plataforma")
+		plataforma.set("menu", [])
+		plataforma.set("pasos", [])
+		plataforma.save(ignore_permissions=True)
+		with patch.object(frappe.db, "commit"):
+			pagina_transportista_inicial._landing_plataforma()
+		plataforma = frappe.get_single("Landing Plataforma")
+		self.assertEqual(
+			[(p.titulo, p.texto, p.icono) for p in plataforma.pasos],
+			[tuple(paso) for paso in pagina_transportista_inicial.PASOS],
+		)
+		self.assertEqual([p.icono for p in plataforma.pasos], ["documento", "camion", "reloj"])
+		self.assertEqual(len(plataforma.menu), 5)
