@@ -9,7 +9,9 @@ whether a number exists or is blocked (traps and blocked numbers get the same su
 never echoes a record id, and sends nothing to the visitor. Staff is alerted only for carrier sign-ups, through
 alta_manual.avisar after the request's DB commit. Validation errors answer HTTP 400, a missing published privacy
 notice HTTP 503: as JSON for the fetch() path and as a rendered page for the plain POST (no JS), never the 417 that
-frappe.throw would give.
+frappe.throw would give. Review round (instructions-26122503): the phone must have its country's mobile length and be
+valid (phonenumbers), a missing render time is a visible 400 instead of a silent trap, an existing Lead keeps its
+utm_source, and a known e-mail arriving with another WhatsApp gets a Comment (public.registrar_lead).
 
 snapshot_publico is the cached reader in front of landing.consultas.snapshot_publico (spec 15.4): one Redis hash per
 site, enfa_landing, one field per carrier, cleared by limpiar_cache (the Supplier.on_update hook line recorded since
@@ -21,6 +23,7 @@ import json
 from functools import partial
 
 import frappe
+import phonenumbers
 from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import cstr, get_datetime, now_datetime, validate_email_address
@@ -37,6 +40,7 @@ PERFIL_TRANSPORTISTA = "Soy transportista"
 PERFILES = (PERFIL_CLIENTE, PERFIL_TRANSPORTISTA)
 CARGAS = ("1", "2-10", "11-30", "Más de 30")
 PAISES = ("52", "1", "502", "57")  # the form's country selector: MX, US, GT, CO (spec 7.1)
+NOMBRES_PAIS = {"52": "México", "1": "Estados Unidos", "502": "Guatemala", "57": "Colombia"}  # the selector's labels
 UTM_SOURCE_DEFAULT = "Landing ENFA"  # UTM Source created by patches.v1_3.pagina_transportista_inicial
 UTM_MAX = 80  # per raw value kept in custom_utm_original (Small Text, 500 characters in all)
 UTM_CONTENT_MAX = 140
@@ -133,8 +137,13 @@ def registrar_contacto(perfil=None, pais=None, whatsapp=None, nombre=None, corre
 
 def _procesar(d):
 	perfil = _texto(d.perfil, 40)
-	if _es_trampa(d.sitio_web, d.t0):
+	t0 = _t0(d.t0)
+	if _es_trampa(d.sitio_web, t0):
 		return _exito(perfil if perfil in PERFILES else PERFIL_CLIENTE)  # same answer as a real submission
+	if t0 is None:
+		# the form always carries its render time: without a readable one the visitor is told to reload, instead of
+		# the trap's silent answer that would lose a real submission (Comet, instructions-26122503)
+		raise DatosInvalidos(_("No pudimos validar el envío. Recarga la página e inténtalo de nuevo."))
 	if perfil not in PERFILES:
 		raise DatosInvalidos(_("Selecciona tu perfil."))
 	telefono = _telefono(d.pais, d.whatsapp)
@@ -157,7 +166,11 @@ def _procesar(d):
 		"custom_aviso_aceptado_en": now_datetime(),
 	}
 	extras.update(_utm(d))
-	lead = public.registrar_lead(None, d.slug, nombre, telefono, correo, origen=ORIGEN, extras=extras)
+	# first-touch attribution: an existing Lead keeps a non-empty utm_source (the default or another source is
+	# written only while the field is empty); the raw values of this visit still go to custom_utm_original
+	lead = public.registrar_lead(
+		None, d.slug, nombre, telefono, correo, origen=ORIGEN, extras=extras, solo_si_vacio=("utm_source",)
+	)
 
 	if perfil == PERFIL_TRANSPORTISTA:
 		solicitud, creada = alta_manual.registrar(
@@ -203,23 +216,32 @@ def _slug(valor):
 	return slug if public.supplier_por_slug(slug) else None
 
 
+def _t0(valor):
+	"""The render time the form carries (hidden field t0), or None when it is missing or unparseable."""
+	inicio = cstr(valor).strip()
+	if not inicio:
+		return None
+	try:
+		return get_datetime(inicio)
+	except Exception:
+		return None
+
+
 def _es_trampa(sitio_web, t0):
-	"""Honeypot filled, or the form submitted faster than a person can read it (t0 is the render time the form
-	carries). A missing or unparseable t0 counts as a trap: the form always sends it."""
+	"""Honeypot filled, or (when the render time is known) the form submitted faster than a person can read it. A
+	missing or unreadable t0 is not a trap: _procesar answers it with a visible 400 (instructions-26122503)."""
 	if cstr(sitio_web).strip():
 		return True
-	inicio = cstr(t0).strip()
-	if not inicio:
-		return True
-	try:
-		inicio = get_datetime(inicio)
-	except Exception:
-		return True
-	return (now_datetime() - inicio).total_seconds() < SEGUNDOS_MINIMOS
+	return t0 is not None and (now_datetime() - t0).total_seconds() < SEGUNDOS_MINIMOS
 
 
 def _telefono(pais, numero):
-	"""E.164 from the country selector plus the typed number (a number typed with its own + is taken as is)."""
+	"""E.164 from the country selector plus the typed number (a number typed with its own + is taken as is), then
+	the number is checked for its country with phonenumbers (a frappe dependency; 9.0.30 here): the national part must
+	have the mobile length of the country from the library's metadata (MX 10, US 10, GT 8, CO 10 digits) and the
+	number must be valid there, so "52 55 1234 0005" (+52525512340005, 12 digits) and 8-digit Mexican numbers get a
+	400 in Spanish and what passes is a number WhatsApp can reach (Comet, instructions-26122503). A number typed with
+	the + of a country the form does not serve is refused too."""
 	pais = cstr(pais).strip().lstrip("+")
 	if pais not in PAISES:
 		raise DatosInvalidos(_("Selecciona el país de tu WhatsApp."))
@@ -229,7 +251,43 @@ def _telefono(pais, numero):
 	telefono = digitos if digitos.startswith("+") else "+" + pais + digitos.lstrip("0")
 	if not E164.match(telefono):
 		raise DatosInvalidos(_("WhatsApp no válido: escribe solo dígitos con lada, por ejemplo 55 1234 5678."))
+	try:
+		numero_e164 = phonenumbers.parse(telefono, None)
+	except phonenumbers.NumberParseException:
+		numero_e164 = None
+	codigo = str(numero_e164.country_code) if numero_e164 else ""
+	if codigo not in PAISES:
+		raise DatosInvalidos(
+			_("WhatsApp no válido: aceptamos números de México, Estados Unidos, Guatemala y Colombia.")
+		)
+	nacional = telefono[len(codigo) + 1 :]
+	longitudes = longitudes_nacionales(codigo)
+	if len(nacional) not in longitudes:
+		raise DatosInvalidos(
+			_("WhatsApp no válido: para {0} escribe {1} dígitos (recibimos {2}), por ejemplo {3}.").format(
+				NOMBRES_PAIS[codigo], " u ".join(str(n) for n in longitudes), len(nacional), ejemplo_nacional(codigo)
+			)
+		)
+	if not phonenumbers.is_valid_number(numero_e164):
+		raise DatosInvalidos(
+			_("WhatsApp no válido: revisa la lada y el número, por ejemplo {0}.").format(ejemplo_nacional(codigo))
+		)
 	return telefono
+
+
+def longitudes_nacionales(codigo):
+	"""National lengths of the mobile numbers of a country code, from phonenumbers' metadata: (10,) for 52, 1 and
+	57, (8,) for 502 with 9.0.30."""
+	region = phonenumbers.region_code_for_country_code(int(codigo))
+	metadatos = phonenumbers.PhoneMetadata.metadata_for_region(region)
+	return tuple(metadatos.mobile.possible_length or metadatos.general_desc.possible_length)
+
+
+def ejemplo_nacional(codigo):
+	"""A mobile number of the country in national format, for the messages (222 123 4567 for Mexico)."""
+	region = phonenumbers.region_code_for_country_code(int(codigo))
+	ejemplo = phonenumbers.example_number_for_type(region, phonenumbers.PhoneNumberType.MOBILE)
+	return phonenumbers.format_number(ejemplo, phonenumbers.PhoneNumberFormat.NATIONAL) if ejemplo else ""
 
 
 def _correo(valor):
@@ -258,7 +316,8 @@ def _aviso_publicado():
 def _utm(d):
 	"""UTM rules (spec 3.3): utm_source / utm_medium / utm_campaign are Links set only when the master record already
 	exists (a guest never creates one); with no matching source the Lead gets UTM Source "Landing ENFA"; the raw
-	values (and the referral code) always stay in custom_utm_original; utm_content is plain Data."""
+	values (and the referral code) always stay in custom_utm_original; utm_content is plain Data. On an existing Lead
+	utm_source is written only while empty (registrar_lead solo_si_vacio): a repeat visit never erases the source."""
 	crudo = {}
 	enlaces = {}
 	for campo, doctype in (("utm_source", "UTM Source"), ("utm_medium", "UTM Medium"), ("utm_campaign", "UTM Campaign")):

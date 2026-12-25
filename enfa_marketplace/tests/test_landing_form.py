@@ -5,11 +5,16 @@
 landing pages, enfa_marketplace.api.landing.registrar_contacto, the snapshot cache (15.4) and the Supplier.on_update
 hook line.
 
+Review round (instructions-26122503): phone length and validity per country, first-touch utm_source, the Comment for
+a known e-mail with another WhatsApp and the visible 400 for a missing render time (the F1 fresh-install seed is
+tested in test_install_seed).
+
 Every test rolls back to the BaseV5 savepoint. Outbound HTTP (Kapso) and the MX lookup are patched; the staff alert
 callback is captured from frappe.db.after_commit and run by hand (a test transaction never commits). Runs on a site
 with allow_tests (enfa-fresh), never on enfa-test."""
 
 import json
+import os
 import secrets
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
@@ -144,6 +149,21 @@ class BaseFormulario(BaseLanding):
 	def solicitudes(self, telefono=TEL_FORM):
 		return frappe.db.count("Solicitud Alta Manual", {"telefono": telefono})
 
+	def js(self):
+		"""The landing script: public/js/landing.bundle.js once P2-fix (the esbuild entry, PR #8) is in the tree,
+		public/js/landing.js before it."""
+		for nombre in ("landing.bundle.js", "landing.js"):
+			ruta = frappe.get_app_path("enfa_marketplace", "public", "js", nombre)
+			if os.path.exists(ruta):
+				return open(ruta, encoding="utf-8").read()
+		self.fail("landing js not found (landing.bundle.js / landing.js)")
+
+	def comentarios(self, lead):
+		return frappe.get_all(
+			"Comment", filters={"reference_doctype": "Lead", "reference_name": lead, "comment_type": "Comment"},
+			pluck="content", order_by="creation asc",
+		)
+
 	def avisos_en_cola(self):
 		"""Staff alerts queued for after the commit by the last call: partials of avisar_alta in frappe.db.after_commit
 		(the queue is emptied before every enviar())."""
@@ -230,9 +250,8 @@ class TestRegistrarContacto(BaseFormulario):
 		leads, solicitudes = frappe.db.count("Lead"), frappe.db.count("Solicitud Alta Manual")
 		casos = (
 			{"sitio_web": "http://spam.zz"},
-			{"t0": str(now_datetime())},
-			{"t0": ""},
-			{"t0": "no-es-fecha"},
+			{"sitio_web": "http://spam.zz", "t0": ""},  # the honeypot answers before the render time is looked at
+			{"t0": str(now_datetime())},  # faster than a person reads the form
 			{"whatsapp": "55 0000 0002"},  # blocked number
 			{"whatsapp": "+52 55 0000 0002", "pais": "1"},  # blocked, typed with its own country code
 		)
@@ -261,6 +280,9 @@ class TestRegistrarContacto(BaseFormulario):
 			({"whatsapp": "55 1234 5678 9012 3456"}, "WhatsApp no válido"),
 			({"pais": "99"}, "país"),
 			({"correo": "no-es-correo"}, "correo válido"),
+			({"t0": ""}, "Recarga la página"),
+			({"t0": "no-es-fecha"}, "Recarga la página"),
+			({"t0": None}, "Recarga la página"),
 		)
 		for cambios, texto in casos:
 			status, r = self.enviar(**cambios)
@@ -423,6 +445,119 @@ class TestRegistrarContacto(BaseFormulario):
 		status, html = self.enviar(json_=False, whatsapp="abc")
 		self.assertEqual(status, 400)
 		self.assertIn("WhatsApp no válido", html)
+		status, html = self.enviar(json_=False, t0="")
+		self.assertEqual(status, 400)
+		self.assertIn("Recarga la página", html)
+
+	def test_longitud_y_validez_del_numero_por_pais(self):
+		"""Comet (instructions-26122503): national length per country from phonenumbers' metadata (MX 10, US 10, GT 8,
+		CO 10) and number validity. 12- and 8-digit Mexican numbers, the legacy 1 after 52, short US / GT / CO numbers,
+		a right-length number that is not real and a number of a country the form does not serve are refused with a
+		Spanish 400; valid numbers of the four countries pass."""
+		self.assertEqual([api_landing.longitudes_nacionales(c) for c in api_landing.PAISES], [(10,), (10,), (8,), (10,)])
+		self.assertEqual(api_landing.ejemplo_nacional("502"), "5123 4567")
+		leads = frappe.db.count("Lead")
+		rechazados = (
+			({"whatsapp": "52 55 1234 0005"}, "para México escribe 10 dígitos (recibimos 12)"),
+			({"whatsapp": "55 1234 56"}, "para México escribe 10 dígitos (recibimos 8)"),
+			({"whatsapp": "1 55 1234 5678"}, "para México escribe 10 dígitos (recibimos 11)"),
+			({"whatsapp": "+52 1 55 1234 5678"}, "recibimos 11"),  # typed with its own +, legacy 1
+			({"whatsapp": "12 3456 7890"}, "revisa la lada"),  # 10 digits, but no Mexican area code starts with 1
+			({"pais": "1", "whatsapp": "415 555 26"}, "para Estados Unidos escribe 10 dígitos (recibimos 8)"),
+			({"pais": "1", "whatsapp": "555 123 4567"}, "revisa la lada"),  # right length, not a real number
+			({"pais": "502", "whatsapp": "512 3456"}, "para Guatemala escribe 8 dígitos (recibimos 7)"),
+			({"pais": "57", "whatsapp": "3001 2345"}, "para Colombia escribe 10 dígitos (recibimos 8)"),
+			({"whatsapp": "+34 600 000 000"}, "aceptamos números de México, Estados Unidos, Guatemala y Colombia"),
+			({"whatsapp": "+999 1234 5678"}, "aceptamos números"),  # no such country code
+		)
+		for cambios, texto in rechazados:
+			status, r = self.enviar(**cambios)
+			self.assertEqual((status, r["ok"]), (400, False), cambios)
+			self.assertIn(texto, r["mensaje"], cambios)
+		self.assertEqual(frappe.db.count("Lead"), leads)
+		aceptados = (
+			({"pais": "52", "whatsapp": "81 1234 5678"}, "+528112345678"),
+			({"pais": "1", "whatsapp": "(415) 555-2671"}, "+14155552671"),
+			({"pais": "502", "whatsapp": "5123 4567"}, "+50251234567"),
+			({"pais": "57", "whatsapp": "300 123 4567"}, "+573001234567"),
+			({"pais": "52", "whatsapp": "+1 212 555 1234"}, "+12125551234"),  # its own + wins over the selector
+		)
+		for cambios, esperado in aceptados:
+			status, r = self.enviar(**cambios)
+			self.assertEqual((status, r["ok"]), (200, True), cambios)
+			self.assertTrue(frappe.db.exists("Lead", {"mobile_no": esperado}), cambios)
+		self.assertEqual(frappe.db.count("Lead"), leads + len(aceptados))
+
+	def test_visita_repetida_conserva_utm_source(self):
+		"""Comet (instructions-26122503): first-touch attribution. utm_source is written only while the Lead has none;
+		a later visit without UTMs, or with another known source, never replaces it; the raw values of each visit
+		still go to custom_utm_original."""
+		for nombre in ("zz-google", "zz-otra"):
+			frappe.get_doc({"doctype": "UTM Source", "name": nombre}).insert(ignore_permissions=True)
+		status, r = self.enviar(utm_source="zz-google", utm_medium="cpc-zz")
+		self.assertEqual((status, r["ok"]), (200, True))
+		lead = frappe.get_doc("Lead", {"mobile_no": TEL_FORM})
+		self.assertEqual((lead.utm_source, json.loads(lead.custom_utm_original)),
+		                 ("zz-google", {"utm_source": "zz-google", "utm_medium": "cpc-zz"}))
+		status, r = self.enviar(cargas="11-30")  # a later visit without UTMs
+		lead.reload()
+		self.assertEqual((lead.utm_source, lead.custom_cargas_4_semanas, json.loads(lead.custom_utm_original)),
+		                 ("zz-google", "11-30", {"utm_source": "zz-google", "utm_medium": "cpc-zz"}))
+		status, r = self.enviar(utm_source="zz-otra", utm_content="b2")  # another known source later
+		lead.reload()
+		self.assertEqual((lead.utm_source, lead.utm_content), ("zz-google", "b2"))
+		self.assertEqual(json.loads(lead.custom_utm_original), {"utm_source": "zz-otra", "utm_content": "b2"})
+		# a Lead that still has no source takes the default on its next visit
+		previo = public.registrar_lead("KOR-ZZ21", None, "Sin fuente ZZ", "+525512340021", None)
+		self.assertFalse(frappe.db.get_value("Lead", previo, "utm_source"))
+		self.enviar(whatsapp="55 1234 0021")
+		self.assertEqual(frappe.db.get_value("Lead", previo, "utm_source"), "Landing ENFA")
+		# a source set elsewhere (CRM) is kept on a landing visit without UTMs
+		frappe.db.set_value("Lead", previo, "utm_source", "zz-otra")
+		self.enviar(whatsapp="55 1234 0021")
+		self.assertEqual(frappe.db.get_value("Lead", previo, ["utm_source", "custom_folio_cotizacion"]), ("zz-otra", "KOR-ZZ21"))
+
+	def test_correo_conocido_con_otro_whatsapp_deja_nota(self):
+		"""Owner (instructions-26122503): dedup by e-mail with another WhatsApp keeps the stored numbers and appends
+		the new one once, with the time and the origin, as a Comment on the Lead; the legacy +521 form of the same
+		Mexican number is not another number; a Lead without any number takes the one received."""
+		status, r = self.enviar(correo="nota.zz@example.com")
+		self.assertEqual((status, r["ok"]), (200, True))
+		lead = frappe.get_doc("Lead", {"mobile_no": TEL_FORM})
+		self.assertEqual(self.comentarios(lead.name), [])
+		leads = frappe.db.count("Lead")
+		status, r = self.enviar(whatsapp="55 9999 0001", correo="Nota.ZZ@example.com", nombre="Otro nombre ZZ")
+		self.assertEqual((status, r["ok"], frappe.db.count("Lead")), (200, True, leads))
+		lead.reload()
+		self.assertEqual((lead.mobile_no, lead.whatsapp_no), (TEL_FORM, TEL_FORM))  # never overwritten
+		notas = self.comentarios(lead.name)
+		self.assertEqual(len(notas), 1)
+		for parte in ("+525599990001", TEL_FORM, "Landing", "Se conserva el registrado"):
+			self.assertIn(parte, notas[0])
+		self.assertRegex(notas[0], r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+		self.assertIn("+525599990001", frappe.db.get_value("Lead", lead.name, "_comments") or "")  # timeline cache
+		self.enviar(whatsapp="55 9999 0001", correo="nota.zz@example.com")  # the same new number again: one note
+		self.assertEqual(len(self.comentarios(lead.name)), 1)
+		# the quote forms share the seam (Portal origin), the folio still moves on
+		public.registrar_lead("KOR-ZZ31", None, "Cotiza ZZ", "+525599990002", "nota.zz@example.com")
+		notas = self.comentarios(lead.name)
+		self.assertEqual(len(notas), 2)
+		self.assertIn("+525599990002", notas[1])
+		self.assertIn("Portal", notas[1])
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, ["mobile_no", "custom_folio_cotizacion"]), (TEL_FORM, "KOR-ZZ31"))
+		# the +521 variant of the stored number is the same subscriber: found by e-mail, no note, numbers untouched
+		frappe.db.set_value("Lead", lead.name, {"mobile_no": "+5215512345678", "whatsapp_no": "+5215512345678"})
+		self.enviar(correo="nota.zz@example.com")  # TEL_FORM again, now matched by e-mail
+		self.assertEqual(len(self.comentarios(lead.name)), 2)
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, "mobile_no"), "+5215512345678")
+		# a Lead without any number takes the one received, without a note
+		sin_numero = frappe.get_doc(
+			{"doctype": "Lead", "first_name": "Sin numero ZZ", "email_id": "sin.numero.zz@example.com"}
+		).insert(ignore_permissions=True)
+		self.enviar(whatsapp="55 9999 0003", correo="sin.numero.zz@example.com")
+		self.assertEqual(frappe.db.get_value("Lead", sin_numero.name, ["mobile_no", "whatsapp_no"]),
+		                 ("+525599990003", "+525599990003"))
+		self.assertEqual(self.comentarios(sin_numero.name), [])
 
 	def test_limite_por_ip_429(self):
 		for i in range(10):
@@ -467,7 +602,7 @@ class TestFormularioEnLaPagina(BaseFormulario):
 		for regla in (".lp-form {", ".lp-form__hp {", ".lp-form:has(#lp-perfil-transportista:checked) .lp-form__cargas { display: none; }",
 		              ".lp-form__resultado--error {"):
 			self.assertIn(regla, css, regla)
-		js = open(frappe.get_app_path("enfa_marketplace", "public", "js", "landing.js"), encoding="utf-8").read()
+		js = self.js()  # landing.bundle.js after PR #8 (esbuild entry), landing.js before it
 		for parte in ('document.getElementById("lp-form")', '"X-Requested-With": "XMLHttpRequest"', "X-Frappe-CSRF-Token",
 		              "ev.preventDefault()", "textContent"):
 			self.assertIn(parte, js, parte)
