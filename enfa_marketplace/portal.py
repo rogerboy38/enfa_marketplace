@@ -8,20 +8,16 @@ from enfa_marketplace import comisiones
 
 
 def get_party(party_type, user=None):
-	"""Customer or Supplier linked to the user (Portal Users table first, then Contact links)."""
+	"""Customer or Supplier the user acts for: the party whose Portal Users table lists the user, else None.
+
+	Only staff edits Portal Users. The former fallback through Contact links was removed (instructions-26122420):
+	stock Frappe lets every signed-in user create its own Contact linked to any Supplier or Customer, so it would
+	have made anyone "the party" for /operacion saves, carrier bids, customer trips and landing previews. Users who
+	were linked only through a Contact get None until staff adds them to the party's Portal Users."""
 	user = user or frappe.session.user
 	if user == "Guest":
 		return None
-	party = frappe.db.get_value("Portal User", {"parenttype": party_type, "user": user}, "parent")
-	if party:
-		return party
-	rows = frappe.db.sql(
-		"""select dl.link_name from `tabContact` c
-		join `tabDynamic Link` dl on dl.parent = c.name and dl.parenttype = 'Contact'
-		where c.user = %s and dl.link_doctype = %s limit 1""",
-		(user, party_type),
-	)
-	return rows[0][0] if rows else None
+	return frappe.db.get_value("Portal User", {"parenttype": party_type, "user": user}, "parent") or None
 
 
 def require_party(party_type):
