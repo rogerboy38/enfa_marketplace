@@ -1,6 +1,8 @@
 {% extends "templates/web.html" %}
 {#- Landing P2 (spec 5.1): the carrier's public page. Blocks overridden (defined in templates/base.html, inherited
     through templates/web.html): title, meta_block, head_include, style, navbar, content, footer, script.
+    CSS and JS are esbuild bundles (public/css/landing.bundle.css, public/js/landing.bundle.js): bundled_asset() resolves
+    the hashed dist path from assets.json after bench build, so a deploy never serves a stale cached copy.
     Frappe's Jinja environment does not autoescape: every user field below and in the partials goes through | e. -#}
 
 {% block title %}{{ title | e }}{% endblock %}
@@ -10,7 +12,7 @@
 {% endblock %}
 
 {% block head_include %}{{ super() }}
-	<link rel="stylesheet" href="/assets/enfa_marketplace/css/landing.css">
+	<link rel="stylesheet" href="{{ bundled_asset("landing.bundle.css") }}">
 	{% if json_ld %}<script type="application/ld+json">{{ json_ld }}</script>{% endif %}
 {% endblock %}
 
@@ -45,5 +47,5 @@
 {% endblock %}
 
 {% block script %}{{ super() }}
-	<script src="/assets/enfa_marketplace/js/landing.js" defer></script>
+	<script src="{{ bundled_asset("landing.bundle.js") }}" defer></script>
 {% endblock %}

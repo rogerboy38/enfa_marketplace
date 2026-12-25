@@ -1,4 +1,6 @@
 /* Landing P2 — carrier landing (spec 5.1, 15.2). Mobile first; breakpoints 360 / 768 / 1200; BEM with the lp- prefix.
+   esbuild entry (public/css/landing.bundle.css): bench build writes dist/css/landing.bundle.<hash>.css and assets.json;
+   the template includes it through bundled_asset(), so browsers never keep a stale copy after a deploy.
    The palette arrives from the controller as CSS variables on .lp (--c1 primary, --c2 secondary, --bg, --ink,
    --on-c1 / --on-c2 text on the colored buttons); the values below are only the ENFA defaults. System font. */
 
@@ -30,7 +32,9 @@
 /* smooth anchor scrolling belongs on the scrolling element (review F8); users who prefer reduced motion get none */
 html { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .lp * { transition: none !important; } }
-body.lp-body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: #fff; }
+/* Frappe's website CSS sets body { height: 100% }: the body box is then one viewport tall and the sticky header stops
+   at its bottom edge after one screen (P2-fix, Comet). height: auto lets the body grow with its content again. */
+body.lp-body { margin: 0; height: auto; min-height: 100vh; display: flex; flex-direction: column; background: #fff; }
 body.lp-body .lp-main { flex: 1 0 auto; }
 .lp *, .lp *::before, .lp *::after { box-sizing: border-box; }
 .lp img { max-width: 100%; height: auto; display: block; }
@@ -39,6 +43,9 @@ body.lp-body .lp-main { flex: 1 0 auto; }
 /* anchored sections stop below the sticky header (and the preview banner when present) */
 .lp-hero, .lp-section { scroll-margin-top: var(--lp-sticky); }
 body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-section { scroll-margin-top: calc(var(--lp-sticky) + 44px); }
+/* between 768 and 1023 px the menu row wraps under the brand and the header grows (about 99-121 px): anchors keep
+   landing below it (P2-fix) */
+@media (min-width: 768px) and (max-width: 1023.98px) { .lp { --lp-sticky: 128px; } }
 .lp-container { width: 100%; max-width: var(--lp-max); margin: 0 auto; padding-left: var(--lp-gutter); padding-right: var(--lp-gutter); }
 .lp-ico { width: 1.25em; height: 1.25em; flex: none; vertical-align: -0.25em; }
 .lp-visualmente-oculto { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -77,6 +84,8 @@ body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-sectio
 /* 2 hero */
 .lp-hero { position: relative; overflow: hidden; background: var(--c1); color: var(--on-c1); min-height: 56vh; display: flex; align-items: center; }
 .lp-hero--imagen { color: #fff; }
+/* without a hero image the colored band is only as tall as its text and buttons (P2-fix polish) */
+.lp-hero:not(.lp-hero--imagen) { min-height: 0; }
 .lp-hero__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .lp-hero__overlay { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, .55), rgba(0, 0, 0, .35)); display: none; }
 .lp-hero--imagen .lp-hero__overlay { display: block; }
