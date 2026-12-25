@@ -28,6 +28,7 @@ from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_trans
 	MAX_TITULO_HERO,
 	PLAN_DEFAULT,
 	PLAN_LIMITS,
+	imagen_publica,
 )
 from enfa_marketplace.landing import colores, consultas
 
@@ -36,7 +37,6 @@ no_cache = 1
 COLOR_DEFAULT = "#28BAA4"  # ENFA teal (Decision 1 / spec 1.1); a carrier with its own custom_color keeps it
 COLOR_HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 ROLES_STAFF = {"Operaciones", "System Manager"}  # review F2: Transportista Admin is a carrier role, not staff
-IMAGEN_PUBLICA_PREFIJO = "/files/"  # review F3 / spec 11.4: only public uploads are rendered, never external URLs
 META_DESCRIPCION_MAX = 155
 RUTA_LANDING = "/transportista/{slug}/landing"
 NO_ENCONTRADO = "/transportista-no-encontrado"
@@ -177,22 +177,16 @@ def _acceso(supplier, slug):
 
 def _imagen_landing(url):
 	"""Only files uploaded as public (/files/...) are rendered on the landing (spec 11.4, review F3): external
-	http(s) URLs, /private/files and path tricks are omitted, so no <img> is emitted for them. A save-time check
-	belongs to the P4 editor."""
-	url = (url or "").strip()
-	if not url.startswith(IMAGEN_PUBLICA_PREFIJO) or ".." in url or "\\" in url:
-		return ""
-	for caracter in url:
-		if caracter.isspace() or ord(caracter) < 32:
-			return ""
-	return url
+	http(s) URLs, /private/files and path tricks are omitted, so no <img> is emitted for them. Since P4 the same rule
+	(PaginaTransportista.imagen_publica) also refuses such values when the page is saved."""
+	return imagen_publica(url)
 
 
 def _enlace_edicion(slug, supplier, es_dueno, es_staff):
-	"""Only the owner or staff get an editing link (spec 5.1). The portal editor is P4; until it ships the owner
-	goes to its operation page and staff to the Desk form."""
+	"""Only the owner or staff get an editing link (spec 5.1): the owner goes to "Mi página", the P4 editor on its
+	operation page; staff to the Desk form."""
 	if es_dueno:
-		return f"/transportista/{quote(slug)}/operacion", _("Editar mi página")
+		return f"/transportista/{quote(slug)}/operacion#mi-pagina", _("Editar mi página")
 	if es_staff:
 		return f"/app/pagina-transportista/{quote(supplier)}", _("Abrir en Desk")
 	return "", ""

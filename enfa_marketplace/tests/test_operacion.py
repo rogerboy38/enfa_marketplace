@@ -223,7 +223,7 @@ class TestPermisos(BaseOperacion):
 
 	def test_landing_enlaza_operacion_solo_al_dueno(self):
 		self.publicar_pagina()  # Landing P2: the public page needs a published snapshot
-		enlace = f'href="/transportista/{SLUG}/operacion"'
+		enlace = f'href="/transportista/{SLUG}/operacion#mi-pagina"'  # Landing P4: the footer link opens the editor section
 		self.assertIn(enlace, self.pagina(USUARIO_T1, f"/transportista/{SLUG}").get_data(as_text=True))
 		self.assertNotIn(enlace, self.pagina(USUARIO_T2, f"/transportista/{SLUG}").get_data(as_text=True))
 		self.assertNotIn(enlace, self.pagina("Guest", f"/transportista/{SLUG}").get_data(as_text=True))

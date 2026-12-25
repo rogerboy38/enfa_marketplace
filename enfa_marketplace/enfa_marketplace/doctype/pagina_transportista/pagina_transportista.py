@@ -1,14 +1,21 @@
 # Copyright (c) 2026, AMB WELLNESS and contributors
 # For license information, please see license.txt
 
-"""Página pública de un transportista (Landing P1, instructions-26122401): borrador editable con colores, textos,
-galería, clientes, testimonios y preguntas; la publicación congela una copia en contenido_publicado. El estado lo
-maneja el controlador (sin Workflow). Las validaciones se omiten dentro de parches (frappe.flags.in_patch) y nunca
-recortan ni modifican los textos: solo rechazan por longitud, color inválido, contraste o límites del plan."""
+"""Página pública de un transportista (Landing P1, instructions-26122401; editor y revisión P4, instructions-26122513):
+borrador editable con colores, textos, galería, clientes, testimonios y preguntas; la publicación congela una copia en
+contenido_publicado. El estado lo maneja el controlador (sin Workflow): solo los métodos del portal y del Desk en
+api.landing (guardar_borrador, enviar_revision, aprobar, rechazar) lo cambian, con la bandera
+flags.transicion_permitida; un guardado directo de una página existente que mueva el estado o los campos de
+publicación se rechaza (N3). Las validaciones se omiten dentro de parches (frappe.flags.in_patch) y nunca recortan ni
+modifican los textos: solo rechazan por longitud, color inválido, contraste, imagen no pública (spec 11.4) o límites
+del plan. Límites conscientes de una baja de plan (OD-2, spec 3.5): las filas que ya existen se conservan aunque
+excedan el plan nuevo (la página pública las recorta al renderizar); solo se rechazan filas nuevas por encima del
+límite."""
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import cint
 
 from enfa_marketplace.landing import colores
 
@@ -21,6 +28,22 @@ PLAN_DEFAULT = "Gratis"
 MAX_QUIENES_SOMOS = 1500
 MAX_TITULO_HERO = 80
 MAX_SUBTITULO_HERO = 200
+ESTADOS = ("Borrador", "En revisión", "Publicada", "Rechazada")
+CAMPOS_PUBLICACION = ("contenido_publicado", "version_publicada", "publicado_en", "publicado_por", "enviado_en")
+TABLAS_LIMITADAS = ("galeria", "clientes", "testimonios")
+IMAGEN_PUBLICA_PREFIJO = "/files/"  # spec 11.4: only public uploads; never external URLs or /private/files
+
+
+def imagen_publica(url):
+	"""The URL when it is a public upload (/files/...), else "" : external http(s) URLs, /private/files, path tricks and
+	control characters are refused. Used by the landing at render time (P2) and by the controller at save time (P4)."""
+	url = (url or "").strip()
+	if not url.startswith(IMAGEN_PUBLICA_PREFIJO) or ".." in url or "\\" in url:
+		return ""
+	for caracter in url:
+		if caracter.isspace() or ord(caracter) < 32:
+			return ""
+	return url
 
 
 class PaginaTransportista(Document):
@@ -33,10 +56,34 @@ class PaginaTransportista(Document):
 			self.titulo_hero = sn[:MAX_TITULO_HERO]
 		if frappe.flags.in_patch:
 			return
+		self._validar_estado()
 		self._validar_colores()
 		self._validar_longitudes()
 		self._validar_experiencia()
+		self._validar_imagenes()
 		self._validar_limites()
+
+	def _validar_estado(self):
+		"""N3: estado and the publication fields move only through the whitelisted transitions of api.landing, which
+		set flags.transicion_permitida; a direct save of an existing page that changes them is refused. Inserting a
+		page with a state (patches, staff, tests) stays allowed: a carrier never inserts one directly (the portal
+		endpoints create it as Borrador)."""
+		if self.estado not in ESTADOS:
+			frappe.throw(_("Estado de página no válido."), frappe.ValidationError)
+		antes = self.get_doc_before_save()
+		if antes is None or self.flags.transicion_permitida:
+			return
+		cambios = []
+		for campo in ("estado", *CAMPOS_PUBLICACION):
+			if _normal(self.get(campo)) != _normal(antes.get(campo)):
+				cambios.append(campo)
+		if cambios:
+			frappe.throw(
+				_("El estado y la publicación de la página solo cambian con los botones del portal y del Desk ({0}).").format(
+					", ".join(cambios)
+				),
+				frappe.ValidationError,
+			)
 
 	def _validar_colores(self):
 		try:
@@ -64,24 +111,67 @@ class PaginaTransportista(Document):
 				)
 
 	def _validar_experiencia(self):
-		if self.anos_experiencia is not None and (self.anos_experiencia < 0 or self.anos_experiencia > 99):
+		# N7: the editor may post text ("5"); cint keeps the range check safe for any input and stores an integer
+		if self.anos_experiencia in (None, ""):
+			return
+		anos = cint(self.anos_experiencia)
+		if not 0 <= anos <= 99:
 			frappe.throw(_("Los años de experiencia deben estar entre 0 y 99."), frappe.ValidationError)
+		self.anos_experiencia = anos
 
-	def _validar_limites(self):
-		# the plan caps what the page may hold; rows are never deleted on a downgrade, saving is blocked instead
-		plan = frappe.db.get_value("Supplier", self.supplier, "custom_plan") or PLAN_DEFAULT
-		limites = PLAN_LIMITS.get(plan) or PLAN_LIMITS[PLAN_DEFAULT]
-		for tabla, etiqueta in (
-			("galeria", _("Galería")),
-			("clientes", _("Clientes")),
-			("testimonios", _("Testimonios")),
-		):
-			if len(self.get(tabla) or []) > limites[tabla]:
+	def _validar_imagenes(self):
+		"""Spec 11.4 (P2 deferred the save-time check to P4): image fields and row images hold public uploads only;
+		an external URL, a private file or a path trick is refused instead of being dropped silently."""
+		valores = [self.imagen_hero, self.logo]
+		valores += [fila.imagen for fila in self.get("galeria") or []]
+		valores += [fila.logo for fila in self.get("clientes") or []]
+		for url in valores:
+			if (url or "").strip() and not imagen_publica(url):
 				frappe.throw(
-					_("{0}: el plan {1} permite como máximo {2} elementos.").format(etiqueta, plan, limites[tabla]),
+					_(
+						"Las imágenes deben subirse desde el editor (archivos públicos en /files/); no se aceptan URLs externas ni archivos privados."
+					),
 					frappe.ValidationError,
 				)
-		if self.get("preguntas") and not limites["faq"]:
+
+	def _validar_limites(self):
+		"""Plan caps (spec 3.5) with the downgrade rule OD-2: rows that already exist on the saved page are kept even
+		when the current plan allows fewer (the public page renders only the first `limite`); only NEW rows beyond the
+		limit are refused, so a downgraded carrier keeps saving its page without deleting anything."""
+		plan = frappe.db.get_value("Supplier", self.supplier, "custom_plan") or PLAN_DEFAULT
+		limites = PLAN_LIMITS.get(plan) or PLAN_LIMITS[PLAN_DEFAULT]
+		antes = self.get_doc_before_save()
+		etiquetas = {"galeria": _("Galería"), "clientes": _("Clientes"), "testimonios": _("Testimonios")}
+		for tabla in TABLAS_LIMITADAS:
+			filas = self.get(tabla) or []
+			if len(filas) <= limites[tabla]:
+				continue
+			if self._filas_nuevas(filas, antes, tabla):
+				frappe.throw(
+					_(
+						"{0}: el plan {1} permite como máximo {2} elementos; las filas que ya tenías se conservan, pero no se pueden añadir más."
+					).format(etiquetas[tabla], plan, limites[tabla]),
+					frappe.ValidationError,
+				)
+		preguntas = self.get("preguntas") or []
+		if preguntas and not limites["faq"] and self._filas_nuevas(preguntas, antes, "preguntas"):
 			frappe.throw(
 				_("Las preguntas frecuentes no están incluidas en el plan {0}.").format(plan), frappe.ValidationError
 			)
+
+	@staticmethod
+	def _filas_nuevas(filas, antes, tabla):
+		"""Rows without a saved name, or with a name the saved page does not have, are new."""
+		previas = set()
+		if antes is not None:
+			for fila in antes.get(tabla) or []:
+				if fila.name:
+					previas.add(fila.name)
+		return [fila for fila in filas if not fila.name or fila.name not in previas]
+
+
+def _normal(valor):
+	"""Empty, 0 and None compare equal for the state guard; everything else as text."""
+	if valor in (None, "", 0):
+		return None
+	return str(valor)

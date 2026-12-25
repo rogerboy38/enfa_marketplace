@@ -28,10 +28,16 @@ import frappe
 import phonenumbers
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import cstr, get_datetime, now_datetime, validate_email_address
+from frappe.utils import cint, cstr, format_datetime, get_datetime, now_datetime, validate_email_address
 
 from enfa_marketplace import alta_manual, bloqueados, referidos
 from enfa_marketplace.api import public
+from enfa_marketplace.api.portal import supplier_del_usuario
+from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_transportista import (
+	MAX_QUIENES_SOMOS,
+	MAX_SUBTITULO_HERO,
+	MAX_TITULO_HERO,
+)
 from enfa_marketplace.api.whatsapp import E164, normalizar_whatsapp
 from enfa_marketplace.landing import consultas
 
@@ -438,3 +444,358 @@ def _responder_error(mensaje, codigo, quiere_json, volver):
 		primary_label=_("Volver al formulario"),
 	)
 	return None
+
+
+# --- P4: portal editor and review (spec 3.4, 3.6, 8, 11, 15.3 C; instructions-26122513) ------------------------
+# The write side of the carrier page. Every portal endpoint starts with supplier_del_usuario(slug), the same gate as
+# /operacion (the Portal User link; System Manager may act on any slug); the review endpoints need Operaciones or
+# System Manager. The state machine (3.4) runs only here and in the controller: Borrador / Rechazada → En revisión
+# (enviar_revision) → Publicada (aprobar) or Rechazada (rechazar); saving the draft moves a published or rejected
+# page back to Borrador while contenido_publicado keeps the live snapshot. The public read seam above
+# (snapshot_publico through the enfa_landing cache) is untouched; aprobar drops the carrier's cached snapshot.
+
+DOCTYPE_PAGINA = "Pagina Transportista"
+ROLES_REVISION = {"Operaciones", "System Manager"}
+CAMPOS_TEXTO = {"titulo_hero": MAX_TITULO_HERO, "subtitulo_hero": MAX_SUBTITULO_HERO, "quienes_somos": MAX_QUIENES_SOMOS}
+CAMPOS_IMAGEN = ("imagen_hero", "logo")
+CAMPOS_COLOR = ("color_primario", "color_secundario", "color_fondo", "color_texto")
+CAMPOS_MOSTRAR = ("mostrar_unidades", "mostrar_cobertura", "mostrar_rutas", "mostrar_horario")
+TABLAS = {
+	"galeria": ("imagen", "descripcion"),
+	"clientes": ("nombre", "logo", "consentimiento"),
+	"testimonios": ("autor", "empresa", "texto", "consentimiento"),
+	"preguntas": ("pregunta", "respuesta"),
+}
+CAMPOS_BORRADOR = (
+	frozenset(CAMPOS_TEXTO)
+	| {"anos_experiencia"}
+	| frozenset(CAMPOS_IMAGEN)
+	| frozenset(CAMPOS_COLOR)
+	| frozenset(CAMPOS_MOSTRAR)
+	| frozenset(TABLAS)
+)
+CAMPOS_SUBIDA = frozenset(CAMPOS_IMAGEN) | {"galeria", "clientes"}  # where an uploaded image may land (row images too)
+CAMPOS_IMAGEN_FILA = ("imagen", "logo")
+MAX_IMAGEN_BYTES = 2 * 1024 * 1024
+MAX_ARCHIVOS_PAGINA = 40
+MAX_MOTIVO = 2000
+FIRMAS_IMAGEN = (("jpg", b"\xff\xd8\xff"), ("png", b"\x89PNG\r\n\x1a\n"))  # webp: RIFF....WEBP, checked apart
+ESTADOS_ENVIABLES = ("Borrador", "Rechazada")
+ESTADOS_RECHAZABLES = ("Borrador", "En revisión")
+VERDADERO = (True, 1, "1", "true", "on", "si", "sí")
+
+
+@frappe.whitelist(methods=["POST"])
+def guardar_borrador(slug, datos):
+	"""Save the carrier's draft (spec 8 editor). `datos` is a JSON object whose keys must be draft fields (spec 3.1):
+	texts, images, colors, the mostrar_* checks and the four tables (a row may carry `name` to keep an existing row).
+	Unknown keys, estado and the publication fields included, are refused (N3). The controller validates colors,
+	lengths, years (N7), public images (spec 11.4) and plan limits (OD-2). Saving moves the page to Borrador from any
+	state; the published snapshot stays live until aprobar."""
+	supplier = supplier_del_usuario(slug)
+	datos = _datos_borrador(datos)
+	doc = _pagina(supplier, crear=True)
+	estado_antes = doc.estado
+	_aplicar_borrador(doc, datos)
+	doc.flags.transicion_permitida = True
+	doc.estado = "Borrador"
+	doc.save(ignore_permissions=True)
+	return {"ok": True, "estado_anterior": estado_antes, **_resumen(doc)}
+
+
+@frappe.whitelist(methods=["POST"])
+def subir_imagen(slug, campo):
+	"""Multipart upload of one image for the editor: JPG, PNG or WebP by content (sniffed, never by extension), up to
+	2 MB, stored as a PUBLIC File attached to the carrier's page (at most 40 files per page). Returns the /files/ URL;
+	the editor writes it into the field or row and guardar_borrador validates it like any image (spec 11.4)."""
+	supplier = supplier_del_usuario(slug)
+	if campo not in CAMPOS_SUBIDA:
+		frappe.throw(_("Campo de imagen no válido."), frappe.ValidationError)
+	archivo = _archivo_subido()
+	contenido = archivo.stream.read(MAX_IMAGEN_BYTES + 1)
+	if not contenido:
+		frappe.throw(_("Adjunta una imagen."), frappe.ValidationError)
+	if len(contenido) > MAX_IMAGEN_BYTES:
+		frappe.throw(_("La imagen supera 2 MB."), frappe.ValidationError)
+	extension = tipo_imagen(contenido)
+	if not extension:
+		frappe.throw(_("Solo se aceptan imágenes JPG, PNG o WebP."), frappe.ValidationError)
+	doc = _pagina(supplier, crear=True)
+	if doc.is_new():
+		doc.flags.transicion_permitida = True
+		doc.insert(ignore_permissions=True)  # a File attaches to an existing page
+	archivos = frappe.db.count("File", {"attached_to_doctype": DOCTYPE_PAGINA, "attached_to_name": doc.name})
+	if archivos >= MAX_ARCHIVOS_PAGINA:
+		frappe.throw(
+			_("La página ya tiene {0} archivos; elimina alguno antes de subir más.").format(MAX_ARCHIVOS_PAGINA),
+			frappe.ValidationError,
+		)
+	nombre = f"{frappe.scrub(slug)}-{campo}-{frappe.generate_hash(length=10)}.{extension}"
+	archivo_doc = frappe.get_doc(
+		{
+			"doctype": "File",
+			"attached_to_doctype": DOCTYPE_PAGINA,
+			"attached_to_name": doc.name,
+			"folder": "Home/Attachments",
+			"file_name": nombre,
+			"is_private": 0,
+			"content": contenido,
+		}
+	).insert(ignore_permissions=True)
+	return {
+		"ok": True,
+		"file_url": archivo_doc.file_url,
+		"campo": campo,
+		"archivos": archivos + 1,
+		"maximo": MAX_ARCHIVOS_PAGINA,
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def enviar_revision(slug):
+	"""Borrador / Rechazada → En revisión (spec 3.4): stamps enviado_en and leaves a timeline note for the reviewers."""
+	supplier = supplier_del_usuario(slug)
+	doc = _pagina(supplier, crear=False)
+	if doc.estado not in ESTADOS_ENVIABLES:
+		if doc.estado == "En revisión":
+			frappe.throw(_("La página ya está en revisión."), frappe.ValidationError)
+		frappe.throw(_("La página ya está publicada; edítala para crear un borrador nuevo."), frappe.ValidationError)
+	antes = doc.estado
+	doc.flags.transicion_permitida = True
+	doc.estado = "En revisión"
+	doc.enviado_en = now_datetime()
+	doc.save(ignore_permissions=True)
+	_nota(doc, antes, _("Enviada a revisión"))
+	return {"ok": True, **_resumen(doc)}
+
+
+@frappe.whitelist(methods=["POST"])
+def aprobar(name):
+	"""Operaciones / System Manager only. Re-runs the page validations (colors, lengths, N7, public images, plan limits
+	with OD-2), freezes the draft as the published snapshot (spec 3.6, schema 1, client and testimonial rows carrying
+	`consentimiento` and only those with consent: N2), bumps version_publicada, stamps publicado_en / publicado_por,
+	clears motivo_rechazo, syncs the Supplier card, drops the cached snapshot and leaves the timeline note."""
+	_solo_revisores()
+	doc = frappe.get_doc(DOCTYPE_PAGINA, name)
+	antes = doc.estado
+	doc.flags.transicion_permitida = True
+	doc.contenido_publicado = frappe.as_json(construir_snapshot(doc))
+	doc.version_publicada = cint(doc.version_publicada) + 1
+	doc.publicado_en = now_datetime()
+	doc.publicado_por = frappe.session.user
+	doc.motivo_rechazo = None
+	doc.estado = "Publicada"
+	doc.save(ignore_permissions=True)
+	_sincronizar_supplier(doc)
+	limpiar_cache(doc.supplier)  # spec 15.4: the public page reads the new snapshot at once
+	_nota(doc, antes, _("Aprobada y publicada (versión {0})").format(doc.version_publicada))
+	return {"ok": True, **_resumen(doc)}
+
+
+@frappe.whitelist(methods=["POST"])
+def rechazar(name, motivo=None):
+	"""Operaciones / System Manager only: Borrador / En revisión → Rechazada with a required reason the carrier reads
+	in "Mi página"; the published snapshot, if any, stays live."""
+	_solo_revisores()
+	motivo = " ".join(cstr(motivo).split())
+	if not motivo:
+		frappe.throw(_("Indica el motivo del rechazo."), frappe.ValidationError)
+	doc = frappe.get_doc(DOCTYPE_PAGINA, name)
+	if doc.estado not in ESTADOS_RECHAZABLES:
+		frappe.throw(
+			_("Solo se rechaza una página en borrador o en revisión (estado actual: {0}).").format(doc.estado),
+			frappe.ValidationError,
+		)
+	antes = doc.estado
+	doc.flags.transicion_permitida = True
+	doc.estado = "Rechazada"
+	doc.motivo_rechazo = motivo[:MAX_MOTIVO]
+	doc.save(ignore_permissions=True)
+	_nota(doc, antes, _("Rechazada: {0}").format(doc.motivo_rechazo))
+	return {"ok": True, **_resumen(doc)}
+
+
+def construir_snapshot(doc):
+	"""The published copy (spec 3.6; schema 1, the shape the P1 patch writes and the P2 page reads) from the draft
+	fields. Client and testimonial rows carry `consentimiento` and only rows with consent are written: the public page
+	renders consentimiento = 1 only, so approved clients appear and rows without consent never reach the snapshot."""
+	return {
+		"schema": 1,
+		"titulo_hero": doc.titulo_hero or "",
+		"subtitulo_hero": doc.subtitulo_hero or "",
+		"imagen_hero": doc.imagen_hero or "",
+		"logo": doc.logo or "",
+		"quienes_somos": doc.quienes_somos or "",
+		"anos_experiencia": cint(doc.anos_experiencia),
+		"colores": {
+			"primario": doc.color_primario or "",
+			"secundario": doc.color_secundario or "",
+			"fondo": doc.color_fondo or "",
+			"texto": doc.color_texto or "",
+		},
+		"mostrar": {clave: bool(cint(doc.get("mostrar_" + clave))) for clave in ("unidades", "cobertura", "rutas", "horario")},
+		"galeria": [{"imagen": fila.imagen or "", "descripcion": fila.descripcion or ""} for fila in doc.get("galeria") or []],
+		"clientes": [
+			{"nombre": fila.nombre or "", "logo": fila.logo or "", "consentimiento": 1}
+			for fila in doc.get("clientes") or []
+			if cint(fila.consentimiento)
+		],
+		"testimonios": [
+			{"autor": fila.autor or "", "empresa": fila.empresa or "", "texto": fila.texto or "", "consentimiento": 1}
+			for fila in doc.get("testimonios") or []
+			if cint(fila.consentimiento)
+		],
+		"preguntas": [{"pregunta": fila.pregunta or "", "respuesta": fila.respuesta or ""} for fila in doc.get("preguntas") or []],
+	}
+
+
+def tipo_imagen(contenido):
+	"""jpg / png / webp from the file's own bytes (never the extension), or None."""
+	for extension, firma in FIRMAS_IMAGEN:
+		if contenido.startswith(firma):
+			return extension
+	if contenido[:4] == b"RIFF" and contenido[8:12] == b"WEBP":
+		return "webp"
+	return None
+
+
+def resumen_pagina(supplier):
+	"""The state block of the editor (operacion.py): estado, rejection reason, published version and stamps."""
+	if frappe.db.exists(DOCTYPE_PAGINA, supplier):
+		return _resumen(frappe.get_doc(DOCTYPE_PAGINA, supplier))
+	return {"existe": False, "estado": "Borrador", "motivo_rechazo": "", "version_publicada": 0, "publicado_en": "", "enviado_en": ""}
+
+
+def _resumen(doc):
+	return {
+		"existe": not doc.is_new(),
+		"estado": doc.estado,
+		"motivo_rechazo": doc.motivo_rechazo or "",
+		"version_publicada": cint(doc.version_publicada),
+		"publicado_en": format_datetime(doc.publicado_en) if doc.publicado_en else "",
+		"enviado_en": format_datetime(doc.enviado_en) if doc.enviado_en else "",
+	}
+
+
+def _solo_revisores():
+	if not set(frappe.get_roles()) & ROLES_REVISION:
+		frappe.throw(_("Solo Operaciones puede aprobar o rechazar páginas."), frappe.PermissionError)
+
+
+def _pagina(supplier, crear):
+	if frappe.db.exists(DOCTYPE_PAGINA, supplier):
+		return frappe.get_doc(DOCTYPE_PAGINA, supplier)
+	if not crear:
+		frappe.throw(_("Guarda primero tu página."), frappe.ValidationError)
+	doc = frappe.new_doc(DOCTYPE_PAGINA)
+	doc.supplier = supplier
+	doc.estado = "Borrador"
+	return doc
+
+
+def _datos_borrador(datos):
+	if isinstance(datos, str):
+		try:
+			datos = json.loads(datos or "{}")
+		except ValueError:
+			frappe.throw(_("Datos del borrador no válidos."), frappe.ValidationError)
+	if not isinstance(datos, dict):
+		frappe.throw(_("Datos del borrador no válidos."), frappe.ValidationError)
+	desconocidos = sorted(set(datos) - CAMPOS_BORRADOR)
+	if desconocidos:
+		frappe.throw(
+			_("Campos no permitidos en el borrador: {0}.").format(", ".join(str(c) for c in desconocidos)),
+			frappe.ValidationError,
+		)
+	return datos
+
+
+def _aplicar_borrador(doc, datos):
+	"""Write the accepted keys onto the document without trimming or cutting texts (the controller rejects by
+	length); images and colors are stripped, checks become 0 / 1, rows keep their saved name when they send it."""
+	for campo in CAMPOS_TEXTO:
+		if campo in datos:
+			doc.set(campo, cstr(datos[campo]) if datos[campo] is not None else None)
+	if "anos_experiencia" in datos:
+		doc.anos_experiencia = datos["anos_experiencia"]  # N7: the controller applies cint and the 0-99 range
+	for campo in CAMPOS_IMAGEN + CAMPOS_COLOR:
+		if campo in datos:
+			doc.set(campo, (cstr(datos[campo]).strip() or None) if datos[campo] is not None else None)
+	for campo in CAMPOS_MOSTRAR:
+		if campo in datos:
+			doc.set(campo, 1 if datos[campo] in VERDADERO else 0)
+	for tabla, campos in TABLAS.items():
+		if tabla in datos:
+			_aplicar_tabla(doc, tabla, campos, datos[tabla])
+
+
+def _aplicar_tabla(doc, tabla, campos, filas):
+	if not isinstance(filas, list):
+		frappe.throw(_("{0}: se esperaba una lista de filas.").format(tabla), frappe.ValidationError)
+	existentes = {}
+	for fila in doc.get(tabla) or []:
+		if fila.name:
+			existentes[fila.name] = fila
+	doc.set(tabla, [])
+	for fila in filas:
+		if not isinstance(fila, dict):
+			frappe.throw(_("{0}: fila no válida.").format(tabla), frappe.ValidationError)
+		extra = sorted(set(fila) - set(campos) - {"name", "idx"})
+		if extra:
+			frappe.throw(
+				_("{0}: campos no permitidos en la fila: {1}.").format(tabla, ", ".join(str(c) for c in extra)),
+				frappe.ValidationError,
+			)
+		valores = {}
+		for campo in campos:
+			if campo in fila:
+				valores[campo] = _valor_fila(campo, fila[campo])
+		previa = existentes.get(fila.get("name"))
+		if previa is not None:
+			previa.update(valores)
+			previa.idx = None  # re-appended in the posted order
+			doc.append(tabla, previa)
+		else:
+			doc.append(tabla, valores)
+
+
+def _valor_fila(campo, valor):
+	if campo == "consentimiento":
+		return 1 if valor in VERDADERO else 0
+	if valor is None:
+		return None
+	if campo in CAMPOS_IMAGEN_FILA:
+		return cstr(valor).strip() or None
+	return cstr(valor)
+
+
+def _sincronizar_supplier(doc):
+	"""The Supplier card follows the approved page: custom_color = color_primario, custom_logo = logo,
+	custom_descripcion_publica = quienes_somos[:300]; only values the page has, so an empty page field never erases
+	the Supplier's own one. Written with db.set_value (no Supplier.validate round trip); the cache is dropped here."""
+	valores = {}
+	if doc.color_primario:
+		valores["custom_color"] = doc.color_primario
+	if doc.logo:
+		valores["custom_logo"] = doc.logo
+	if (doc.quienes_somos or "").strip():
+		valores["custom_descripcion_publica"] = doc.quienes_somos.strip()[:300]
+	if valores:
+		frappe.db.set_value("Supplier", doc.supplier, valores)
+
+
+def _nota(doc, antes, texto):
+	"""Timeline note on the page's Desk form: who, when, from → to."""
+	doc.add_comment(
+		"Info",
+		_("{0} por {1} el {2}: {3} → {4}.").format(texto, frappe.session.user, format_datetime(now_datetime()), antes, doc.estado),
+	)
+
+
+def _archivo_subido():
+	request = getattr(frappe.local, "request", None)
+	archivos = getattr(request, "files", None) if request is not None else None
+	archivo = archivos.get("file") if archivos else None
+	if archivo is None:
+		frappe.throw(_("Adjunta una imagen."), frappe.ValidationError)
+	return archivo

@@ -44,6 +44,38 @@
   .op-code h4 { font-size:13px; font-weight:700; margin:0 0 4px; }
   .op-share-grid { display:grid; gap:16px; margin-top:10px; }
   .op-link { word-break:break-all; font-size:13px; }
+  /* "Mi página" (Landing P4, spec 8) */
+  .pg-head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .pg-estado--publicada { color:var(--ok); background:#ecfdf5; border-color:#a7f3d0; }
+  .pg-estado--en-revisión, .pg-estado--en-revision { color:var(--warn); background:#fffbeb; border-color:#fde68a; }
+  .pg-estado--rechazada { color:var(--bad); background:#fef2f2; border-color:#fecaca; }
+  .pg-grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); margin-top:10px; }
+  .pg-campo { display:flex; flex-direction:column; gap:4px; font-size:13px; }
+  .pg-campo > span { font-weight:600; color:var(--muted); display:flex; justify-content:space-between; gap:8px; }
+  .pg-campo input[type=text], .pg-campo input[type=number], .pg-campo textarea { padding:8px; border:1px solid var(--line); border-radius:8px; font-size:14px; font-family:inherit; }
+  .pg-cont { font-weight:400; }
+  .pg-imagen__fila, .pg-fila__img { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .pg-thumb { width:56px; height:56px; object-fit:cover; border-radius:8px; border:1px solid var(--line); background:#f8fafc; display:inline-flex;
+              align-items:center; justify-content:center; font-size:11px; color:var(--muted); text-align:center; }
+  .pg-colores { grid-column:1 / -1; display:grid; gap:10px; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); align-items:end; }
+  .pg-color__fila { display:flex; gap:6px; }
+  .pg-color__fila input[type=color] { width:44px; height:38px; padding:0; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .pg-swatch { border:1px solid var(--line); border-radius:10px; padding:12px; display:flex; gap:10px; align-items:center; justify-content:space-between; min-height:64px; }
+  .pg-swatch__hero { font-weight:700; border-bottom:3px solid; padding-bottom:2px; }
+  .pg-swatch__btn { padding:8px 12px; border-radius:8px; font-weight:600; }
+  .pg-contraste { font-size:13px; } .pg-contraste.ok { color:var(--ok); } .pg-contraste.bad { color:var(--bad); font-weight:600; }
+  .pg-mostrar { grid-column:1 / -1; display:flex; gap:14px; flex-wrap:wrap; align-items:center; font-size:13px; }
+  .pg-mostrar > span { font-weight:600; color:var(--muted); }
+  .pg-check { display:inline-flex; gap:6px; align-items:center; font-size:13px; }
+  .pg-tabla { margin-top:16px; border:1px solid var(--line); border-radius:12px; padding:12px; background:#fff; }
+  .pg-tabla__head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .pg-tabla__head h4 { margin:0; font-size:14px; } .pg-tabla__head .op-muted { flex:1; margin:0; }
+  .pg-fila { display:grid; gap:8px; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); align-items:end; padding:10px 0; border-top:1px solid #f1f5f9; }
+  .pg-aviso { color:var(--warn); }
+  .pg-plan { margin-top:14px; } .pg-plan h4 { font-size:13px; margin:0 0 6px; }
+  .pg-funciones { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; margin:0; }
+  .pg-funciones li { font-size:12px; padding:3px 8px; border-radius:999px; border:1px solid var(--line); color:var(--muted); }
+  .pg-funciones li.on { color:var(--ok); border-color:#a7f3d0; background:#ecfdf5; }
 </style>
 
 <div class="op" id="op">
@@ -172,6 +204,30 @@
     {% else %}
     <p class="op-muted">Aún no tienes viajes adjudicados.</p>
     {% endif %}
+  </div>
+
+  <div class="op-section pg" id="mi-pagina">
+    <h3>9. Mi página</h3>
+    <div class="pg-head">
+      <span class="op-pill pg-estado pg-estado--{{ pagina.estado | lower | replace(' ', '-') }}" id="pg-estado">{{ pagina.estado | e }}</span>
+      <span class="op-muted" id="pg-version">{% if pagina.version_publicada %}Versión publicada v{{ pagina.version_publicada }} · {{ pagina.publicado_en | e }}{% else %}Sin publicar todavía{% endif %}</span>
+      {% if pagina.estado == 'En revisión' and pagina.enviado_en %}<span class="op-muted">Enviada el {{ pagina.enviado_en | e }}</span>{% endif %}
+    </div>
+    <div class="op-result bad" id="pg-motivo" {% if not pagina.motivo_rechazo %}hidden{% endif %}><b>Motivo del rechazo:</b> <span id="pg-motivo-texto">{{ pagina.motivo_rechazo | e }}</span></div>
+    <p class="op-muted">Edita el contenido de tu página pública. Los cambios se guardan como borrador: la página publicada no cambia hasta que ENFA apruebe tu envío a revisión.</p>
+    <div id="pg-editor"></div>
+    <div class="op-actions">
+      <button type="button" class="op-btn primary" id="pg-guardar">Guardar borrador</button>
+      <a class="op-btn" id="pg-preview" href="{{ pagina.preview_url | e }}" target="_blank" rel="noopener">Vista previa</a>
+      <button type="button" class="op-btn" id="pg-enviar" {% if pagina.estado == 'En revisión' %}disabled{% endif %}>Enviar a revisión</button>
+      <span class="op-muted" id="pg-msg"></span>
+    </div>
+    <div id="pg-result"></div>
+    <div class="pg-plan">
+      <h4>Funciones de su plan ({{ pagina.plan | e }})</h4>
+      <ul class="pg-funciones">{% for f in pagina.funciones %}<li class="{{ 'on' if f.incluida else 'off' }}">{{ f.etiqueta | e }}: {{ 'Sí' if f.incluida else 'No' }}</li>{% endfor %}</ul>
+      <p class="op-muted">Límites del plan {{ pagina.plan | e }}: {{ pagina.limites.galeria }} fotos, {{ pagina.limites.clientes }} clientes, {{ pagina.limites.testimonios }} testimonios{% if pagina.limites.faq %}, preguntas frecuentes incluidas{% else %}, sin preguntas frecuentes{% endif %}. Las filas que excedan tu plan se conservan pero no se muestran.</p>
+    </div>
   </div>
 
   <div class="op-save">
@@ -402,6 +458,173 @@ document.querySelectorAll("[data-avanzar]").forEach((btn) => {
       msg.textContent = r.whatsapp_publico ? `Guardado: ${r.whatsapp_publico}.` : (r.en_uso ? `Sin número público: se usa ${r.en_uso}.` : "Sin número de WhatsApp.");
     }).catch(() => {}).always(() => { btn.disabled = false; });
   });
+})();
+</script>
+<script>
+// "Mi página" (Landing P4, spec 8): the draft editor. The server (api.landing + the Pagina Transportista controller)
+// is the source of truth; here only the live helpers: counters, the contrast warning (the WCAG formula of
+// landing/colores.py), plan limits, image upload (multipart to subir_imagen) and the three actions.
+(() => {
+  const PG = {{ pagina | tojson }};
+  const root = document.getElementById("pg-editor");
+  if (!root) return;
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const B = PG.borrador, LIM = PG.limites, MAX = PG.maximos, DEF = PG.colores_default;
+
+  const hex6 = (v) => { const s = String(v || "").trim(); if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toUpperCase(); if (/^#[0-9a-fA-F]{3}$/.test(s)) return ("#" + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toUpperCase(); return null; };
+  const lum = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4))); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const contraste = (a, b) => { const la = lum(a), lb = lum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
+  const colorDe = (k) => hex6(B["color_" + k]) || DEF[k];
+
+  const TEXTOS = [["titulo_hero", "Título principal", MAX.titulo_hero, "input"], ["subtitulo_hero", "Subtítulo", MAX.subtitulo_hero, "textarea"], ["quienes_somos", "¿Quiénes somos?", MAX.quienes_somos, "textarea"]];
+  const COLORES = [["primario", "Color primario"], ["secundario", "Color secundario"], ["fondo", "Color de fondo"], ["texto", "Color del texto"]];
+  const MOSTRAR = [["mostrar_unidades", "Unidades"], ["mostrar_cobertura", "Cobertura"], ["mostrar_rutas", "Rutas"], ["mostrar_horario", "Horario"]];
+  const SIN_LIMITE = 999;
+  const TABLAS = {
+    galeria: { titulo: "Galería", limite: LIM.galeria, unidad: "fotos", campos: [["imagen", "Imagen", "imagen"], ["descripcion", "Descripción", "text", MAX.descripcion]] },
+    clientes: { titulo: "Clientes", limite: LIM.clientes, unidad: "clientes", campos: [["nombre", "Nombre", "text", MAX.nombre], ["logo", "Logo", "imagen"], ["consentimiento", "El cliente autorizó mostrarlo", "check"]] },
+    testimonios: { titulo: "Testimonios", limite: LIM.testimonios, unidad: "testimonios", campos: [["autor", "Autor", "text", MAX.autor], ["empresa", "Empresa", "text", MAX.empresa], ["texto", "Texto", "textarea", MAX.texto], ["consentimiento", "El autor autorizó publicarlo", "check"]] },
+    preguntas: { titulo: "Preguntas frecuentes", limite: LIM.faq ? SIN_LIMITE : 0, unidad: "preguntas", campos: [["pregunta", "Pregunta", "text", MAX.pregunta], ["respuesta", "Respuesta", "textarea", MAX.respuesta]] },
+  };
+
+  const thumb = (url) => (url ? `<img src="${esc(url)}" alt="" class="pg-thumb">` : '<span class="pg-thumb">Sin imagen</span>');
+  const contador = (v, max) => `<small class="pg-cont">${String(v || "").length} / ${max}</small>`;
+  function campoTexto([k, label, max, tipo]) {
+    const v = esc(B[k]);
+    const ctl = tipo === "textarea" ? `<textarea data-k="${k}" maxlength="${max}" rows="${k === "quienes_somos" ? 5 : 2}">${v}</textarea>` : `<input type="text" data-k="${k}" maxlength="${max}" value="${v}">`;
+    return `<label class="pg-campo"><span>${label} <small class="pg-cont" data-cont="${k}">${String(B[k] || "").length} / ${max}</small></span>${ctl}</label>`;
+  }
+  function campoImagen(k, label) {
+    return `<div class="pg-campo"><span>${label}</span><div class="pg-imagen__fila">${thumb(B[k])}<input type="file" accept="image/jpeg,image/png,image/webp" data-upload="${k}">
+      <button type="button" class="op-btn small" data-quitar="${k}" ${B[k] ? "" : "hidden"}>Quitar</button></div><small class="op-muted">JPG, PNG o WebP, máximo ${PG.max_imagen_mb} MB.</small></div>`;
+  }
+  function campoColor([k, label]) {
+    return `<label class="pg-campo"><span>${label}</span><span class="pg-color__fila"><input type="color" data-color="${k}" value="${colorDe(k)}">
+      <input type="text" data-colortxt="${k}" value="${esc(B["color_" + k] || "")}" placeholder="${DEF[k]}" maxlength="7"></span></label>`;
+  }
+  function celdaFila(t, i, f, [c, label, tipo, max]) {
+    if (tipo === "imagen") return `<div class="pg-fila__img">${thumb(f[c])}<input type="file" accept="image/jpeg,image/png,image/webp" data-upload-fila="${t}" data-i="${i}" data-c="${c}"></div>`;
+    if (tipo === "check") return `<label class="pg-check"><input type="checkbox" data-t="${t}" data-i="${i}" data-c="${c}" ${f[c] ? "checked" : ""}> ${label}</label>`;
+    if (tipo === "textarea") return `<label class="pg-campo"><span>${label} ${contador(f[c], max)}</span><textarea data-t="${t}" data-i="${i}" data-c="${c}" maxlength="${max}" rows="2">${esc(f[c])}</textarea></label>`;
+    return `<label class="pg-campo"><span>${label} ${contador(f[c], max)}</span><input type="text" data-t="${t}" data-i="${i}" data-c="${c}" maxlength="${max}" value="${esc(f[c])}"></label>`;
+  }
+  function tabla(t) {
+    const d = TABLAS[t], filas = B[t] || [];
+    const conLimite = d.limite < SIN_LIMITE;
+    const cuenta = conLimite ? `${filas.length} de ${d.limite} ${d.unidad}, plan ${esc(PG.plan)}` : `${filas.length} ${d.unidad}`;
+    const extra = conLimite && filas.length > d.limite ? ` <span class="pg-aviso">El plan permite ${d.limite}: las filas de más se conservan pero no se muestran.</span>` : "";
+    const body = filas.map((f, i) => `<div class="pg-fila">${d.campos.map((campo) => celdaFila(t, i, f, campo)).join("")}
+      <button type="button" class="op-btn small" data-del-fila="${t}" data-i="${i}" title="Quitar">✕</button></div>`).join("");
+    const nota = d.limite === 0 && !filas.length ? '<p class="op-muted">No incluido en tu plan.</p>' : (!filas.length ? '<p class="op-muted">Sin elementos.</p>' : "");
+    return `<div class="pg-tabla" data-tabla="${t}"><div class="pg-tabla__head"><h4>${d.titulo}</h4><span class="op-muted">${cuenta}${extra}</span>
+      <button type="button" class="op-btn small" data-add-fila="${t}" ${filas.length < d.limite ? "" : "disabled"}>Añadir</button></div>${body}${nota}</div>`;
+  }
+  function pinta() {
+    root.innerHTML = `<div class="pg-grid">${TEXTOS.map(campoTexto).join("")}
+      <label class="pg-campo"><span>Años de experiencia</span><input type="number" min="0" max="99" data-k="anos_experiencia" value="${esc(B.anos_experiencia || "")}"></label>
+      ${campoImagen("logo", "Logo")}${campoImagen("imagen_hero", "Imagen principal")}
+      <div class="pg-colores">${COLORES.map(campoColor).join("")}<div class="pg-swatch" id="pg-swatch"><span class="pg-swatch__hero">Tu página</span><span class="pg-swatch__btn">Botón</span></div><div class="pg-contraste" id="pg-contraste"></div></div>
+      <div class="pg-mostrar"><span>Secciones visibles</span>${MOSTRAR.map(([k, l]) => `<label class="pg-check"><input type="checkbox" data-k="${k}" ${B[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
+    </div>${Object.keys(TABLAS).map(tabla).join("")}`;
+    pintaColores();
+  }
+  function pintaColores() {
+    const fondo = colorDe("fondo"), texto = colorDe("texto"), prim = colorDe("primario"), sec = colorDe("secundario");
+    const sw = document.getElementById("pg-swatch");
+    sw.style.background = fondo; sw.style.color = texto;
+    const btn = sw.querySelector(".pg-swatch__btn");
+    btn.style.background = prim; btn.style.color = contraste("#FFFFFF", prim) >= contraste("#212529", prim) ? "#FFFFFF" : "#212529";
+    sw.querySelector(".pg-swatch__hero").style.borderColor = sec;
+    const invalidos = COLORES.filter(([k]) => B["color_" + k] && !hex6(B["color_" + k])).map(([, l]) => l);
+    const ratio = contraste(texto, fondo);
+    const el = document.getElementById("pg-contraste");
+    el.className = "pg-contraste " + (invalidos.length || ratio < PG.min_contraste ? "bad" : "ok");
+    el.textContent = invalidos.length ? `Color inválido (${invalidos.join(", ")}): usa el formato #RRGGBB.`
+      : `Contraste texto/fondo ${ratio.toFixed(2)}:1 ${ratio < PG.min_contraste ? "— insuficiente, se requiere al menos " + PG.min_contraste + ":1" : "— correcto"}.`;
+  }
+
+  root.addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.dataset.k && el.type !== "checkbox") {
+      B[el.dataset.k] = el.value;
+      const c = root.querySelector(`[data-cont="${el.dataset.k}"]`); if (c) c.textContent = `${el.value.length} / ${el.maxLength}`;
+    }
+    if (el.dataset.color) { B["color_" + el.dataset.color] = el.value.toUpperCase(); root.querySelector(`[data-colortxt="${el.dataset.color}"]`).value = el.value.toUpperCase(); pintaColores(); }
+    if (el.dataset.colortxt) { B["color_" + el.dataset.colortxt] = el.value.trim(); const h = hex6(el.value); if (h) root.querySelector(`[data-color="${el.dataset.colortxt}"]`).value = h; pintaColores(); }
+    if (el.dataset.t && el.type !== "checkbox") {
+      B[el.dataset.t][+el.dataset.i][el.dataset.c] = el.value;
+      const c = el.closest("label") && el.closest("label").querySelector(".pg-cont"); if (c && el.maxLength > 0) c.textContent = `${el.value.length} / ${el.maxLength}`;
+    }
+  });
+  root.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.type === "checkbox" && el.dataset.k) B[el.dataset.k] = el.checked ? 1 : 0;
+    if (el.type === "checkbox" && el.dataset.t) B[el.dataset.t][+el.dataset.i][el.dataset.c] = el.checked ? 1 : 0;
+    if (el.dataset.upload) subir(el.files[0], el.dataset.upload, (url) => { B[el.dataset.upload] = url; pinta(); });
+    if (el.dataset.uploadFila) subir(el.files[0], el.dataset.uploadFila, (url) => { B[el.dataset.uploadFila][+el.dataset.i][el.dataset.c] = url; pinta(); });
+  });
+  root.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.quitar) { B[b.dataset.quitar] = ""; pinta(); }
+    if (b.dataset.addFila) { const t = b.dataset.addFila; B[t] = B[t] || []; B[t].push(Object.fromEntries(TABLAS[t].campos.map(([c, , tipo]) => [c, tipo === "check" ? 0 : ""]))); pinta(); }
+    if (b.dataset.delFila) { B[b.dataset.delFila].splice(+b.dataset.i, 1); pinta(); }
+  });
+
+  const msg = (t) => { document.getElementById("pg-msg").textContent = t; };
+  const caja = (clase, html) => { document.getElementById("pg-result").innerHTML = html ? `<div class="op-result ${clase}">${html}</div>` : ""; };
+  const errorDe = (err) => {
+    try {
+      const raw = (err && err.responseJSON && err.responseJSON._server_messages) || (err && err._server_messages) || "";
+      const m = raw ? JSON.parse(raw).map((x) => { try { return JSON.parse(x).message; } catch (_) { return x; } }).join(" ") : "";
+      return m || "No se pudo completar la operación.";
+    } catch (_) { return "No se pudo completar la operación."; }
+  };
+
+  function subir(file, campo, hecho) {
+    if (!file) return;
+    if (file.size > PG.max_imagen_mb * 1024 * 1024) { caja("bad", `La imagen supera ${PG.max_imagen_mb} MB.`); return; }
+    const fd = new FormData(); fd.append("slug", PG.slug); fd.append("campo", campo); fd.append("file", file, file.name);
+    msg("Subiendo imagen…");
+    fetch("/api/method/enfa_marketplace.api.landing.subir_imagen", { method: "POST", credentials: "same-origin", body: fd,
+      headers: { "X-Frappe-CSRF-Token": frappe.csrf_token, Accept: "application/json" } })
+      .then(async (r) => { const j = await r.json(); if (!r.ok) throw j; return j.message; })
+      .then((r) => { msg(""); caja("", `Imagen subida (${r.archivos} de ${r.maximo} archivos de la página). Recuerda guardar el borrador.`); hecho(r.file_url); })
+      .catch((err) => { msg(""); caja("bad", esc(errorDe(err))); });
+  }
+  function estadoUI(r) {
+    const pill = document.getElementById("pg-estado");
+    pill.textContent = r.estado; pill.className = "op-pill pg-estado pg-estado--" + r.estado.toLowerCase().replace(/\s+/g, "-");
+    document.getElementById("pg-version").textContent = r.version_publicada ? `Versión publicada v${r.version_publicada} · ${r.publicado_en}` : "Sin publicar todavía";
+    document.getElementById("pg-motivo").hidden = !r.motivo_rechazo;
+    document.getElementById("pg-motivo-texto").textContent = r.motivo_rechazo || "";
+    document.getElementById("pg-enviar").disabled = r.estado === "En revisión";
+  }
+  function datos() {
+    const d = {};
+    TEXTOS.forEach(([k]) => { d[k] = B[k] || ""; });
+    d.anos_experiencia = B.anos_experiencia === "" || B.anos_experiencia == null ? 0 : B.anos_experiencia;
+    ["logo", "imagen_hero"].forEach((k) => { d[k] = B[k] || ""; });
+    COLORES.forEach(([k]) => { d["color_" + k] = B["color_" + k] || ""; });
+    MOSTRAR.forEach(([k]) => { d[k] = B[k] ? 1 : 0; });
+    Object.keys(TABLAS).forEach((t) => {
+      d[t] = (B[t] || []).map((f) => { const o = {}; if (f.name) o.name = f.name; TABLAS[t].campos.forEach(([c]) => { o[c] = f[c] == null ? "" : f[c]; }); return o; });
+    });
+    return d;
+  }
+  document.getElementById("pg-guardar").addEventListener("click", () => {
+    const btn = document.getElementById("pg-guardar"); btn.disabled = true; msg("Guardando…"); caja("", "");
+    frappe.call({ method: "enfa_marketplace.api.landing.guardar_borrador", type: "POST", args: { slug: PG.slug, datos: JSON.stringify(datos()) } })
+      .then(({ message: r }) => { estadoUI(r); msg(""); caja("ok", "Borrador guardado. La página publicada no cambia hasta que ENFA lo apruebe: usa «Enviar a revisión» cuando esté listo."); })
+      .fail((err) => { msg(""); caja("bad", esc(errorDe(err))); })
+      .always(() => { btn.disabled = false; });
+  });
+  document.getElementById("pg-enviar").addEventListener("click", () => {
+    const btn = document.getElementById("pg-enviar"); btn.disabled = true; msg("Enviando…");
+    frappe.call({ method: "enfa_marketplace.api.landing.enviar_revision", type: "POST", args: { slug: PG.slug } })
+      .then(({ message: r }) => { estadoUI(r); msg(""); caja("ok", "Tu página está en revisión. Te avisaremos cuando se publique o si necesita cambios."); })
+      .fail((err) => { msg(""); caja("bad", esc(errorDe(err))); btn.disabled = false; });
+  });
+  pinta();
 })();
 </script>
 {% endblock %}
