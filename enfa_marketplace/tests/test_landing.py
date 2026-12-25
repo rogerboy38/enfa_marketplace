@@ -9,6 +9,8 @@ Every test rolls back to the BaseV5 savepoint. Runs on a site with allow_tests (
 
 from urllib.parse import parse_qsl, urlsplit
 
+import os
+
 import frappe
 from frappe.utils import set_request
 from frappe.website.serve import get_response
@@ -129,7 +131,7 @@ class BaseLanding(BasePublico):
 		return self.usuario_portal(DUENO, self.t1)
 
 	def css(self):
-		return open(frappe.get_app_path("enfa_marketplace", "public", "css", "landing.css"), encoding="utf-8").read()
+		return open(frappe.get_app_path("enfa_marketplace", "public", "css", "landing.bundle.css"), encoding="utf-8").read()
 
 
 def mezclar(a, b, porcentaje_a):
@@ -466,3 +468,37 @@ class TestLandingRevision(BaseLanding):
 		html = self.html(f"/transportista/{SLUG}/landing?vista_previa=1", usuario="Administrator")
 		self.assertIn('<div class="lp lp-top">', html)
 		self.assertIn('class="lp-preview"', html)
+
+
+class TestLandingP2Fix(BaseLanding):
+	"""P2-fix (instructions-26122428): esbuild bundles with hashed paths, the sticky header fix and the page language."""
+
+	def test_bundles_por_bundled_asset(self):
+		from frappe.utils.jinja_globals import bundled_asset
+
+		self.publicar()
+		html = self.html(f"/transportista/{SLUG}/landing")
+		# the template asks Frappe for the hashed path (assets.json after bench build; the entry name before it)
+		self.assertIn(f'href="{bundled_asset("landing.bundle.css")}"', html)
+		self.assertIn(f'src="{bundled_asset("landing.bundle.js")}" defer', html)
+		self.assertNotIn("/assets/enfa_marketplace/css/landing.css", html)
+		self.assertNotIn("/assets/enfa_marketplace/js/landing.js", html)
+		for archivo in ("css/landing.bundle.css", "js/landing.bundle.js"):
+			self.assertTrue(os.path.exists(frappe.get_app_path("enfa_marketplace", "public", archivo)), archivo)
+
+	def test_html_lang_sigue_el_idioma_de_la_peticion(self):
+		self.publicar()
+		anterior = frappe.local.lang
+		try:
+			frappe.local.lang = "es"
+			self.assertIn('<html lang="es"', self.html(f"/transportista/{SLUG}/landing"))
+			frappe.local.lang = "en"
+			self.assertIn('<html lang="en"', self.html(f"/transportista/{SLUG}/landing"))
+		finally:
+			frappe.local.lang = anterior
+
+	def test_css_cabecera_fija_y_banda_del_hero(self):
+		css = self.css()
+		self.assertRegex(css, r"body\.lp-body \{[^}]*height: auto;[^}]*min-height: 100vh;")  # undoes Frappe's body height 100%
+		self.assertRegex(css, r"@media \(min-width: 768px\) and \(max-width: 1023\.98px\) \{ \.lp \{ --lp-sticky: \d+px; \} \}")
+		self.assertIn(".lp-hero:not(.lp-hero--imagen) { min-height: 0; }", css)

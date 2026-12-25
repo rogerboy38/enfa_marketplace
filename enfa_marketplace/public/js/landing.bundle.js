@@ -1,5 +1,6 @@
 /* Landing P2 — carrier landing (spec 5.1, 15.2): mobile menu toggle with keyboard support and a header shadow on
-   scroll. No dependencies, no network calls; the page works without this file (the menu is then always visible). */
+   scroll. No dependencies, no network calls; the page works without this file (the menu is then always visible).
+   esbuild entry (public/js/landing.bundle.js): bench build writes dist/js/landing.bundle.<hash>.js (see landing.html). */
 (function () {
 	"use strict";
 
