@@ -25,7 +25,11 @@ MENU = [
 	("Soy cliente", "Ruta", "/login?redirect-to=/mis-viajes", "Ambas", 4, 1),
 	("Soy transportista", "Ancla", "#contacto", "Ambas", 5, 1),
 ]
-PASOS = [("Paso 1", "TODO-COPY"), ("Paso 2", "TODO-COPY"), ("Paso 3", "TODO-COPY")]
+PASOS = [
+	("Publica tu carga", "Cotiza tu flete en línea y publica tu carga en minutos."),
+	("Recibe cotizaciones", "Transportistas verificados te envían sus tarifas."),
+	("Elige y da seguimiento", "Compara, elige y sigue tu viaje hasta la entrega."),
+]
 
 # the 8 Supplier verification fields, identical to their records in fixtures/custom_field.json
 CAMPOS_VERIFICACION = [
