@@ -34,7 +34,6 @@ FEATURES_GRATIS = {
 	"historial_basico": True,
 	"multiples_vehiculos": False,
 	"carta_porte": False,
-	"insignia_verificada": False,
 	"estadisticas": False,
 	"widget_embebible": False,
 	"marca_blanca": False,  # hides "Cotizador desarrollado por Kordinia" on the widget
@@ -46,7 +45,6 @@ FEATURES_GRATIS = {
 FEATURES_PRO = {
 	"multiples_vehiculos": True,
 	"carta_porte": True,
-	"insignia_verificada": True,
 	"estadisticas": True,
 	"widget_embebible": True,
 	"marca_blanca": True,
@@ -54,6 +52,8 @@ FEATURES_PRO = {
 	"soporte_prioritario": True,
 }
 FEATURES_PREMIUM = {"api_acceso": True, "reportes_avanzados": True}
+# "insignia_verificada" is no plan feature (spec 3.5 / D6 / D9, Landing P4b): the "Verificado" badge reads only
+# Supplier.custom_verificacion_estado (enfa_marketplace.verificacion), on every plan, Gratis included.
 
 
 def features_por_plan(plan):

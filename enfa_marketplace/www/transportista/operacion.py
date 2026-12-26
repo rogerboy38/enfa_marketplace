@@ -5,6 +5,7 @@ from frappe import _
 from frappe.utils import cint
 
 from enfa_marketplace.api import landing as api_landing
+from enfa_marketplace import verificacion
 from enfa_marketplace.api.portal import COLUMNAS, DIAS, EJEMPLOS, get_operacion_transportista, supplier_del_usuario
 from enfa_marketplace.api.public import estado_widget, features_por_plan, url_publica
 from enfa_marketplace.api.transportista import viajes_adjudicados
@@ -83,6 +84,7 @@ def get_context(context):
 		},
 	}
 	context.pagina = contexto_pagina(supplier, slug)  # "Mi página", the Landing P4 editor (spec 8)
+	context.verificacion = verificacion.resumen(supplier)  # "Verificación", Landing P4b (spec 3.8): no private URL in it
 	return context
 
 
