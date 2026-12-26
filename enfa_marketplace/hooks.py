@@ -43,7 +43,8 @@ app_license = "mit"
 # page_js = {"page" : "public/js/file.js"}
 
 # include js in doctype views
-# doctype_js = {"doctype" : "public/js/doctype.js"}
+# Landing P4b (spec 3.8): verification indicator and the Operaciones buttons on the Supplier form
+doctype_js = {"Supplier": "public/js/supplier.js"}
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
@@ -425,6 +426,8 @@ doc_events = {
 		"validate": [
 			"enfa_marketplace.api.whatsapp.validar_whatsapp",
 			"enfa_marketplace.api.public.validar_pagina_publica",
+			# Landing P4b (spec 3.8): only Operaciones changes the verification state; reviewed data changes reset it
+			"enfa_marketplace.verificacion.validar_supplier",
 		],
 		# Landing P3 (spec 15.4): a Supplier change drops the carrier's cached public snapshot (enfa_landing)
 		"on_update": "enfa_marketplace.api.landing.limpiar_cache",

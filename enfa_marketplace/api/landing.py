@@ -32,7 +32,7 @@ from frappe.rate_limiter import rate_limit
 from frappe.utils import add_to_date, cint, cstr, format_datetime, get_datetime, now_datetime, validate_email_address
 from PIL import Image, ImageFile
 
-from enfa_marketplace import alta_manual, bloqueados, referidos
+from enfa_marketplace import alta_manual, bloqueados, referidos, verificacion
 from enfa_marketplace.api import public
 from enfa_marketplace.api.portal import supplier_del_usuario
 from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_transportista import (
@@ -1140,10 +1140,86 @@ def _mismo_instante(a, b):
 	return da.replace(microsecond=0) == db.replace(microsecond=0)
 
 
-def _archivo_subido():
+def _archivo_subido(mensaje=None):
 	request = getattr(frappe.local, "request", None)
 	archivos = getattr(request, "files", None) if request is not None else None
 	archivo = archivos.get("file") if archivos else None
 	if archivo is None:
-		frappe.throw(_("Adjunta una imagen."), DatosInvalidos)
+		frappe.throw(mensaje or _("Adjunta una imagen."), DatosInvalidos)
 	return archivo
+
+
+# --- P4b: carrier verification (spec 3.8, 3.5 with D6 / D9 / D10, 11; instructions-26122522) ------------------------
+# The rules live in enfa_marketplace.verificacion; these endpoints resolve the carrier (supplier_del_usuario, the same
+# gate as the editor) or the reviewer role and hand over. The documents are PRIVATE Files attached to the Supplier:
+# never served by the landing, a snapshot or a guest endpoint; only the badge is public. Verification never publishes
+# the page and aprobar never verifies.
+
+CAMPOS_DOCUMENTO_VERIFICACION = tuple(verificacion.CAMPOS_DOCUMENTO)
+
+
+@frappe.whitelist(methods=["POST"])
+def subir_documento_verificacion(slug, campo):
+	"""Multipart upload of the tax certificate or the SICT permit document: PDF, JPG or PNG by content (never by
+	extension), up to 5 MB, stored PRIVATE and attached to the Supplier field. Points the field at it, sends the
+	verification back to Sin verificar (a document changed) and drops the previous upload of that field. Owner only."""
+	supplier = supplier_del_usuario(slug)
+	if campo not in CAMPOS_DOCUMENTO_VERIFICACION:
+		frappe.throw(_("Documento no válido."), DatosInvalidos)
+	archivo = _archivo_subido(_("Adjunta el documento."))
+	contenido = archivo.stream.read(verificacion.MAX_DOCUMENTO_BYTES + 1)
+	if not contenido:
+		frappe.throw(_("Adjunta el documento."), DatosInvalidos)
+	if len(contenido) > verificacion.MAX_DOCUMENTO_BYTES:
+		frappe.throw(
+			_("El documento supera {0} MB.").format(verificacion.MAX_DOCUMENTO_BYTES // (1024 * 1024)), DatosInvalidos
+		)
+	extension = verificacion.tipo_documento(contenido)
+	if not extension:
+		frappe.throw(_("Solo se aceptan documentos PDF, JPG o PNG."), DatosInvalidos)
+	anterior = frappe.db.get_value("Supplier", supplier, campo)
+	nombre = f"{frappe.scrub(slug or supplier)}-{campo.replace('custom_', '')}-{frappe.generate_hash(length=10)}.{extension}"
+	archivo_doc = frappe.get_doc(
+		{
+			"doctype": "File",
+			"attached_to_doctype": "Supplier",
+			"attached_to_name": supplier,
+			"attached_to_field": campo,
+			"folder": "Home/Attachments",
+			"file_name": nombre,
+			"is_private": 1,
+			"content": contenido,
+		}
+	).insert(ignore_permissions=True)
+	verificacion.guardar_documento(supplier, campo, archivo_doc.file_url, anterior)
+	return {"ok": True, "campo": campo, **verificacion.resumen(supplier)}
+
+
+@frappe.whitelist(methods=["POST"])
+def enviar_verificacion(slug, rfc, permiso, tipo_permiso=None):
+	"""Owner only: RFC (12 / 13 characters, SAT format), permit number and type (only SICT qualifies), both documents
+	uploaded → En revisión. tax_id is stored only when empty or unchanged; a differing stored RFC stores nothing and
+	points the carrier to the staff."""
+	supplier = supplier_del_usuario(slug)
+	resultado = verificacion.enviar(supplier, rfc, permiso, tipo_permiso)
+	limpiar_cache(supplier)
+	return {"ok": True, **resultado}
+
+
+@frappe.whitelist(methods=["POST"])
+def verificar(supplier):
+	"""Operaciones / System Manager only: the four items present and valid → Verificado, who / when stamped. Separate
+	from the page review: it never sets the page Publicada and aprobar never verifies."""
+	supplier = cstr(supplier)
+	resultado = verificacion.verificar(supplier)
+	limpiar_cache(supplier)
+	return {"ok": True, **resultado}
+
+
+@frappe.whitelist(methods=["POST"])
+def rechazar_verificacion(supplier, motivo=None):
+	"""Operaciones / System Manager only: Rechazado with a required reason the carrier reads in its portal."""
+	supplier = cstr(supplier)
+	resultado = verificacion.rechazar(supplier, motivo)
+	limpiar_cache(supplier)
+	return {"ok": True, **resultado}

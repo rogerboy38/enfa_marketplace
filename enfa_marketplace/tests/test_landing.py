@@ -295,7 +295,7 @@ class TestLandingPlanes(BaseLanding):
 		self.assertIn("Monterrey ZZ", html)
 
 	def test_insignia_lee_verificacion_estado(self):
-		self.plan("Pro")  # features_por_plan says insignia_verificada=True: it must not count (N8)
+		self.plan("Pro")  # the badge never derives from the plan (N8; P4b removed insignia_verificada from the features)
 		self.publicar()
 		html = self.html(f"/transportista/{SLUG}/landing")
 		self.assertNotIn("lp-badge--ok", html)

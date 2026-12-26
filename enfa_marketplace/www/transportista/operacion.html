@@ -80,6 +80,12 @@
   .pg-funciones { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; margin:0; }
   .pg-funciones li { font-size:12px; padding:3px 8px; border-radius:999px; border:1px solid var(--line); color:var(--muted); }
   .pg-funciones li.on { color:var(--ok); border-color:#a7f3d0; background:#ecfdf5; }
+  .vf-grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); align-items:start; margin-top:10px; }
+  .vf-grid > * { min-width:0; }
+  .vf-doc { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .vf-doc input[type=file] { flex:1 1 100%; max-width:100%; min-width:0; width:100%; font-size:12px; }
+  .pg-estado--verificado { background:#ecfdf5; color:var(--ok); }
+  .pg-estado--sin-verificar { background:#f1f5f9; color:var(--muted); }
 </style>
 
 <div class="op" id="op">
@@ -233,6 +239,31 @@
       <ul class="pg-funciones">{% for f in pagina.funciones %}<li class="{{ 'on' if f.incluida else 'off' }}">{{ f.etiqueta | e }}: {{ 'Sí' if f.incluida else 'No' }}</li>{% endfor %}</ul>
       <p class="op-muted">Límites del plan {{ pagina.plan | e }}: {{ pagina.limites.galeria }} fotos, {{ pagina.limites.clientes }} clientes, {{ pagina.limites.testimonios }} testimonios{% if pagina.limites.faq %}, preguntas frecuentes incluidas{% else %}, sin preguntas frecuentes{% endif %}. Las filas que excedan tu plan se conservan pero no se muestran.</p>
     </div>
+  </div>
+
+  <div class="op-section vf" id="verificacion">
+    <h3>10. Verificación</h3>
+    <div class="pg-head">
+      <span class="op-pill pg-estado pg-estado--{{ verificacion.estado | lower | replace(' ', '-') }}" id="vf-estado">{{ verificacion.estado | e }}</span>
+      <span class="op-muted" id="vf-detalle">{% if verificacion.estado == 'Verificado' and verificacion.verificado_en %}Verificado el {{ verificacion.verificado_en | e }}{% elif verificacion.estado == 'En revisión' %}ENFA revisa tus documentos{% endif %}</span>
+    </div>
+    <div class="op-result bad" id="vf-motivo" {% if not verificacion.motivo %}hidden{% endif %}><b>Motivo del rechazo:</b> <span id="vf-motivo-texto">{{ verificacion.motivo | e }}</span></div>
+    <p class="op-muted">La insignia «Verificado» de tu página pública aparece cuando ENFA revisa tu RFC y tu permiso SICT (federal). Está disponible en todos los planes. Los documentos que subas son privados: solo el personal de ENFA los ve; en tu página solo se muestra la insignia.</p>
+    <div class="vf-grid">
+      <label class="pg-campo"><span>RFC</span><input type="text" id="vf-rfc" maxlength="13" value="{{ verificacion.rfc | e }}" {% if verificacion.rfc_bloqueado %}readonly title="Para cambiar el RFC registrado, contacta al personal de ENFA"{% endif %}>{% if verificacion.rfc_bloqueado %}<small class="op-muted">RFC registrado; para cambiarlo, contacta al personal de ENFA.</small>{% endif %}</label>
+      <label class="pg-campo"><span>Número de permiso SICT</span><input type="text" id="vf-permiso" maxlength="{{ verificacion.max_permiso }}" value="{{ verificacion.permiso | e }}"></label>
+      <label class="pg-campo"><span>Tipo de permiso</span><select id="vf-tipo">{% for t in verificacion.tipos_permiso %}<option value="{{ t }}">{{ 'SICT (federal)' if t == 'SICT' else t }}</option>{% endfor %}</select><small class="op-muted">Solo el permiso SICT federal califica; los estatales o locales no.</small></label>
+      {% for campo, d in verificacion.documentos.items() %}
+      <div class="pg-campo"><span>{{ d.etiqueta | e }} (PDF, JPG o PNG, máx. {{ verificacion.max_mb }} MB)</span>
+        <div class="vf-doc"><span class="op-muted" id="vf-doc-{{ campo }}">{% if d.cargado %}Cargado: {{ d.nombre | e }} · {{ d.fecha | e }}{% else %}Sin cargar{% endif %}</span>
+          <input type="file" accept="application/pdf,image/jpeg,image/png" data-vf-doc="{{ campo }}"></div></div>
+      {% endfor %}
+    </div>
+    <div class="op-actions">
+      <button type="button" class="op-btn primary" id="vf-enviar">Enviar a verificación</button>
+      <span class="op-muted" id="vf-msg"></span>
+    </div>
+    <div id="vf-result"></div>
   </div>
 
   <div class="op-save">
@@ -677,6 +708,56 @@ document.querySelectorAll("[data-avanzar]").forEach((btn) => {
       .fail((err) => { msg(""); caja("bad", esc(errorDe(err))); btn.disabled = false; });
   });
   pinta();
+})();
+</script>
+<script>
+// "Verificación" (Landing P4b, spec 3.8): private document uploads (multipart to subir_documento_verificacion) and the
+// request (enviar_verificacion). The server owns the state (the carrier never sets it) and the files stay private.
+(() => {
+  const VF = {{ verificacion | tojson }};
+  const root = document.getElementById("verificacion");
+  if (!root) return;
+  const slug = {{ slug | tojson }};
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const msg = (t) => { document.getElementById("vf-msg").textContent = t; };
+  const caja = (clase, html) => { document.getElementById("vf-result").innerHTML = html ? `<div class="op-result ${clase}">${html}</div>` : ""; };
+  const errorDe = (err) => {
+    try {
+      const raw = (err && err.responseJSON && err.responseJSON._server_messages) || (err && err._server_messages) || "";
+      const m = raw ? JSON.parse(raw).map((x) => { try { return JSON.parse(x).message; } catch (_) { return x; } }).join(" ") : "";
+      return m || "No se pudo completar la operación.";
+    } catch (_) { return "No se pudo completar la operación."; }
+  };
+  function estadoUI(r) {
+    const pill = document.getElementById("vf-estado");
+    pill.textContent = r.estado; pill.className = "op-pill pg-estado pg-estado--" + r.estado.toLowerCase().replace(/\s+/g, "-");
+    document.getElementById("vf-detalle").textContent = r.estado === "Verificado" && r.verificado_en ? `Verificado el ${r.verificado_en}` : (r.estado === "En revisión" ? "ENFA revisa tus documentos" : "");
+    document.getElementById("vf-motivo").hidden = !r.motivo;
+    document.getElementById("vf-motivo-texto").textContent = r.motivo || "";
+    Object.keys(r.documentos || {}).forEach((campo) => { const d = r.documentos[campo], el = document.getElementById("vf-doc-" + campo); if (el) el.textContent = d.cargado ? `Cargado: ${d.nombre} · ${d.fecha}` : "Sin cargar"; });
+    if (r.rfc_bloqueado) { const rfc = document.getElementById("vf-rfc"); rfc.value = r.rfc; rfc.readOnly = true; }
+  }
+  root.addEventListener("change", (e) => {
+    const el = e.target;
+    if (!el.dataset.vfDoc || !el.files || !el.files[0]) return;
+    const file = el.files[0];
+    if (file.size > VF.max_mb * 1024 * 1024) { caja("bad", `El documento supera ${VF.max_mb} MB.`); el.value = ""; return; }
+    const fd = new FormData(); fd.append("slug", slug); fd.append("campo", el.dataset.vfDoc); fd.append("file", file, file.name);
+    msg("Subiendo documento…");
+    fetch("/api/method/enfa_marketplace.api.landing.subir_documento_verificacion", { method: "POST", credentials: "same-origin", body: fd,
+      headers: { "X-Frappe-CSRF-Token": frappe.csrf_token, Accept: "application/json" } })
+      .then(async (r) => { const j = await r.json(); if (!r.ok) throw j; return j.message; })
+      .then((r) => { msg(""); estadoUI(r); caja("ok", "Documento cargado (privado). Si ya habías enviado la solicitud, vuelve a enviarla."); })
+      .catch((err) => { msg(""); caja("bad", esc(errorDe(err))); })
+      .finally(() => { el.value = ""; });
+  });
+  document.getElementById("vf-enviar").addEventListener("click", () => {
+    const btn = document.getElementById("vf-enviar"); btn.disabled = true; msg("Enviando…"); caja("", "");
+    frappe.call({ method: "enfa_marketplace.api.landing.enviar_verificacion", type: "POST", args: { slug, rfc: document.getElementById("vf-rfc").value, permiso: document.getElementById("vf-permiso").value, tipo_permiso: document.getElementById("vf-tipo").value } })
+      .then(({ message: r }) => { msg(""); estadoUI(r); caja("ok", "Solicitud enviada. ENFA revisará tu RFC y tu permiso SICT; aquí verás el resultado."); })
+      .fail((err) => { msg(""); caja("bad", esc(errorDe(err))); })
+      .always(() => { btn.disabled = false; });
+  });
 })();
 </script>
 {% endblock %}
