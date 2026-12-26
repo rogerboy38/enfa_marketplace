@@ -30,6 +30,7 @@ from enfa_marketplace.www.transportista import operacion as www_operacion
 
 INTRUSO = "zz-verificacion-otro@example.com"  # portal user of carrier 2
 OPS = "zz-verificacion-ops@example.com"  # Operaciones
+DESK = "zz-verificacion-desk@example.com"  # a Desk user outside Operaciones / System Manager (Sales User)
 RFC_EMPRESA = "ABC010101AB1"  # 12 characters
 RFC_PERSONA = "ABCD010101AB1"  # 13 characters
 PALABRAS_PROHIBIDAS = re.compile(r"garantiz|certificad|asegurad", re.I)
@@ -53,10 +54,11 @@ class TestVerificacion(BaseLanding):
 		super().setUp()
 		api_landing.limpiar_cache_todo()
 		self.dueno()
-		if not frappe.db.exists("User", OPS):
-			frappe.get_doc(
-				{"doctype": "User", "email": OPS, "first_name": "ZZ Ops", "send_welcome_email": 0, "roles": [{"role": "Operaciones"}]}
-			).insert(ignore_permissions=True)
+		for email, nombre, rol in ((OPS, "ZZ Ops", "Operaciones"), (DESK, "ZZ Desk", "Sales User")):
+			if not frappe.db.exists("User", email):
+				frappe.get_doc(
+					{"doctype": "User", "email": email, "first_name": nombre, "send_welcome_email": 0, "roles": [{"role": rol}]}
+				).insert(ignore_permissions=True)
 		frappe.db.set_value(
 			"Supplier",
 			self.t1,
@@ -148,6 +150,26 @@ class TestVerificacion(BaseLanding):
 
 	def publico_en_disco(self, url):
 		return os.path.exists(frappe.get_site_path("public", "files", url.rsplit("/", 1)[1]))
+
+	def archivo_de(self, usuario, nombre, contenido, is_private=1, **campos):
+		"""An ordinary File owned by `usuario` (its own earlier upload), created past the permission check."""
+		frappe.set_user(usuario)
+		try:
+			return frappe.get_doc({"doctype": "File", "file_name": nombre, "is_private": is_private, "content": contenido, **campos}).insert(ignore_permissions=True)
+		finally:
+			frappe.set_user("Administrator")
+
+	def verificado_con(self, contenido):
+		"""t1 verified with these bytes as its tax certificate (and a PNG permit): the certificate's File row."""
+		self.subir(contenido, "custom_constancia_fiscal", nombre="constancia.pdf")
+		self.subir(png_bytes(), "custom_permiso_sict_documento", nombre="permiso.png")
+		frappe.db.set_value("Supplier", self.t1, {"tax_id": RFC_EMPRESA, "custom_permiso_sict_numero": "SICT-1"})
+		self.enviar(permiso="SICT-1")
+		self.verificar()
+		return self.archivo("custom_constancia_fiscal")
+
+	def estados(self):
+		return tuple(frappe.db.get_value("Supplier", s, "custom_verificacion_estado") for s in (self.t1, self.t2))
 
 	# --- tests ---------------------------------------------------------------------------------------------------
 
@@ -438,6 +460,7 @@ class TestVerificacion(BaseLanding):
 		self.assertIn("enfa_marketplace.verificacion.supplier_renombrado", frappe.get_hooks("doc_events").get("Supplier", {}).get("after_rename", []))
 		for evento in ("on_update", "on_trash"):
 			self.assertIn("enfa_marketplace.verificacion.archivo_verificacion_cambiado", frappe.get_hooks("doc_events").get("File", {}).get(evento, []))
+		self.assertIn("enfa_marketplace.verificacion.validar_archivo", frappe.get_hooks("doc_events").get("File", {}).get("validate", []))
 		self.assertIn("enfa_marketplace.verificacion.permiso_archivo", frappe.get_hooks("has_permission").get("File", []))
 
 	def solicitud_lista(self, permiso="SICT-1"):
@@ -680,12 +703,15 @@ class TestVerificacion(BaseLanding):
 		self.assertEqual(self.descargar(constancia.file_url, OPS).status_code, 200)
 		self.assertEqual(self.sup("custom_verificacion_estado").custom_verificacion_estado, "Verificado")
 		self.assertIn("lp-badge--ok", self.html(f"/transportista/{SLUG}/landing"))
-		# the staff deletes the copy: the document and the verification stay (Frappe keeps the disk file while a row shares the content)
+		# the staff deletes the copy: the disk file stays (Frappe keeps it while a row shares the content) but a File that
+		# referenced the certificate went away, so the verification starts over (re-review 3); the carrier re-sends as is
 		frappe.delete_doc("File", copiado.name)
 		constancia.reload()
 		self.assertTrue(constancia.exists_on_disk())
 		self.assertEqual(self.descargar(constancia.file_url, OPS).status_code, 200)
-		self.assertEqual(self.sup("custom_verificacion_estado").custom_verificacion_estado, "Verificado")
+		self.assertEqual(self.sup("custom_verificacion_estado").custom_verificacion_estado, "Sin verificar")
+		self.assertEqual(self.enviar(permiso="SICT-1")["estado"], "En revisión")
+		self.assertEqual(self.verificar()["estado"], "Verificado")
 		# a second carrier verified with the same bytes; the staff makes a copy public: Frappe rewrites every row with that
 		# content (the two certificates included), so both Suppliers go back to Sin verificar and the badge goes
 		frappe.get_doc({"doctype": "File", "attached_to_doctype": "Supplier", "attached_to_name": self.t2, "attached_to_field": "custom_constancia_fiscal", "file_name": "t2.pdf", "is_private": 1, "content": mismo}).insert(ignore_permissions=True)
@@ -849,3 +875,186 @@ class TestVerificacion(BaseLanding):
 		for cifrado in (pdf_cifrado(user_password="clave-zz"), pdf_cifrado(user_password="clave-zz", owner_password="otra-zz", algorithm="AES-256")):
 			self.assertEqual(verificacion.documento_legible(cifrado, "pdf"), "cifrado")
 			self.assert400(self.subir, cifrado, nombre="cifrado.pdf", texto="protegido con contraseña")
+
+	def test_f3_otra_ortografia_de_la_url(self):
+		"""Re-review 3 (Comet routes 1 and 2): Frappe moves and deletes disk files by the LAST SEGMENT of any File URL,
+		so an ordinary file of any user spelled /private/files//x.pdf, /private/files/./x.pdf, /files//x.pdf, with a
+		trailing slash, an escape or a remote host reaches the certificate's disk file. A portal carrier changes no
+		File row at all; a Desk user outside Operaciones cannot point a file at a certificate in any spelling; nobody
+		saves a URL outside its normal form; the staff's normal-form repoint resets the verification, and the disk file
+		that deletion then takes away counts as a missing document."""
+		self.publicar()
+		constancia = self.verificado_con(pdf_bytes((46, 46, 46)))
+		nombre = constancia.file_url.rsplit("/", 1)[1]
+		raras = (f"/private/files//{nombre}", f"/private/files/./{nombre}", f"/files//{nombre}", f"/private/files/{nombre}/", f"/private/files/x/../{nombre}", "/private/files/" + nombre.replace(".", "%2E", 1))
+		normales = (f"https://ajeno.example/a/{nombre}", f"/private/files/{nombre}")  # the form check passes these; the disk name catches them
+		for u in raras:
+			self.assertFalse(verificacion.url_normal(u), u)
+		for u in normales:
+			self.assertTrue(verificacion.url_normal(u), u)
+		for u in raras + normales:
+			self.assertIn(nombre, verificacion.nombres_disco(u), u)
+		# a Desk user outside Operaciones with an ordinary private file of its own: free to change it, never towards a certificate
+		propio = self.archivo_de(DESK, "propio-desk.txt", b"archivo del desk zz")
+		url_propio = propio.file_url  # Frappe may suffix the name (a leftover of an earlier run on disk): compare with the stored URL
+		self.assertTrue(verificacion.permiso_archivo(propio, "write", DESK) and verificacion.permiso_archivo(propio, "delete", DESK))
+		for u in raras + normales:
+			for valores in ({"file_url": u, "is_private": 0}, {"file_url": u}, {"thumbnail_url": u}):
+				self.assertIs(self.intentar(lambda: frappe.client.set_value("File", propio.name, valores), DESK), frappe.PermissionError, (u, valores))
+			self.assertIs(self.intentar(lambda: frappe.get_doc({"doctype": "File", "file_name": "colado.txt", "is_private": 1, "file_url": u}).insert(), DESK), frappe.PermissionError, u)
+		propio.reload()
+		self.assertEqual((propio.file_url, propio.is_private, propio.thumbnail_url or None), (url_propio, 1, None))
+		# the portal carrier: no change, delete or share of any File row through the API, not even a harmless one of its own
+		mio = self.archivo_de(DUENO, "propio-portal.txt", b"archivo del portal zz")
+		self.assertFalse(verificacion.permiso_archivo(mio, "write", DUENO) or verificacion.permiso_archivo(mio, "delete", DUENO) or verificacion.permiso_archivo(mio, "share", DUENO))
+		self.assertTrue(verificacion.permiso_archivo(mio, "read", DUENO) and verificacion.permiso_archivo(mio, "create", DUENO))
+		self.assertIs(self.intentar(lambda: frappe.client.set_value("File", mio.name, "file_name", "otro.txt")), frappe.PermissionError)
+		self.assertIs(self.intentar(lambda: frappe.client.set_value("File", mio.name, {"file_url": raras[0], "is_private": 0})), frappe.PermissionError)
+		self.assertIs(self.intentar(lambda: frappe.client.delete("File", mio.name)), frappe.PermissionError)
+		# the certificate is untouched: private on disk, no public copy, guest 403, staff 200, Verificado, badge
+		constancia.reload()
+		self.assertEqual((constancia.is_private, constancia.file_url.endswith("/" + nombre), constancia.exists_on_disk()), (1, True, True))
+		self.assertFalse(self.publico_en_disco(constancia.file_url))
+		self.assertIs(self.descargar(constancia.file_url, "Guest"), Forbidden)
+		self.assertEqual(self.descargar(constancia.file_url, OPS).status_code, 200)
+		self.assertEqual(self.sup("custom_verificacion_estado").custom_verificacion_estado, "Verificado")
+		self.assertIn("lp-badge--ok", self.html(f"/transportista/{SLUG}/landing"))
+		# nobody saves a URL outside its normal form, the staff included: the hook's verdict for every spelling, and the
+		# save itself for the spellings Frappe's own checks let through (file_url) or never look at (thumbnail_url)
+		for u in raras:
+			for campo in verificacion.CAMPOS_DISCO:
+				d = frappe.get_doc("File", propio.name)
+				d.set(campo, u)
+				self.assert400(verificacion.validar_archivo, d, texto="forma normal")
+			self.assert400(frappe.client.set_value, "File", propio.name, "thumbnail_url", u, texto="forma normal")
+		for u in raras[:2]:
+			self.assert400(frappe.client.set_value, "File", propio.name, "file_url", u, texto="forma normal")
+		frappe.local.message_log = []
+		propio.reload()
+		self.assertEqual((propio.file_url, propio.thumbnail_url or None), (url_propio, None))
+		# the staff points its own file at the certificate in normal form: allowed, and the verification starts over
+		d = frappe.get_doc("File", propio.name)
+		d.file_url = constancia.file_url
+		d.save()
+		self.assertEqual(self.sup("custom_verificacion_estado", "custom_verificado_por"), {"custom_verificacion_estado": "Sin verificar", "custom_verificado_por": None})
+		self.assertNotIn("lp-badge--ok", self.html(f"/transportista/{SLUG}/landing"))
+		# deleting that file takes the certificate's disk file with it (Frappe deletes by the last segment): a missing document
+		frappe.delete_doc("File", propio.name)
+		constancia.reload()
+		self.assertFalse(constancia.exists_on_disk())
+		self.assertFalse(verificacion.documento_privado(constancia.file_url))
+		self.assertIn("Constancia", " ".join(verificacion.faltantes(self.sup("tax_id", "custom_constancia_fiscal", "custom_permiso_sict_numero", "custom_permiso_sict_documento"))))
+		self.assertFalse(verificacion.resumen(self.t1)["documentos"]["custom_constancia_fiscal"]["cargado"])
+		self.assert400(self.enviar, permiso="SICT-2", texto="Sube el documento: Constancia")
+
+	def test_f3_thumbnail_url(self):
+		"""Re-review 3 (Comet route 3): Frappe deletes a File's thumbnail by the last segment of thumbnail_url whatever
+		the row's own file, so a thumbnail_url naming a certificate deletes it when the row goes. A portal carrier or a
+		Desk user outside Operaciones cannot set it (any spelling); the staff can, in normal form only, and that resets
+		the verification; the deletion then leaves a missing document the carrier re-uploads."""
+		self.publicar()
+		constancia = self.verificado_con(pdf_bytes((47, 47, 47)))
+		nombre = constancia.file_url.rsplit("/", 1)[1]
+		propio = self.archivo_de(DESK, "miniatura-desk.txt", b"archivo del desk zz")
+		mio = self.archivo_de(DUENO, "miniatura-portal.txt", b"archivo del portal zz")
+		for u in (constancia.file_url, f"/private/files//{nombre}", f"/files/{nombre}", f"https://ajeno.example/{nombre}", f"/private/files/{nombre}/"):
+			self.assertIs(self.intentar(lambda: frappe.client.set_value("File", propio.name, "thumbnail_url", u), DESK), frappe.PermissionError, u)
+			self.assertIs(self.intentar(lambda: frappe.client.set_value("File", mio.name, "thumbnail_url", u)), frappe.PermissionError, u)
+			d = frappe.get_doc("File", propio.name)
+			d.thumbnail_url = u
+			self.assertFalse(verificacion.permiso_archivo(d, "write", DESK), u)
+		for d in (propio, mio):
+			d.reload()
+			self.assertIsNone(d.thumbnail_url or None)
+		constancia.reload()
+		self.assertTrue(constancia.exists_on_disk())
+		self.assertEqual(self.sup("custom_verificacion_estado").custom_verificacion_estado, "Verificado")
+		# the staff may set it, in normal form only, and that resets the verification
+		self.assert400(frappe.client.set_value, "File", propio.name, "thumbnail_url", f"/private/files//{nombre}", texto="forma normal")
+		frappe.client.set_value("File", propio.name, "thumbnail_url", constancia.file_url)
+		self.assertEqual(self.sup("custom_verificacion_estado", "custom_verificado_por"), {"custom_verificacion_estado": "Sin verificar", "custom_verificado_por": None})
+		constancia.reload()
+		self.assertTrue(constancia.exists_on_disk())
+		# deleting that file deletes the certificate's disk file (Frappe: the thumbnail by its last segment) → a missing document, re-uploaded by the carrier
+		frappe.delete_doc("File", propio.name)
+		constancia.reload()
+		self.assertFalse(constancia.exists_on_disk())
+		self.assertFalse(verificacion.resumen(self.t1)["documentos"]["custom_constancia_fiscal"]["cargado"])
+		self.assert400(self.enviar, permiso="SICT-2", texto="Sube el documento: Constancia")
+		self.subir(pdf_bytes((48, 48, 48)), "custom_constancia_fiscal", nombre="constancia2.pdf")
+		self.assertEqual(self.enviar(permiso="SICT-2")["estado"], "En revisión")
+		self.assertEqual(self.verificar()["estado"], "Verificado")
+
+	def test_f3_segundo_transportista(self):
+		"""Re-review 3: two carriers verified with the same bytes share one disk file. The second carrier changes no
+		File row (a portal user); the staff deleting one carrier's row resets both (the disk file stays, the other row
+		still references it); the staff flipping a copy public resets both (Frappe rewrites every row with that content)."""
+		self.publicar()
+		mismo = pdf_bytes((49, 49, 49))
+		constancia = self.verificado_con(mismo)
+		nombre = constancia.file_url.rsplit("/", 1)[1]
+		self.usuario_portal(INTRUSO, self.t2)
+		copia_t2 = self.archivo_de(INTRUSO, "t2.pdf", mismo, attached_to_doctype="Supplier", attached_to_name=self.t2, attached_to_field="custom_constancia_fiscal")
+		self.assertEqual((copia_t2.file_url, copia_t2.owner), (constancia.file_url, INTRUSO))
+		frappe.db.set_value("Supplier", self.t2, {"custom_constancia_fiscal": constancia.file_url, "custom_verificacion_estado": "Verificado", "custom_verificado_por": OPS})
+		# carrier 2: owner of its row, yet no change, repoint, thumbnail or delete through the API
+		for intento in (
+			lambda: frappe.client.set_value("File", copia_t2.name, "is_private", 0),
+			lambda: frappe.client.set_value("File", copia_t2.name, "file_url", f"/private/files//{nombre}"),
+			lambda: frappe.client.set_value("File", copia_t2.name, "thumbnail_url", constancia.file_url),
+			lambda: frappe.client.set_value("File", copia_t2.name, "attached_to_field", "custom_logo"),
+			lambda: frappe.client.delete("File", copia_t2.name),
+		):
+			self.assertIs(self.intentar(intento, INTRUSO), frappe.PermissionError)
+		self.assertEqual(self.estados(), ("Verificado", "Verificado"))
+		self.assertIs(self.descargar(constancia.file_url, "Guest"), Forbidden)
+		self.assertEqual(self.descargar(constancia.file_url, INTRUSO).status_code, 200)  # its own upload: Frappe's read rule
+		# the staff deletes carrier 2's row: the disk file stays (carrier 1 references it), both verifications start over
+		frappe.delete_doc("File", copia_t2.name)
+		constancia.reload()
+		self.assertTrue(constancia.exists_on_disk())
+		self.assertEqual(self.estados(), ("Sin verificar", "Sin verificar"))
+		self.assertTrue(verificacion.documento_privado(constancia.file_url))  # carrier 1 still has its document: re-send without re-upload
+		self.assertEqual(self.enviar(permiso="SICT-3")["estado"], "En revisión")
+		self.assertEqual(self.verificar()["estado"], "Verificado")
+		# the staff makes a fresh copy of the bytes public: Frappe rewrites every row with that content → both reset again
+		frappe.db.set_value("Supplier", self.t2, {"custom_verificacion_estado": "Verificado", "custom_verificado_por": OPS})
+		frappe.get_doc({"doctype": "File", "attached_to_doctype": "Supplier", "attached_to_name": self.t2, "attached_to_field": "custom_constancia_fiscal", "file_name": "t2b.pdf", "is_private": 1, "content": mismo}).insert(ignore_permissions=True)
+		copia = frappe.get_doc({"doctype": "File", "file_name": "copia-staff.pdf", "is_private": 1, "content": mismo}).insert(ignore_permissions=True)
+		self.assertEqual(copia.file_url, constancia.file_url)
+		copia.is_private = 0
+		copia.save()
+		self.assertEqual(self.estados(), ("Sin verificar", "Sin verificar"))
+		self.assertFalse(verificacion.documento_privado(self.sup("custom_constancia_fiscal").custom_constancia_fiscal))
+
+	def test_portal_sigue_subiendo_y_borrando(self):
+		"""Re-review 3: the portal's own endpoints keep working for the carrier (they run with ignore_permissions): page
+		images upload and are removed, verification documents upload and replace each other, the request goes out;
+		the same rows are out of the carrier's reach through the standard File API."""
+		self.publicar()
+		set_request(method="POST", path="/api/method/enfa_marketplace.api.landing.subir_imagen", data={"file": (io.BytesIO(png_bytes((7, 7, 7))), "foto.png")})
+		try:
+			r = self.como(DUENO, "subir_imagen", SLUG, "logo")
+		finally:
+			del frappe.local.request
+		self.assertTrue(r["ok"] and r["file_url"].startswith("/files/"))
+		fila = frappe.get_doc("File", {"file_url": r["file_url"]})
+		self.assertEqual((fila.owner, fila.attached_to_doctype, fila.attached_to_name, fila.is_private), (DUENO, "Pagina Transportista", self.t1, 0))
+		self.assertTrue(verificacion.permiso_archivo(fila, "create", DUENO))  # creation stays open to the carrier (nothing of a certificate in it)
+		self.assertIs(self.intentar(lambda: frappe.client.set_value("File", fila.name, "file_name", "otra.png")), frappe.PermissionError)
+		self.assertIs(self.intentar(lambda: frappe.client.delete("File", fila.name)), frappe.PermissionError)
+		self.como(DUENO, "guardar_borrador", SLUG, json.dumps({"logo": r["file_url"]}))
+		self.assertTrue(self.como(DUENO, "eliminar_imagen", SLUG, r["file_url"], "logo"))
+		self.assertFalse(frappe.db.exists("File", fila.name))
+		# verification documents: upload, replace (the previous row goes), the request
+		r3 = self.subir(pdf_bytes((50, 50, 50)), "custom_constancia_fiscal", nombre="uno.pdf")
+		primero = self.archivo("custom_constancia_fiscal")
+		self.assertEqual((r3["ok"], primero.owner), (True, DUENO))
+		self.assertIs(self.intentar(lambda: frappe.client.set_value("File", primero.name, "is_private", 0)), frappe.PermissionError)
+		self.assertTrue(self.subir(pdf_bytes((51, 51, 51)), "custom_constancia_fiscal", nombre="dos.pdf")["ok"])
+		self.assertFalse(frappe.db.exists("File", primero.name))
+		self.assertEqual(frappe.db.count("File", {"attached_to_doctype": "Supplier", "attached_to_name": self.t1, "attached_to_field": "custom_constancia_fiscal"}), 1)
+		self.subir(png_bytes(), "custom_permiso_sict_documento", nombre="permiso.png")
+		frappe.db.set_value("Supplier", self.t1, {"tax_id": RFC_EMPRESA})
+		self.assertEqual(self.enviar(permiso="SICT-1")["estado"], "En revisión")
+		self.assertEqual(self.verificar()["estado"], "Verificado")

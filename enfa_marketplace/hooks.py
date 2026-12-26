@@ -426,8 +426,11 @@ doc_events = {
 		"validate": "enfa_marketplace.api.whatsapp.validar_whatsapp",
 	},
 	"File": {
-		# Landing P4b F3: a verification document made public, repointed, moved or deleted sends the Supplier's
-		# verification back to Sin verificar, whoever did it
+		# Landing P4b F3 (re-review 3): every File URL in its normal form — Frappe derives the disk file from pieces of
+		# the URL, so another spelling of a certificate's URL would reach its file
+		"validate": "enfa_marketplace.verificacion.validar_archivo",
+		# Landing P4b F3: a verification document made public, repointed, moved or deleted — or any File that derives
+		# its disk file name or carries its bytes — sends the Suppliers' verification back to Sin verificar, whoever did it
 		"on_update": "enfa_marketplace.verificacion.archivo_verificacion_cambiado",
 		"on_trash": "enfa_marketplace.verificacion.archivo_verificacion_cambiado",
 	},

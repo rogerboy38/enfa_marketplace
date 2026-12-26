@@ -22,11 +22,18 @@ without validate, F4) and the File hooks (a verification File made public, repoi
 
 The verification Files are protected on the server: whoever Frappe lets read them keeps reading (the uploading
 carrier as owner, the staff), but only Operaciones / System Manager may create, change, share or delete them
-(permiso_archivo, has_permission hook for File). The hook judges the row as stored and as sent (a request may move
-the file out of its field in the same call) and covers any File that shares the URL or the bytes (content hash) of a
-verification document: Frappe gives a second upload of the same bytes the same URL and disk file and, when any row
-with that content changes is_private, moves the file and rewrites file_url / is_private on all of them directly in
-the database; archivo_verificacion_cambiado then resets every Supplier whose documents share that content.
+(permiso_archivo, has_permission hook for File). Frappe derives the DISK file from pieces of a File URL — the last
+segment for a move (handle_is_private_changed) or a delete (file_manager.delete_file, thumbnail_url included), the
+prefix for a read — so the same file has many spellings (/private/files//x.pdf, /private/files/./x.pdf, a trailing
+slash, an escape, a remote-looking URL) and an ordinary File of any user can reach a certificate through its
+file_url or thumbnail_url. Hence (re-review 3): a user without Desk access (a portal carrier, Guest) never changes,
+deletes or shares a File row through the API (the portal's own endpoints work with ignore_permissions); anyone may
+still create a File and Desk users outside Operaciones may change theirs, unless the File touches a verification
+document — attached to one of the two fields as stored or as sent, the disk file name derived from its file_url or
+thumbnail_url (however spelled) or its bytes (content hash) belong to a verification document, or a URL is not in
+normal form; and every File URL must be in its normal form for everyone (validar_archivo, File.validate hook).
+archivo_verificacion_cambiado resets every Supplier whose documents share the disk file name or the content of a
+File that changes is_private, file_url or thumbnail_url, or is deleted, whoever did it.
 
 Only Operaciones / System Manager change the state fields on a Supplier save (server guard, a new Supplier included)
 and a save that sets Verificado — an insert too — needs the four items and records who / when; the portal endpoints
@@ -36,12 +43,15 @@ write the state with db.set_value after their own checks. The permit type is wha
 refused with a clear message."""
 
 import io
+import os
 import re
+from urllib.parse import unquote
 
 import frappe
 from frappe import _
 from frappe.core.doctype.file.utils import decode_file_content, get_content_hash
 from frappe.utils import cstr, escape_html, format_datetime, get_datetime, get_fullname, now_datetime
+from frappe.utils.file_manager import get_files_path
 from PIL import Image, ImageFile
 from pypdf import PasswordType, PdfReader
 
@@ -59,8 +69,14 @@ CAMPOS_ESTADO = ("custom_verificacion_estado", "custom_verificado_por", "custom_
 # a change to any of these, by whoever, sends the verification back to the start (spec 3.8)
 CAMPOS_REVISADOS = ("tax_id", "supplier_name", "custom_permiso_sict_numero", *CAMPOS_DOCUMENTO)
 # a change to any of these on a verification File is a document change (F3)
-CAMPOS_ARCHIVO = ("file_url", "is_private", "attached_to_doctype", "attached_to_name", "attached_to_field")
+CAMPOS_ARCHIVO = ("file_url", "thumbnail_url", "is_private", "attached_to_doctype", "attached_to_name", "attached_to_field")
+CAMPOS_DISCO = ("file_url", "thumbnail_url")  # the two URLs Frappe turns into a disk file (move, delete, read)
 PTYPES_LECTURA = ("read", "select")
+# Frappe's own URL_PREFIXES: a remote (or API) URL is not a disk file
+URL_REMOTA = ("http://", "https://", "/api/method/")
+# the one normal spelling of a local File URL: /files/<segments> or /private/files/<segments>, every segment non-empty,
+# no slash at the end, no backslash, no whitespace ("." and ".." segments are checked apart)
+URL_LOCAL = re.compile(r"^/(?:private/)?files/(?:[^/\\\s]+/)*[^/\\\s]+$")
 MAX_DOCUMENTO_BYTES = 5 * 1024 * 1024
 MAX_PERMISO = 60
 MAX_MOTIVO = 2000
@@ -137,11 +153,40 @@ def documento_legible(contenido, extension):
 
 
 def documento_privado(url):
-	"""True when the stored value is a private upload (/private/files/...) whose File row exists."""
+	"""True when the stored value is a private upload (/private/files/...) in normal form whose File row exists and
+	whose file is on disk (Frappe deletes and moves disk files by the last segment of ANY File URL, so a row can
+	outlive its file; a missing file counts as a missing document, re-review 3)."""
 	url = cstr(url).strip()
-	if not url.startswith(PRIVADO_PREFIJO) or ".." in url:
+	if not url.startswith(PRIVADO_PREFIJO) or not url_normal(url):
 		return False
-	return bool(frappe.db.exists("File", {"file_url": url, "is_private": 1}))
+	if not frappe.db.exists("File", {"file_url": url, "is_private": 1}):
+		return False
+	return os.path.exists(get_files_path(*url[len(PRIVADO_PREFIJO) :].split("/"), is_private=True))
+
+
+def url_normal(url):
+	"""A File URL in its one normal spelling. Local: /files/<name> or /private/files/<name> (sub-folders as plain
+	segments), every segment non-empty and neither "." nor "..", no trailing slash, no backslash or whitespace,
+	nothing left to unquote (Frappe unquotes on insert). Remote and API URLs (Frappe's URL_PREFIXES) are not disk
+	files and pass as they are, so does an empty value. Frappe resolves the disk file from pieces of the URL (the
+	last segment for a move or a delete, the prefix for a read), so any other spelling of the same file is refused
+	instead of normalised (re-review 3)."""
+	url = cstr(url)
+	if not url or url.startswith(URL_REMOTA):
+		return True
+	if unquote(url) != url or not URL_LOCAL.match(url):
+		return False
+	return all(segmento not in (".", "..") for segmento in url.split("/"))
+
+
+def nombres_disco(url):
+	"""The disk file names Frappe can derive from a File URL, however it is spelled: its last segment (a move,
+	handle_is_private_changed) and its last segment after stripping slashes (a delete, file_manager.delete_file),
+	after unquoting (an insert). Empty for an empty URL."""
+	url = unquote(cstr(url)).strip()
+	if not url:
+		return set()
+	return {nombre for nombre in (url.split("/")[-1], url.strip("/").rsplit("/", 1)[-1]) if nombre}
 
 
 def faltantes(sup):
@@ -252,7 +297,21 @@ def supplier_renombrado(doc, method=None, old=None, new=None, merge=False):
 # --- File hooks (the verification documents) -----------------------------------------------------------------------------
 
 
-CAMPOS_IDENTIDAD = ("attached_to_doctype", "attached_to_name", "attached_to_field", "file_url", "content_hash")
+CAMPOS_IDENTIDAD = ("attached_to_doctype", "attached_to_name", "attached_to_field", "file_url", "thumbnail_url", "content_hash")
+
+
+def acceso_desk(user):
+	"""Frappe's own test, User.has_desk_access: one of the roles ASSIGNED to the user has desk_access (the implicit
+	All / Guest roles never count, which is why frappe.get_roles is not used here). Guest and unknown users never."""
+	if user == "Administrator":
+		return True
+	if not user or user == "Guest":
+		return False
+	try:
+		return bool(frappe.get_cached_doc("User", user).has_desk_access())
+	except frappe.DoesNotExistError:
+		frappe.clear_last_message()
+		return False
 
 
 def _hash_contenido(doc):
@@ -283,82 +342,118 @@ def _filas(doc):
 	return filas
 
 
-def suppliers_con_documento(urls=(), hashes=()):
-	"""The Suppliers with a verification document (a File row on one of the two fields) sharing any of these URLs or
-	content hashes."""
-	o_filtros = []
-	if urls := [u for u in set(urls) if u]:
-		o_filtros.append(["file_url", "in", urls])
-	if hashes := [h for h in set(hashes) if h]:
-		o_filtros.append(["content_hash", "in", hashes])
-	if not o_filtros:
+def suppliers_con_documento(nombres=(), hashes=()):
+	"""The Suppliers with a verification document (a File row on one of the two fields) whose disk file name (the
+	last segment of its URL) or content hash is among these."""
+	nombres = tuple({n for n in nombres if n})
+	hashes = tuple({h for h in hashes if h})
+	condiciones, valores = [], {"campos": tuple(CAMPOS_DOCUMENTO)}
+	if nombres:
+		condiciones.append("substring_index(file_url, '/', -1) in %(nombres)s")
+		valores["nombres"] = nombres
+	if hashes:
+		condiciones.append("content_hash in %(hashes)s")
+		valores["hashes"] = hashes
+	if not condiciones:
 		return set()
-	return set(
-		frappe.get_all(
-			"File",
-			filters={"attached_to_doctype": "Supplier", "attached_to_field": ["in", list(CAMPOS_DOCUMENTO)]},
-			or_filters=o_filtros,
-			pluck="attached_to_name",
-		)
+	filas = frappe.db.sql(
+		"select distinct attached_to_name from `tabFile` where attached_to_doctype = 'Supplier' "
+		f"and attached_to_field in %(campos)s and ({' or '.join(condiciones)})",
+		valores,
 	)
+	return {fila[0] for fila in filas if fila[0]}
 
 
 def toca_verificacion(doc):
-	"""True when the File is a verification document as sent or as stored, or shares its URL or its bytes (content
-	hash) with one: Frappe gives a second upload of the same bytes the same URL and disk file and, when any row with
-	that content changes is_private, moves the file and rewrites file_url / is_private on all of them directly in the
-	database (re-review 2), so a copy is as sensitive as the document itself."""
+	"""True when the File, as sent or as stored, is a verification document, derives a verification document's disk
+	file name from its file_url or thumbnail_url (however spelled: Frappe moves and deletes by the last segment),
+	carries a verification document's bytes (content hash; computed here for a new upload), or spells a URL outside
+	its normal form (re-review 2 and 3). Such a File is as sensitive as the document itself."""
 	filas = _filas(doc)
 	if any(es_archivo_verificacion(f) for f in filas):
 		return True
-	hashes = {f.get("content_hash") for f in filas}
+	if any(not url_normal(f.get(c)) for f in filas for c in CAMPOS_DISCO):
+		return True
+	nombres, hashes = set(), set()
+	for f in filas:
+		for c in CAMPOS_DISCO:
+			nombres |= nombres_disco(f.get(c))
+		hashes.add(f.get("content_hash"))
 	if not doc.get("name") or doc.get("__islocal"):
 		hashes.add(_hash_contenido(doc))
-	return bool(suppliers_con_documento(urls={f.get("file_url") for f in filas}, hashes=hashes))
+	return bool(suppliers_con_documento(nombres, hashes))
 
 
 def permiso_archivo(doc, ptype=None, user=None, **kwargs):
-	"""has_permission hook for File (hooks.py). A verification document — and any File sharing its URL or its bytes —
-	keeps Frappe's read rules (the uploading carrier reads it as its owner, the staff through the Desk) but only
-	Operaciones / System Manager may create, change, share or delete it, judged on the row as stored and as sent: the
-	owner carrier cannot make it public, repoint its URL, move it out of its field or delete it once uploaded, nor
-	through a second copy of the same bytes (F3, re-review 2). Controller hooks can only deny: True means no objection."""
+	"""has_permission hook for File (hooks.py). Reads keep Frappe's rules (the uploading carrier reads its documents as
+	their owner, the staff through the Desk); Operaciones / System Manager keep every right. A user without Desk
+	access (a portal carrier, Guest) never changes, deletes or shares a File row through the API — the portal's own
+	endpoints work with ignore_permissions (re-review 3). Anyone may still create a File, and Desk users outside
+	Operaciones may change theirs, unless the File touches a verification document (toca_verificacion: attached to
+	one of the two fields as stored or as sent, a disk file name or bytes of a verification document behind its
+	file_url / thumbnail_url, or a URL outside its normal form). Controller hooks can only deny: True means no
+	objection."""
 	if ptype in PTYPES_LECTURA:
 		return True
-	if not toca_verificacion(doc):
+	user = user or frappe.session.user
+	if es_staff(user):
 		return True
-	return es_staff(user)
+	if ptype != "create" and not acceso_desk(user):
+		return False
+	return not toca_verificacion(doc)
+
+
+def validar_archivo(doc, method=None):
+	"""File.validate (hooks.py, re-review 3): file_url and thumbnail_url must be in their normal form (url_normal),
+	for everyone: Frappe derives the disk file from pieces of the URL, so /private/files//x.pdf, /private/files/./x.pdf,
+	a trailing slash or an escape reach a file the text does not name. Frappe's own rows are always normal (it
+	unquotes on insert and builds the URLs itself); patches, installs and migrates are left alone."""
+	if _interno() or doc.get("is_folder"):
+		return
+	for campo in CAMPOS_DISCO:
+		if not url_normal(doc.get(campo)):
+			frappe.throw(
+				_("La URL del archivo no tiene la forma normal (/files/nombre o /private/files/nombre): {0}").format(cstr(doc.get(campo))),
+				DatosInvalidos,
+			)
 
 
 def archivo_verificacion_cambiado(doc, method=None):
-	"""File on_update / on_trash (hooks.py). A verification document's own row changed (made public, URL repointed,
-	moved to another document or field) or deleted, whoever did it → its Supplier back to Sin verificar (F3). A File
-	sharing the bytes or the URL of verification documents changed its is_private → Frappe moved the shared disk file
-	and rewrote file_url / is_private on every row with that content directly in the database
-	(update_existing_file_docs), so those rows changed without their own hooks: every Supplier whose documents share
-	the content goes back to Sin verificar (re-review 2). Deleting such a copy leaves the disk file (Frappe keeps it
-	while a row shares the content) and resets nothing. The portal's own replacement sets
-	frappe.flags.verificacion_interna (its upload already reset the state)."""
+	"""File on_update / on_trash (hooks.py). A verification document's own row changed (made public, URL or
+	thumbnail repointed, moved to another document or field) or deleted, whoever did it → its Supplier back to Sin
+	verificar (F3). Any File that changes is_private, file_url or thumbnail_url, or is deleted, and that derives a
+	verification document's disk file name from one of those URLs (before or after the change, however spelled) or
+	carries its bytes → every Supplier whose documents share that disk file or content goes back to Sin verificar
+	(re-review 2 and 3): Frappe moves and deletes disk files by the last segment of ANY File URL and rewrites every
+	row with the same content when one of them changes is_private, all without the certificate's own hooks. Moving
+	such a copy to another document or field touches no disk file and resets nothing. The portal's own replacement
+	sets frappe.flags.verificacion_interna (its upload already reset the state)."""
 	if _interno():
 		return
 	objetivo = set()
 	if es_archivo_verificacion(doc):
 		objetivo.add(doc.attached_to_name)
+	nombres, hashes = set(), {doc.get("content_hash")}
+	for c in CAMPOS_DISCO:
+		nombres |= nombres_disco(doc.get(c))
 	if method == "on_trash":
 		cambiado = True
 	else:
 		antes = doc.get_doc_before_save()
 		if antes is None:
-			return  # a new row: the Supplier save that references it resets through validar_supplier
+			return  # a new row touches no disk file; the Supplier save that references it resets through validar_supplier
 		if es_archivo_verificacion(antes):
 			objetivo.add(antes.attached_to_name)
 		cambiado = any(_normal(doc.get(c)) != _normal(antes.get(c)) for c in CAMPOS_ARCHIVO)
-		if _normal(doc.get("is_private")) != _normal(antes.get("is_private")):
-			objetivo |= suppliers_con_documento(
-				urls={antes.get("file_url"), doc.get("file_url")}, hashes={antes.get("content_hash"), doc.get("content_hash")}
-			)
+		if any(_normal(doc.get(c)) != _normal(antes.get(c)) for c in (*CAMPOS_DISCO, "is_private")):
+			for c in CAMPOS_DISCO:
+				nombres |= nombres_disco(antes.get(c))
+			hashes.add(antes.get("content_hash"))
+		else:
+			nombres, hashes = set(), set()  # a move between documents or fields leaves the disk file alone
 	if not cambiado:
 		return
+	objetivo |= suppliers_con_documento(nombres, hashes)
 	for supplier in objetivo:
 		if supplier:
 			reiniciar(supplier)
