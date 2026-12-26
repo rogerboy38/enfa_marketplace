@@ -1,0 +1,230 @@
+{% extends "templates/web.html" %}
+{#- Landing P5 (spec 5.2): the platform home. Same blocks, bundles and palette variables as the carrier landing
+    (www/transportista/landing.html); shared partials: header, steps, lead form (no slug) and the floating WhatsApp.
+    Frappe's Jinja does not autoescape: every user field goes through | e; the JSON-LD is pre-escaped by the controller.
+    The icon macro is imported inside each block that uses it (a child template's blocks do not see top-level imports). -#}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{% block meta_block %}{{ super() }}
+	<link rel="canonical" href="{{ canonical_landing | e }}">
+{% endblock %}
+
+{% block head_include %}{{ super() }}
+	<link rel="stylesheet" href="{{ bundled_asset("landing.bundle.css") }}">
+	{% if json_ld %}<script type="application/ld+json">{{ json_ld }}</script>{% endif %}
+{% endblock %}
+
+{% block style %}{{ super() }}
+	<style>.lp{--c1:{{ c.primario | e }};--c2:{{ c.secundario | e }};--bg:{{ c.fondo | e }};--ink:{{ c.texto | e }};--on-c1:{{ c.on_primario | e }};--on-c2:{{ c.on_secundario | e }}}</style>
+{% endblock %}
+
+{% block navbar %}
+<div class="lp lp-top">
+	{% include "templates/includes/landing_header.html" %}
+</div>
+{% endblock %}
+
+{% block content %}
+{% from "templates/includes/landing_icons.html" import icono %}
+<main class="lp lp-main lp-inicio" id="lp-main">
+	<section class="lp-hero{% if hero.imagen %} lp-hero--imagen{% endif %}" id="inicio" aria-labelledby="lp-hero-titulo">
+		{% if hero.imagen %}
+			<img class="lp-hero__img" src="{{ hero.imagen | e }}" alt="" width="1600" height="900" fetchpriority="high">
+		{% endif %}
+		<div class="lp-hero__overlay" aria-hidden="true"></div>
+		<div class="lp-container lp-hero__contenido">
+			<h1 class="lp-hero__titulo" id="lp-hero-titulo">{{ hero.titulo | e }}</h1>
+			{% if hero.subtitulo %}<p class="lp-hero__subtitulo">{{ hero.subtitulo | e }}</p>{% endif %}
+			<div class="lp-hero__cta">
+				<a class="lp-btn lp-btn--primary" href="{{ hero.cta_primario_url | e }}">{{ hero.cta_primario | e }}</a>
+				<a class="lp-btn lp-btn--secondary" href="{{ hero.cta_secundario_url | e }}">{{ hero.cta_secundario | e }}</a>
+			</div>
+		</div>
+	</section>
+
+	<section class="lp-section lp-contacto" id="contacto" aria-labelledby="lp-contacto-titulo">
+		<div class="lp-container">
+			<h2 class="lp-section__titulo" id="lp-contacto-titulo">{{ _("Cuéntanos qué necesitas") }}</h2>
+			<p class="lp-section__texto">{{ _("Déjanos tu WhatsApp y te contactamos; también puedes cotizar en línea ahora mismo.") }}</p>
+			<div class="lp-contacto__acciones">
+				<a class="lp-btn lp-btn--primary" href="{{ cotizar_url | e }}">{{ _("Cotizar flete") }}</a>
+				{% if whatsapp_url %}
+					<a class="lp-btn lp-btn--wa" href="{{ whatsapp_url | e }}" target="_blank" rel="noopener">{{ icono("whatsapp") }}<span>{{ _("Escribir por WhatsApp") }}</span></a>
+				{% endif %}
+			</div>
+			<div class="lp-contacto__form" aria-live="polite">
+				{% include "templates/includes/landing_form.html" %}
+			</div>
+		</div>
+	</section>
+
+	{% if secciones.como_funciona %}{% include "templates/includes/landing_como_funciona.html" %}{% endif %}
+
+	{% if secciones.servicios %}
+	<section class="lp-section lp-servicios" id="servicios" aria-labelledby="lp-servicios-titulo">
+		<div class="lp-container">
+			<h2 class="lp-section__titulo" id="lp-servicios-titulo">{{ _("Servicios") }}</h2>
+			<div class="lp-servicios__bloques">
+				{% for bloque in servicios %}
+				<div class="lp-servicios__bloque">
+					<h3 class="lp-section__subtitulo">{{ bloque.etiqueta | e }}</h3>
+					<ul class="lp-servicios__lista">
+						{% for s in bloque["items"] %}
+						<li class="lp-servicio">
+							<span class="lp-servicio__icono" aria-hidden="true">{{ icono(s.icono) }}</span>
+							<h4 class="lp-servicio__titulo">{% if s.destino %}<a href="{{ s.destino | e }}">{{ s.titulo | e }}</a>{% else %}{{ s.titulo | e }}{% endif %}</h4>
+							{% if s.texto %}<p class="lp-servicio__texto">{{ s.texto | e }}</p>{% endif %}
+						</li>
+						{% endfor %}
+					</ul>
+				</div>
+				{% endfor %}
+			</div>
+		</div>
+	</section>
+	{% endif %}
+
+	{% if secciones.confianza %}
+	<section class="lp-section lp-confianza" id="confianza" aria-labelledby="lp-confianza-titulo">
+		<div class="lp-container lp-confianza__grid">
+			<div>
+				<h2 class="lp-section__titulo" id="lp-confianza-titulo">{{ confianza.titulo | e }}</h2>
+				<p class="lp-confianza__texto">{{ confianza.texto | e }}</p>
+			</div>
+			<ul class="lp-confianza__lista">
+				{% for p in confianza.puntos %}
+				<li class="lp-confianza__item">{{ icono(p.icono) }}<span>{{ p.texto | e }}</span></li>
+				{% endfor %}
+			</ul>
+		</div>
+	</section>
+	{% endif %}
+
+	{% if secciones.cifras %}
+	<section class="lp-section lp-cifras" id="cifras" aria-labelledby="lp-cifras-titulo">
+		<div class="lp-container">
+			<h2 class="lp-section__titulo" id="lp-cifras-titulo">{{ _("ENFA en cifras") }}</h2>
+			<ul class="lp-cifras__lista">
+				{% for cifra in cifras %}
+				<li class="lp-cifra" data-cifra="{{ cifra.clave | e }}"><span class="lp-cifra__valor">{{ cifra.valor }}</span><span class="lp-cifra__etiqueta">{{ cifra.etiqueta | e }}</span></li>
+				{% endfor %}
+			</ul>
+		</div>
+	</section>
+	{% endif %}
+
+	{% if secciones.transportistas %}
+	<section class="lp-section lp-destacados" id="transportistas" aria-labelledby="lp-destacados-titulo">
+		<div class="lp-container">
+			<h2 class="lp-section__titulo" id="lp-destacados-titulo">{{ _("Transportistas destacados") }}</h2>
+			<ul class="lp-destacados__lista">
+				{% for t in destacados %}
+				<li class="lp-destacado">
+					{% if t.logo %}
+						<img class="lp-destacado__logo" src="{{ t.logo | e }}" alt="" width="48" height="48" loading="lazy" decoding="async">
+					{% else %}
+						<span class="lp-destacado__inicial" aria-hidden="true">{{ (t.nombre or "T")[0] | e }}</span>
+					{% endif %}
+					<h3 class="lp-destacado__nombre"><a href="{{ t.url | e }}">{{ t.nombre | e }}</a></h3>
+					<p class="lp-destacado__datos">{{ t.unidades }} {{ _("unidades") if t.unidades != 1 else _("unidad") }}</p>
+					{% if t.estados %}<p class="lp-destacado__estados">{{ t.estados | join(" · ") | e }}</p>{% endif %}
+				</li>
+				{% endfor %}
+			</ul>
+		</div>
+	</section>
+	{% endif %}
+
+	{% if secciones.quienes_somos %}
+	<section class="lp-section lp-quienes" id="quienes-somos" aria-labelledby="lp-quienes-titulo">
+		<div class="lp-container">
+			<h2 class="lp-section__titulo" id="lp-quienes-titulo">{{ _("¿Quiénes somos?") }}</h2>
+			<p class="lp-quienes__texto">{{ quienes_somos | e }}</p>
+		</div>
+	</section>
+	{% endif %}
+
+	{% if secciones.clientes %}
+	<section class="lp-section lp-clientes" id="clientes" aria-labelledby="lp-clientes-titulo">
+		<div class="lp-container">
+			<h2 class="lp-section__titulo" id="lp-clientes-titulo">{{ _("Clientes") }}</h2>
+			{% if clientes.logos %}
+			<ul class="lp-logos" aria-label="{{ _('Clientes') }}">
+				{% for cl in clientes.logos %}
+				<li class="lp-logo">
+					{% if cl.logo %}<img class="lp-logo__img" src="{{ cl.logo | e }}" alt="{{ cl.nombre | e }}" width="40" height="40" loading="lazy" decoding="async">{% endif %}
+					<span class="lp-logo__nombre">{{ cl.nombre | e }}</span>
+				</li>
+				{% endfor %}
+			</ul>
+			{% endif %}
+			{% if clientes.caso %}
+			<article class="lp-caso" id="caso-exito">
+				{% if clientes.caso.titulo %}<h3 class="lp-caso__titulo">{{ clientes.caso.titulo | e }}</h3>{% endif %}
+				<p class="lp-caso__texto">{{ clientes.caso.texto | e }}</p>
+				{% if clientes.caso.autor or clientes.caso.empresa %}<p class="lp-caso__autor">{{ clientes.caso.autor | e }}{% if clientes.caso.autor and clientes.caso.empresa %} · {% endif %}{{ clientes.caso.empresa | e }}</p>{% endif %}
+			</article>
+			{% endif %}
+		</div>
+	</section>
+	{% endif %}
+
+	{% if secciones.medios %}
+	<section class="lp-section lp-medios" id="medios" aria-labelledby="lp-medios-titulo">
+		<div class="lp-container">
+			<h2 class="lp-section__titulo" id="lp-medios-titulo">{{ _("En los medios") }}</h2>
+			<ul class="lp-medios__lista">
+				{% for m in menciones %}
+				<li class="lp-medio">
+					{% if m.medio %}<span class="lp-medio__medio">{{ m.medio | e }}</span>{% endif %}
+					{% if m.titulo %}{% if m.url %}<a href="{{ m.url | e }}" target="_blank" rel="noopener">{{ m.titulo | e }}</a>{% else %}<span>{{ m.titulo | e }}</span>{% endif %}{% endif %}
+					{% if m.fecha %}<span class="lp-medio__fecha">{{ m.fecha | e }}</span>{% endif %}
+				</li>
+				{% endfor %}
+			</ul>
+		</div>
+	</section>
+	{% endif %}
+</main>
+{% endblock %}
+
+{% block footer %}
+{% from "templates/includes/landing_icons.html" import icono %}
+<footer class="lp lp-footer" id="lp-footer">
+	<div class="lp-container lp-footer__plataforma">
+		<div class="lp-footer__col">
+			<strong class="lp-footer__nombre">{{ nombre | e }}</strong>
+			{% if pie.whatsapp %}
+				<a class="lp-footer__dato" href="{{ pie.whatsapp_url | e }}" target="_blank" rel="noopener">{{ icono("whatsapp") }}<span>{{ pie.whatsapp | e }}</span></a>
+			{% endif %}
+			{% if pie.razon_social or pie.domicilio %}
+				<p class="lp-footer__legal">{% if pie.razon_social %}{{ pie.razon_social | e }}{% endif %}{% if pie.razon_social and pie.domicilio %}
+{% endif %}{% if pie.domicilio %}{{ pie.domicilio | e }}{% endif %}</p>
+			{% endif %}
+		</div>
+		<div class="lp-footer__col">
+			<ul class="lp-footer__links" aria-label="{{ _('Secciones') }}">
+				<li><a href="#inicio">{{ _("Inicio") }}</a></li>
+				{% for m in pie.menu %}
+					<li><a href="{{ m.destino | e }}"{% if m.externo %} target="_blank" rel="noopener"{% endif %}>{{ m.etiqueta | e }}</a></li>
+				{% endfor %}
+				{% if pie.privacidad_url %}<li><a href="{{ pie.privacidad_url | e }}">{{ _("Aviso de privacidad") }}</a></li>{% endif %}
+			</ul>
+			{% if pie.redes %}
+			<ul class="lp-footer__redes" aria-label="{{ _('Redes sociales') }}">
+				{% for r in pie.redes %}
+					<li><a href="{{ r.url | e }}" target="_blank" rel="noopener">{{ r.red | e }}</a></li>
+				{% endfor %}
+			</ul>
+			{% endif %}
+		</div>
+		<p class="lp-footer__credito">© {{ pie.anio }} {{ nombre | e }} · {{ _("Cotizador desarrollado por Kordinia") }}</p>
+	</div>
+</footer>
+{% if whatsapp_url %}{% include "templates/includes/landing_whatsapp.html" %}{% endif %}
+{% endblock %}
+
+{% block script %}{{ super() }}
+	<script src="{{ bundled_asset("landing.bundle.js") }}" defer></script>
+{% endblock %}

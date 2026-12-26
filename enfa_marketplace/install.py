@@ -79,6 +79,11 @@ def after_install():
 	# install, so the seed runs here, after the v1_2 patches above (the order a migrate follows); idempotent, a second
 	# run changes nothing. The fixtures sync comes later in install_app, so the patch guards its Supplier reads.
 	pagina_transportista_inicial.execute()
+	from enfa_marketplace.patches.v1_5 import plataforma_inicio
+
+	# Landing P5 (instructions-26122607): the two service blocks of the platform home and home_page = inicio (OD-1 (a));
+	# idempotent, same reason as above
+	plataforma_inicio.execute()
 	ensure_datos_maestros()
 
 
