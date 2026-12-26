@@ -7,7 +7,8 @@ Before the patch any signed-in user (system or website user) can point the field
 record; after it only System Manager writes it (Document.validate_higher_perm_levels resets other users' edits), the
 patch audits the existing mapping and a second run is a no-op. Runs on a site with allow_tests (enfa-fresh); every
 test rolls back to the BaseV5 savepoint and clears the User meta cache. The audit call is mocked because Error Log
-rows survive the rollback."""
+rows survive the rollback. Self-contained since instructions-26122521: setUp puts the field back at permlevel 0 inside
+the test transaction, so the tests verify the patch on any site, migrated or not."""
 
 import json
 from unittest.mock import patch
@@ -25,6 +26,14 @@ STAFF = "zz-permlevel-staff@example.com"
 class TestUsuarioTransportistaPermlevel(BaseV5):
 	def setUp(self):
 		super().setUp()
+		# instructions-26122521: every test starts from the pre-patch state whatever the site has (a migrated site, a
+		# fresh install through install.py and the lab all carry permlevel 1): the field goes back to permlevel 0 inside
+		# the test transaction, as on a site before the patch, and the User meta is rebuilt; the BaseV5 rollback and
+		# tearDown's cache clear restore the site. What each test asserts about the patch is unchanged.
+		self.permlevel_sitio = frappe.db.get_value("Custom Field", parche.CAMPO, "permlevel")
+		if self.permlevel_sitio != 0:
+			frappe.db.set_value("Custom Field", parche.CAMPO, "permlevel", 0, update_modified=False)
+			frappe.clear_cache(doctype="User")
 		self.permlevel_inicial = frappe.db.get_value("Custom Field", parche.CAMPO, "permlevel")
 		for email, tipo, roles in (
 			(USUARIO, "System User", []),
