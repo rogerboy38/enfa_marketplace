@@ -33,7 +33,8 @@
   "version_publicada",
   "publicado_en",
   "publicado_por",
-  "enviado_en"
+  "enviado_en",
+  "archivos_subidos"
  ],
  "fields": [
   {
@@ -205,11 +206,20 @@
    "fieldtype": "Datetime",
    "label": "Enviado a revisión en",
    "read_only": 1
+  },
+  {
+   "description": "Registro JSON de las imágenes subidas desde el editor del transportista (api.landing.subir_imagen). Solo estos archivos los borra el recolector cuando ni el borrador ni la versión publicada los usan; los adjuntos del personal nunca se tocan.",
+   "fieldname": "archivos_subidos",
+   "fieldtype": "JSON",
+   "hidden": 1,
+   "label": "Archivos subidos",
+   "no_copy": 1,
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-24 00:00:00.000000",
+ "modified": "2026-12-25 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Pagina Transportista",

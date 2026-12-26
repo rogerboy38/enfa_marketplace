@@ -21,6 +21,7 @@ P1, and P4's aprobar). Each entry also carries the Pagina Transportista `modifie
 of the published JSON made outside those two paths (Desk, a patch, a test) refreshes the entry instead of serving
 stale content: the cache saves the JSON read and parse, never correctness."""
 
+import io
 import json
 from functools import partial
 
@@ -28,12 +29,21 @@ import frappe
 import phonenumbers
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import cstr, get_datetime, now_datetime, validate_email_address
+from frappe.utils import add_to_date, cint, cstr, format_datetime, get_datetime, now_datetime, validate_email_address
+from PIL import Image, ImageFile
 
 from enfa_marketplace import alta_manual, bloqueados, referidos
 from enfa_marketplace.api import public
+from enfa_marketplace.api.portal import supplier_del_usuario
+from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_transportista import (
+	DatosInvalidos,
+	MAX_QUIENES_SOMOS,
+	MAX_SUBTITULO_HERO,
+	MAX_TITULO_HERO,
+	imagen_publica,
+)
 from enfa_marketplace.api.whatsapp import E164, normalizar_whatsapp
-from enfa_marketplace.landing import consultas
+from enfa_marketplace.landing import colores, consultas
 
 CACHE = "enfa_landing"
 ORIGEN = "Landing"  # Lead.custom_origen_widget option added by P1
@@ -56,10 +66,7 @@ ACEPTA = ("1", "on", "true", "si", "sí", "yes")
 RUTA_LANDING = "/transportista/{slug}/landing"
 
 
-class DatosInvalidos(frappe.ValidationError):
-	"""A field the visitor can fix: HTTP 400 (frappe.ValidationError alone would be 417)."""
-
-	http_status_code = 400
+# DatosInvalidos (HTTP 400, Spanish) is defined with the Pagina Transportista controller and shared with the form endpoint
 
 
 class FormularioNoDisponible(frappe.ValidationError):
@@ -438,3 +445,705 @@ def _responder_error(mensaje, codigo, quiere_json, volver):
 		primary_label=_("Volver al formulario"),
 	)
 	return None
+
+
+# --- P4: portal editor and review (spec 3.4, 3.6, 8, 11, 15.3 C; instructions-26122513) ------------------------
+# The write side of the carrier page. Every portal endpoint starts with supplier_del_usuario(slug), the same gate as
+# /operacion (the Portal User link; System Manager may act on any slug); the review endpoints need Operaciones or
+# System Manager. The state machine (3.4) runs only here and in the controller: Borrador / Rechazada → En revisión
+# (enviar_revision) → Publicada (aprobar) or Rechazada (rechazar); saving the draft moves a published or rejected
+# page back to Borrador while contenido_publicado keeps the live snapshot. The public read seam above
+# (snapshot_publico through the enfa_landing cache) is untouched; aprobar drops the carrier's cached snapshot.
+
+DOCTYPE_PAGINA = "Pagina Transportista"
+ROLES_REVISION = {"Operaciones", "System Manager"}
+CAMPOS_TEXTO = {"titulo_hero": MAX_TITULO_HERO, "subtitulo_hero": MAX_SUBTITULO_HERO, "quienes_somos": MAX_QUIENES_SOMOS}
+CAMPOS_IMAGEN = ("imagen_hero", "logo")
+CAMPOS_COLOR = ("color_primario", "color_secundario", "color_fondo", "color_texto")
+CAMPOS_MOSTRAR = ("mostrar_unidades", "mostrar_cobertura", "mostrar_rutas", "mostrar_horario")
+TABLAS = {
+	"galeria": ("imagen", "descripcion"),
+	"clientes": ("nombre", "logo", "consentimiento"),
+	"testimonios": ("autor", "empresa", "texto", "consentimiento"),
+	"preguntas": ("pregunta", "respuesta"),
+}
+CAMPOS_BORRADOR = (
+	frozenset(CAMPOS_TEXTO)
+	| {"anos_experiencia"}
+	| frozenset(CAMPOS_IMAGEN)
+	| frozenset(CAMPOS_COLOR)
+	| frozenset(CAMPOS_MOSTRAR)
+	| frozenset(TABLAS)
+)
+CAMPOS_SUBIDA = frozenset(CAMPOS_IMAGEN) | {"galeria", "clientes"}  # where an uploaded image may land (row images too)
+CAMPOS_IMAGEN_FILA = ("imagen", "logo")
+MAX_IMAGEN_BYTES = 2 * 1024 * 1024
+MAX_ARCHIVOS_PAGINA = 60  # a full Premium page (24 photos + 16 client logos + logo + hero) uses 42 slots
+MAX_MOTIVO = 2000
+MINUTOS_SUBIDA_PENDIENTE = 60  # a fresh upload the editor has not saved into the draft yet is never collected
+FIRMAS_IMAGEN = (("jpg", b"\xff\xd8\xff"), ("png", b"\x89PNG\r\n\x1a\n"))  # webp: RIFF....WEBP, checked apart
+ESTADOS_REVISABLES = ("En revisión",)  # F1 (spec 3.4): aprobar and rechazar act only on a page sent to review
+VERDADERO = (True, 1, "1", "true", "on", "si", "sí")
+
+
+@frappe.whitelist(methods=["POST"])
+def guardar_borrador(slug, datos):
+	"""Save the carrier's draft (spec 8 editor). `datos` is a JSON object whose keys must be draft fields (spec 3.1):
+	texts, images, colors, the mostrar_* checks and the four tables (a row may carry `name` to keep an existing row).
+	Unknown keys, estado and the publication fields included, are refused (N3). The controller validates colors,
+	lengths, years (N7), public images (spec 11.4) and plan limits (OD-2). Saving moves the page to Borrador from any
+	state; the published snapshot stays live until aprobar."""
+	supplier = supplier_del_usuario(slug)
+	datos = _datos_borrador(datos)
+	doc = _pagina(supplier, crear=True)
+	estado_antes = doc.estado
+	urls_antes = _urls_borrador(doc)
+	_aplicar_borrador(doc, datos)
+	_exigir_archivos_existentes(doc)  # a dead /files/ URL is never saved (FAIL 1, instructions-26122517)
+	doc.flags.transicion_permitida = True
+	doc.flags.editor_portal = True  # the controller's notices come back in `avisos`, not as a Desk msgprint
+	doc.estado = "Borrador"
+	doc.save(ignore_permissions=True)
+	if estado_antes != "Borrador":
+		_nota(doc, estado_antes, _("Borrador editado"))  # F2 (spec 3.4): every state change leaves its timeline note
+	# uploads the draft stopped using (replaced or removed) are freed, unless the live version still shows them
+	_recolectar_archivos(doc, urls_antes - _urls_borrador(doc))
+	# `logo`: the editor mirrors it (a legacy logo outside /files/ is emptied by the controller with a notice)
+	return {"ok": True, "estado_anterior": estado_antes, "logo": doc.logo or "", **_resumen(doc)}
+
+
+@frappe.whitelist(methods=["POST"])
+def subir_imagen(slug, campo):
+	"""Multipart upload of one image for the editor: JPG, PNG or WebP by content (sniffed from the bytes and decoded
+	with Pillow, never by extension), up to 2 MB, stored as a PUBLIC File attached to the carrier's page (at most
+	MAX_ARCHIVOS_PAGINA files per page; eliminar_imagen frees slots). The upload is recorded on the page
+	(archivos_subidos): only recorded uploads are ever collected (FAIL 2, instructions-26122517). Returns the /files/
+	URL; the editor writes it into the field or row and guardar_borrador validates it like any image (spec 11.4).
+	Every refusal is a 400 in Spanish (DatosInvalidos), never a 500."""
+	supplier = supplier_del_usuario(slug)
+	if campo not in CAMPOS_SUBIDA:
+		frappe.throw(_("Campo de imagen no válido."), DatosInvalidos)
+	archivo = _archivo_subido()
+	contenido = archivo.stream.read(MAX_IMAGEN_BYTES + 1)
+	if not contenido:
+		frappe.throw(_("Adjunta una imagen."), DatosInvalidos)
+	if len(contenido) > MAX_IMAGEN_BYTES:
+		frappe.throw(_("La imagen supera {0} MB.").format(MAX_IMAGEN_BYTES // (1024 * 1024)), DatosInvalidos)
+	extension = tipo_imagen(contenido)
+	if not extension:
+		frappe.throw(_("Solo se aceptan imágenes JPG, PNG o WebP."), DatosInvalidos)
+	if not imagen_decodificable(contenido):
+		frappe.throw(_("La imagen está dañada o incompleta; vuelve a exportarla e inténtalo de nuevo."), DatosInvalidos)
+	doc = _pagina(supplier, crear=True)
+	if doc.is_new():
+		doc.flags.transicion_permitida = True
+		doc.insert(ignore_permissions=True)  # a File attaches to an existing page
+	archivos = contar_archivos(doc.name)
+	if archivos >= MAX_ARCHIVOS_PAGINA:
+		frappe.throw(
+			_(
+				"La página ya tiene {0} archivos, el máximo es {1}: quita alguna imagen con «Quitar» (se borra el archivo y libera espacio) antes de subir otra."
+			).format(archivos, MAX_ARCHIVOS_PAGINA),
+			DatosInvalidos,
+		)
+	nombre = f"{frappe.scrub(slug)}-{campo}-{frappe.generate_hash(length=10)}.{extension}"
+	archivo_doc = frappe.get_doc(
+		{
+			"doctype": "File",
+			"attached_to_doctype": DOCTYPE_PAGINA,
+			"attached_to_name": doc.name,
+			# the field for logo / hero: Frappe's attach_files_to_document hook (every on_update) then recognises the
+			# File when the draft saves the URL into that field instead of creating a twin row (one slot per upload)
+			"attached_to_field": campo if campo in CAMPOS_IMAGEN else None,
+			"folder": "Home/Attachments",
+			"file_name": nombre,
+			"is_private": 0,
+			"content": contenido,
+		}
+	).insert(ignore_permissions=True)
+	_registrar_subida(doc.name, archivo_doc, campo)
+	return {
+		"ok": True,
+		"file_url": archivo_doc.file_url,
+		"campo": campo,
+		"archivos": contar_archivos(doc.name),
+		"maximo": MAX_ARCHIVOS_PAGINA,
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def eliminar_imagen(slug, file_url, campo=None, fila=None):
+	"""Remove ONE reference to an image from the DRAFT, the copy the carrier clicked, and free its slot when possible
+	(owner decision, instructions-26122514; live rule, instructions-26122515; one reference at a time, FAIL 1 of
+	instructions-26122517). `campo` says where: "logo" / "imagen_hero" (the field is blanked), "galeria" (the saved row
+	`fila` that shows the image is removed whole: imagen is required) or "clientes" (that row's logo is blanked); a row
+	not saved yet has no `fila` and nothing to remove server side. The draft is saved first. The file itself goes
+	only when it is one of the editor's own uploads (archivos_subidos) and neither the saved draft (another copy) nor
+	the live snapshot (contenido_publicado) uses it; while the live version shows it, the deletion waits for the next
+	approval. A URL the draft references whose file is gone is accepted too, so the carrier can drop a dead copy."""
+	supplier = supplier_del_usuario(slug)
+	url = cstr(file_url).strip()
+	if campo not in CAMPOS_SUBIDA:
+		frappe.throw(_("Indica de dónde quitar la imagen (logo, imagen principal, galería o clientes)."), DatosInvalidos)
+	if fila is not None and not isinstance(fila, str):
+		frappe.throw(_("El identificador de la fila no es válido."), DatosInvalidos)
+	doc = _pagina(supplier, crear=False)
+	subidas = _urls_subidas(doc.name)
+	if not url or (url not in subidas and url not in _urls_borrador(doc)):
+		frappe.throw(_("Ese archivo no pertenece a tu página."), DatosInvalidos)
+	_quitar_referencia(doc, url, campo, fila)
+	en_borrador = url in _urls_borrador(doc)
+	en_vivo = url in _urls_snapshot(doc)
+	eliminado = url in _recolectar_archivos(doc, {url})
+	if eliminado:
+		mensaje = _("Imagen quitada y archivo borrado.")
+	elif en_borrador:
+		mensaje = _("Imagen quitada de aquí. El archivo se conserva porque tu borrador lo usa en otra parte.")
+	elif en_vivo:
+		mensaje = _(
+			"Imagen quitada del borrador. El archivo sigue en la versión publicada y se borrará cuando se apruebe la próxima versión."
+		)
+	elif url in subidas:
+		mensaje = _("Imagen quitada del borrador; el archivo ya no existía en el sitio.")
+	else:
+		mensaje = _("Imagen quitada del borrador. El archivo no se subió desde el editor y se conserva.")
+	return {
+		"ok": True,
+		"eliminado": eliminado,
+		"en_uso": en_borrador,
+		"diferido": en_vivo and not eliminado and not en_borrador,
+		"mensaje": mensaje,
+		"archivos": contar_archivos(doc.name),
+		"maximo": MAX_ARCHIVOS_PAGINA,
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def enviar_revision(slug):
+	"""Borrador / Rechazada → En revisión (spec 3.4); a page already En revisión is re-sent only when its draft changed
+	since it was sent (a Desk edit, for instance). Clears the previous rejection reason, stamps enviado_en with the
+	sent version (F1) and leaves a timeline note for the reviewers."""
+	supplier = supplier_del_usuario(slug)
+	doc = _pagina(supplier, crear=False)
+	if doc.estado == "Publicada":
+		frappe.throw(_("La página ya está publicada; edítala para crear un borrador nuevo."), DatosInvalidos)
+	if doc.estado == "En revisión" and not _version_cambiada(doc):
+		frappe.throw(_("La página ya está en revisión."), DatosInvalidos)
+	_exigir_archivos_existentes(doc)  # the carrier learns about a dead image before the reviewer does
+	antes = doc.estado
+	doc.flags.transicion_permitida = True
+	doc.flags.editor_portal = True
+	doc.estado = "En revisión"
+	doc.motivo_rechazo = None  # the reason belongs to the previous round; the editor hides it after re-sending
+	doc.enviado_en = now_datetime()
+	doc.save(ignore_permissions=True)
+	_nota(doc, antes, _("Enviada a revisión") if antes != "En revisión" else _("Reenviada a revisión con cambios"))
+	# F1: the reviewed version is the draft as sent. enviado_en takes the exact `modified` stamp of this save, so a
+	# later save (portal or Desk) moves `modified` away from it and aprobar refuses until the page is re-sent.
+	doc.db_set("enviado_en", frappe.db.get_value(DOCTYPE_PAGINA, doc.name, "modified"), update_modified=False)
+	doc.reload()
+	return {"ok": True, **_resumen(doc)}
+
+
+@frappe.whitelist(methods=["POST"])
+def aprobar(name, enviado_en=None):
+	"""Operaciones / System Manager only, on a page En revisión whose draft is the one sent (F1: a later edit, from the
+	portal or the Desk, is refused until re-sent). Re-runs the page validations (colors, lengths, N7, public images,
+	plan limits with OD-2), freezes the draft as the published snapshot (spec 3.6, schema 1, client and testimonial rows carrying
+	`consentimiento` and only those with consent: N2), bumps version_publicada, stamps publicado_en / publicado_por,
+	clears motivo_rechazo, syncs the Supplier card, drops the cached snapshot and leaves the timeline note."""
+	_solo_revisores()
+	doc = frappe.get_doc(DOCTYPE_PAGINA, name)
+	_exigir_en_revision(doc, _("aprobar"))
+	if _version_cambiada(doc):
+		frappe.throw(
+			_("La página cambió después de enviarse a revisión (última edición {0}); el transportista debe volver a enviarla antes de aprobarla.").format(
+				format_datetime(doc.modified)
+			),
+			DatosInvalidos,
+		)
+	if enviado_en and not _mismo_instante(enviado_en, doc.enviado_en):
+		# the Desk sends the enviado_en it displayed: a re-send after the reviewer opened the form is refused (recommendation)
+		frappe.throw(
+			_("La página cambió después de la versión que abriste (reenviada el {0}); recarga el formulario antes de aprobar.").format(
+				format_datetime(doc.enviado_en)
+			),
+			DatosInvalidos,
+		)
+	_exigir_archivos_existentes(doc)  # a dead /files/ URL is never published (FAIL 1, instructions-26122517)
+	antes = doc.estado
+	urls_vivas_antes = _urls_snapshot(doc)
+	doc.flags.transicion_permitida = True
+	doc.contenido_publicado = frappe.as_json(construir_snapshot(doc))
+	doc.version_publicada = cint(doc.version_publicada) + 1
+	doc.publicado_en = now_datetime()
+	doc.publicado_por = frappe.session.user
+	doc.motivo_rechazo = None
+	doc.estado = "Publicada"
+	doc.save(ignore_permissions=True)
+	_sincronizar_supplier(doc)
+	limpiar_cache(doc.supplier)  # spec 15.4: the public page reads the new snapshot at once
+	# files the previous version showed and the new one (nor the draft) no longer uses are deleted now (FAIL 1)
+	_recolectar_archivos(doc, urls_vivas_antes - _urls_snapshot(doc))
+	_nota(doc, antes, _("Aprobada y publicada (versión {0})").format(doc.version_publicada))
+	return {"ok": True, **_resumen(doc)}
+
+
+@frappe.whitelist(methods=["POST"])
+def rechazar(name, motivo=None):
+	"""Operaciones / System Manager only: En revisión → Rechazada (F1) with a required reason the carrier reads in
+	"Mi página"; the published snapshot, if any, stays live."""
+	_solo_revisores()
+	motivo = " ".join(cstr(motivo).split())
+	if not motivo:
+		frappe.throw(_("Indica el motivo del rechazo."), DatosInvalidos)
+	doc = frappe.get_doc(DOCTYPE_PAGINA, name)
+	_exigir_en_revision(doc, _("rechazar"))
+	antes = doc.estado
+	doc.flags.transicion_permitida = True
+	doc.estado = "Rechazada"
+	doc.motivo_rechazo = motivo[:MAX_MOTIVO]
+	doc.save(ignore_permissions=True)
+	_nota(doc, antes, _("Rechazada: {0}").format(doc.motivo_rechazo))
+	return {"ok": True, **_resumen(doc)}
+
+
+def construir_snapshot(doc):
+	"""The published copy (spec 3.6; schema 1, the shape the P1 patch writes and the P2 page reads) from the draft
+	fields. Client and testimonial rows carry `consentimiento` and only rows with consent are written: the public page
+	renders consentimiento = 1 only, so approved clients appear and rows without consent never reach the snapshot."""
+	return {
+		"schema": 1,
+		"titulo_hero": doc.titulo_hero or "",
+		"subtitulo_hero": doc.subtitulo_hero or "",
+		"imagen_hero": doc.imagen_hero or "",
+		"logo": doc.logo or "",
+		"quienes_somos": doc.quienes_somos or "",
+		"anos_experiencia": cint(doc.anos_experiencia),
+		"colores": _colores_resueltos(doc),  # F5 / spec 3.6: the resolved palette, #RRGGBB with on_* like the P1 patch
+		"mostrar": {clave: bool(cint(doc.get("mostrar_" + clave))) for clave in ("unidades", "cobertura", "rutas", "horario")},
+		"galeria": [{"imagen": fila.imagen or "", "descripcion": fila.descripcion or ""} for fila in doc.get("galeria") or []],
+		"clientes": [
+			{"nombre": fila.nombre or "", "logo": fila.logo or "", "consentimiento": 1}
+			for fila in doc.get("clientes") or []
+			if cint(fila.consentimiento)
+		],
+		"testimonios": [
+			{"autor": fila.autor or "", "empresa": fila.empresa or "", "texto": fila.texto or "", "consentimiento": 1}
+			for fila in doc.get("testimonios") or []
+			if cint(fila.consentimiento)
+		],
+		"preguntas": [{"pregunta": fila.pregunta or "", "respuesta": fila.respuesta or ""} for fila in doc.get("preguntas") or []],
+	}
+
+
+def tipo_imagen(contenido):
+	"""jpg / png / webp from the file's own bytes (never the extension), or None."""
+	for extension, firma in FIRMAS_IMAGEN:
+		if contenido.startswith(firma):
+			return extension
+	if contenido[:4] == b"RIFF" and contenido[8:12] == b"WEBP":
+		return "webp"
+	return None
+
+
+def imagen_decodificable(contenido):
+	"""Pillow opens, verifies and fully decodes the bytes, so a truncated or corrupt file is refused with a 400 here and
+	never a 500 later. Frappe switches ImageFile.LOAD_TRUNCATED_IMAGES on globally; it is off for this check so a cut
+	file does not decode as a half image."""
+	anterior = ImageFile.LOAD_TRUNCATED_IMAGES
+	ImageFile.LOAD_TRUNCATED_IMAGES = False
+	try:
+		with Image.open(io.BytesIO(contenido)) as imagen:
+			imagen.verify()
+		with Image.open(io.BytesIO(contenido)) as imagen:
+			imagen.load()
+		return True
+	except Exception:
+		return False
+	finally:
+		ImageFile.LOAD_TRUNCATED_IMAGES = anterior
+
+
+def contar_archivos(nombre):
+	"""Slots in use: the editor's recorded uploads that still have a public File row attached to the page. Staff
+	attachments never count (they are never the carrier's to free)."""
+	urls = _urls_subidas(nombre)
+	if not urls:
+		return 0
+	presentes = frappe.get_all(
+		"File",
+		filters={
+			"attached_to_doctype": DOCTYPE_PAGINA,
+			"attached_to_name": nombre,
+			"is_private": 0,
+			"file_url": ["in", sorted(urls)],
+		},
+		pluck="file_url",
+	)
+	return len(urls & set(presentes))
+
+
+def _colores_resueltos(doc):
+	"""F5 / spec 3.6: the snapshot carries the resolved palette (#RRGGBB plus on_primario / on_secundario) as the P1
+	patch writes it, never raw or empty values; an invalid colour or a weak contrast is the same Spanish error the
+	controller gives."""
+	try:
+		return colores.resolver(
+			{
+				"primario": doc.color_primario,
+				"secundario": doc.color_secundario,
+				"fondo": doc.color_fondo,
+				"texto": doc.color_texto,
+			}
+		)
+	except ValueError as e:
+		frappe.throw(str(e), frappe.ValidationError)
+
+
+def _exigir_en_revision(doc, accion):
+	"""F1 (spec 3.4): the reviewers act only on a page the carrier sent to review."""
+	if doc.estado not in ESTADOS_REVISABLES:
+		frappe.throw(
+			_("Solo se puede {0} una página En revisión (estado actual: {1}).").format(accion, doc.estado), DatosInvalidos
+		)
+
+
+def _version_cambiada(doc):
+	"""F1: True when the draft was saved after it was sent to review (enviado_en carries the `modified` of the sent
+	version) or when it was never sent."""
+	if not doc.enviado_en:
+		return True
+	return str(get_datetime(doc.modified)) != str(get_datetime(doc.enviado_en))
+
+
+def resumen_pagina(supplier):
+	"""The state block of the editor (operacion.py): estado, rejection reason, published version and stamps."""
+	if frappe.db.exists(DOCTYPE_PAGINA, supplier):
+		return _resumen(frappe.get_doc(DOCTYPE_PAGINA, supplier))
+	return {"existe": False, "estado": "Borrador", "motivo_rechazo": "", "version_publicada": 0, "publicado_en": "", "enviado_en": ""}
+
+
+def _resumen(doc):
+	return {
+		"existe": not doc.is_new(),
+		"estado": doc.estado,
+		"motivo_rechazo": doc.motivo_rechazo or "",
+		"version_publicada": cint(doc.version_publicada),
+		"publicado_en": format_datetime(doc.publicado_en) if doc.publicado_en else "",
+		"enviado_en": format_datetime(doc.enviado_en) if doc.enviado_en else "",
+		"archivos": contar_archivos(doc.name) if not doc.is_new() else 0,
+		"maximo_archivos": MAX_ARCHIVOS_PAGINA,
+		"avisos": list(doc.flags.avisos or []),  # Spanish notices of the save (a legacy logo emptied, for instance)
+	}
+
+
+def _solo_revisores():
+	if not set(frappe.get_roles()) & ROLES_REVISION:
+		frappe.throw(_("Solo Operaciones puede aprobar o rechazar páginas."), frappe.PermissionError)
+
+
+def _pagina(supplier, crear):
+	if frappe.db.exists(DOCTYPE_PAGINA, supplier):
+		return frappe.get_doc(DOCTYPE_PAGINA, supplier)
+	if not crear:
+		frappe.throw(_("Guarda primero tu página."), DatosInvalidos)
+	doc = frappe.new_doc(DOCTYPE_PAGINA)
+	doc.supplier = supplier
+	doc.estado = "Borrador"
+	return doc
+
+
+def _datos_borrador(datos):
+	if isinstance(datos, str):
+		try:
+			datos = json.loads(datos or "{}")
+		except ValueError:
+			frappe.throw(_("Datos del borrador no válidos."), DatosInvalidos)
+	if not isinstance(datos, dict):
+		frappe.throw(_("Datos del borrador no válidos."), DatosInvalidos)
+	desconocidos = sorted(set(datos) - CAMPOS_BORRADOR)
+	if desconocidos:
+		frappe.throw(
+			_("Campos no permitidos en el borrador: {0}.").format(", ".join(str(c) for c in desconocidos)),
+			DatosInvalidos,
+		)
+	return datos
+
+
+def _aplicar_borrador(doc, datos):
+	"""Write the accepted keys onto the document without trimming or cutting texts (the controller rejects by
+	length); images and colors are stripped, checks become 0 / 1, rows keep their saved name when they send it."""
+	for campo in CAMPOS_TEXTO:
+		if campo in datos:
+			doc.set(campo, cstr(datos[campo]) if datos[campo] is not None else None)
+	if "anos_experiencia" in datos:
+		doc.anos_experiencia = datos["anos_experiencia"]  # N7: the controller applies cint and the 0-99 range
+	for campo in CAMPOS_IMAGEN + CAMPOS_COLOR:
+		if campo in datos:
+			doc.set(campo, (cstr(datos[campo]).strip() or None) if datos[campo] is not None else None)
+	for campo in CAMPOS_MOSTRAR:
+		if campo in datos:
+			doc.set(campo, 1 if datos[campo] in VERDADERO else 0)
+	for tabla, campos in TABLAS.items():
+		if tabla in datos:
+			_aplicar_tabla(doc, tabla, campos, datos[tabla])
+
+
+def _aplicar_tabla(doc, tabla, campos, filas):
+	if not isinstance(filas, list):
+		frappe.throw(_("{0}: se esperaba una lista de filas.").format(tabla), DatosInvalidos)
+	existentes = {}
+	for fila in doc.get(tabla) or []:
+		if fila.name:
+			existentes[fila.name] = fila
+	doc.set(tabla, [])
+	for fila in filas:
+		if not isinstance(fila, dict):
+			frappe.throw(_("{0}: fila no válida.").format(tabla), DatosInvalidos)
+		extra = sorted(set(fila) - set(campos) - {"name", "idx"})
+		if extra:
+			frappe.throw(
+				_("{0}: campos no permitidos en la fila: {1}.").format(tabla, ", ".join(str(c) for c in extra)),
+				DatosInvalidos,
+			)
+		nombre_fila = fila.get("name")
+		if nombre_fila is not None and not isinstance(nombre_fila, str):
+			frappe.throw(_("{0}: el identificador de la fila no es válido.").format(tabla), DatosInvalidos)  # FAIL 3
+		valores = {}
+		for campo in campos:
+			if campo in fila:
+				valores[campo] = _valor_fila(campo, fila[campo])
+		_exigir_obligatorios(tabla, len(doc.get(tabla) or []) + 1, valores)
+		previa = existentes.get(nombre_fila)
+		if previa is not None:
+			previa.update(valores)
+			previa.idx = None  # re-appended in the posted order
+			doc.append(tabla, previa)
+		else:
+			doc.append(tabla, valores)
+
+
+def _valor_fila(campo, valor):
+	if campo == "consentimiento":
+		return 1 if valor in VERDADERO else 0
+	if valor is None:
+		return None
+	if campo in CAMPOS_IMAGEN_FILA:
+		return cstr(valor).strip() or None
+	return cstr(valor)
+
+
+def _sincronizar_supplier(doc):
+	"""The Supplier card follows the approved page, empty values included (owner decision, instructions-26122514 item
+	4a): custom_color = color_primario, custom_logo = logo, custom_descripcion_publica = quienes_somos[:300]; removing a
+	logo or a colour on the page clears the Supplier field and the public page follows. Written with db.set_value (no
+	Supplier.validate round trip); the caller drops the cache."""
+	frappe.db.set_value(
+		"Supplier",
+		doc.supplier,
+		{
+			"custom_color": doc.color_primario or "",
+			"custom_logo": doc.logo or "",
+			"custom_descripcion_publica": (doc.quienes_somos or "").strip()[:300],
+		},
+	)
+
+
+def _nota(doc, antes, texto):
+	"""Timeline note on the page's Desk form: who, when, from → to."""
+	doc.add_comment(
+		"Info",
+		_("{0} por {1} el {2}: {3} → {4}.").format(texto, frappe.session.user, format_datetime(now_datetime()), antes, doc.estado),
+	)
+
+
+def _quitar_referencia(doc, url, campo, fila=None):
+	"""Drop ONE draft reference to an image, the copy the carrier clicked (FAIL 1, instructions-26122517): the logo /
+	hero field is blanked, the saved gallery row `fila` that shows it is removed whole (imagen is required: an emptied
+	row would fail to save, FAIL 2), the saved client row `fila` keeps its name and loses its logo. Other copies of the
+	same URL in the draft stay. Saved at once when something changed (the save moves `modified`, so a page En revisión
+	has to be re-sent). The live snapshot is never touched here. Returns True when a reference was removed."""
+	cambiado = False
+	if campo in CAMPOS_IMAGEN:
+		if doc.get(campo) == url:
+			doc.set(campo, None)
+			cambiado = True
+	elif campo == "galeria" and fila:
+		filas = doc.get("galeria") or []
+		conservadas = [f for f in filas if not (f.name == fila and f.imagen == url)]
+		if len(conservadas) != len(filas):
+			doc.set("galeria", [])
+			for f in conservadas:
+				f.idx = None
+				doc.append("galeria", f)
+			cambiado = True
+	elif campo == "clientes" and fila:
+		for f in doc.get("clientes") or []:
+			if f.name == fila and f.logo == url:
+				f.logo = None
+				cambiado = True
+	if cambiado:
+		doc.save(ignore_permissions=True)
+	return cambiado
+
+
+def _urls_snapshot(doc):
+	"""Public files the LIVE version (contenido_publicado) shows: never deleted while that version is live (FAIL 1)."""
+	snapshot = doc.contenido_publicado
+	if isinstance(snapshot, str):
+		try:
+			snapshot = json.loads(snapshot or "{}")
+		except ValueError:
+			snapshot = {}
+	if not isinstance(snapshot, dict):
+		return set()
+	urls = {snapshot.get("logo"), snapshot.get("imagen_hero")}
+	for fila in snapshot.get("galeria") or []:
+		if isinstance(fila, dict):
+			urls.add(fila.get("imagen"))
+	for fila in snapshot.get("clientes") or []:
+		if isinstance(fila, dict):
+			urls.add(fila.get("logo"))
+	return {u for u in urls if isinstance(u, str) and u}
+
+
+def _urls_borrador(doc):
+	"""Public files the draft fields and rows reference right now."""
+	urls = {doc.get("logo"), doc.get("imagen_hero")}
+	urls.update(fila.imagen for fila in doc.get("galeria") or [])
+	urls.update(fila.logo for fila in doc.get("clientes") or [])
+	return {u for u in urls if u}
+
+
+def _subidas(nombre):
+	"""The editor's uploads recorded on the page (archivos_subidos, written by subir_imagen only): a list of
+	{url, archivo (File name), campo, en (upload time)}. Malformed content reads as nothing recorded."""
+	crudo = frappe.db.get_value(DOCTYPE_PAGINA, nombre, "archivos_subidos") if nombre else None
+	try:
+		datos = json.loads(crudo) if crudo else []
+	except ValueError:
+		datos = []
+	if not isinstance(datos, list):
+		return []
+	return [d for d in datos if isinstance(d, dict) and isinstance(d.get("url"), str) and d["url"]]
+
+
+def _urls_subidas(nombre):
+	return {s["url"] for s in _subidas(nombre)}
+
+
+def _guardar_subidas(nombre, subidas):
+	"""Written apart from the document (no validate, `modified` untouched: an upload is not an edit of the draft)."""
+	frappe.db.set_value(
+		DOCTYPE_PAGINA, nombre, "archivos_subidos", frappe.as_json(subidas) if subidas else None, update_modified=False
+	)
+
+
+def _registrar_subida(nombre, archivo_doc, campo):
+	"""Record an upload. Frappe reuses the URL of an identical file (content hash), so a URL already recorded keeps
+	its first record: every later File row with that URL on the page (a re-upload, the twin rows the attach hook
+	creates for logo / imagen_hero) is newer than `en` and goes with it."""
+	subidas = _subidas(nombre)
+	if archivo_doc.file_url in {s["url"] for s in subidas}:
+		return
+	subidas.append(
+		{"url": archivo_doc.file_url, "archivo": archivo_doc.name, "campo": campo, "en": str(archivo_doc.creation)}
+	)
+	_guardar_subidas(nombre, subidas)
+
+
+def _recolectar_archivos(doc, candidatos=()):
+	"""Delete the editor's OWN uploads (the URLs recorded by subir_imagen) that neither the live snapshot nor the draft
+	uses: the ones whose reference was just removed or replaced (`candidatos`) and abandoned uploads older than
+	MINUTOS_SUBIDA_PENDIENTE. Never a private file, never a file attached by other means (a staff PDF, a Desk
+	attachment): FAIL 2, instructions-26122517. A file the live version still shows is kept whatever the draft says
+	(FAIL 1); it goes when a later approval stops using it. For a collected URL every public File row attached to the
+	page since the upload goes (the upload and its twin rows), so the file leaves the disk when no other File shares its
+	content. Records whose rows are all gone (deleted in the Desk) are dropped. Returns the URLs deleted."""
+	subidas = _subidas(doc.name)
+	if not subidas:
+		return []
+	vivos = _urls_snapshot(doc) | _urls_borrador(doc)
+	limite = add_to_date(now_datetime(), minutes=-MINUTOS_SUBIDA_PENDIENTE)
+	filas = frappe.get_all(
+		"File",
+		filters={
+			"attached_to_doctype": DOCTYPE_PAGINA,
+			"attached_to_name": doc.name,
+			"is_private": 0,
+			"file_url": ["in", sorted({s["url"] for s in subidas})],
+		},
+		fields=["name", "file_url", "creation"],
+	)
+	por_url = {}
+	for fila in filas:
+		por_url.setdefault(fila.file_url, []).append(fila)
+	borrados, restantes = [], []
+	for subida in subidas:
+		url = subida["url"]
+		if url not in por_url:
+			continue  # nothing of this upload is attached to the page any more: the record goes
+		if url in vivos:
+			restantes.append(subida)
+			continue
+		if url not in candidatos and get_datetime(subida.get("en") or now_datetime()) > limite:
+			restantes.append(subida)  # uploaded a moment ago: the carrier is still placing it in the draft
+			continue
+		desde = get_datetime(subida.get("en")) if subida.get("en") else None
+		for fila in por_url[url]:
+			if fila.name == subida.get("archivo") or desde is None or get_datetime(fila.creation) >= desde:
+				frappe.delete_doc("File", fila.name, ignore_permissions=True)
+		borrados.append(url)
+	if len(restantes) != len(subidas):
+		_guardar_subidas(doc.name, restantes)
+	return borrados
+
+
+def _exigir_archivos_existentes(doc):
+	"""A /files/ URL whose file no longer exists is never saved nor published (FAIL 1, instructions-26122517): the
+	draft's public image URLs must have a File row and the file on disk. Values that are not well-formed public URLs
+	are left to the controller's spec 11.4 message."""
+	for url in sorted(_urls_borrador(doc)):
+		if not imagen_publica(url):
+			continue
+		nombre = frappe.db.get_value("File", {"file_url": url}, "name")
+		if not nombre or not frappe.get_doc("File", nombre).exists_on_disk():
+			frappe.throw(
+				_("La imagen {0} ya no existe en el sitio: quítala del borrador y súbela de nuevo.").format(url),
+				DatosInvalidos,
+			)
+
+
+def _exigir_obligatorios(tabla, numero, valores):
+	"""Required row fields answer a 400 in Spanish before Frappe's mandatory error (417): a gallery row without its
+	image, for instance (FAIL 2). Check fields count as present with 0."""
+	meta = frappe.get_meta(frappe.get_meta(DOCTYPE_PAGINA).get_field(tabla).options)
+	for df in meta.fields:
+		if not df.reqd or df.fieldtype in ("Check", "Int"):
+			continue
+		if not cstr(valores.get(df.fieldname) or "").strip():
+			if tabla == "galeria" and df.fieldname == "imagen":
+				mensaje = _("Galería, fila {0}: sube una imagen o quita la fila.").format(numero)
+			else:
+				mensaje = _("{0}, fila {1}: {2} es obligatorio.").format(tabla, numero, _(df.label or df.fieldname))
+			frappe.throw(mensaje, DatosInvalidos)
+
+
+def _mismo_instante(a, b):
+	"""Two datetimes agree; when either side lacks microseconds (a Desk value), the comparison is at second level."""
+	da, db = get_datetime(a), get_datetime(b)
+	if not da or not db:
+		return False
+	if da.microsecond and db.microsecond:
+		return da == db
+	return da.replace(microsecond=0) == db.replace(microsecond=0)
+
+
+def _archivo_subido():
+	request = getattr(frappe.local, "request", None)
+	archivos = getattr(request, "files", None) if request is not None else None
+	archivo = archivos.get("file") if archivos else None
+	if archivo is None:
+		frappe.throw(_("Adjunta una imagen."), DatosInvalidos)
+	return archivo
