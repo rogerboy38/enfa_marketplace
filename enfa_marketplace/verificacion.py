@@ -75,8 +75,10 @@ PTYPES_LECTURA = ("read", "select")
 # Frappe's own URL_PREFIXES: a remote (or API) URL is not a disk file
 URL_REMOTA = ("http://", "https://", "/api/method/")
 # the one normal spelling of a local File URL: /files/<segments> or /private/files/<segments>, every segment non-empty,
-# no slash at the end, no backslash, no whitespace ("." and ".." segments are checked apart)
-URL_LOCAL = re.compile(r"^/(?:private/)?files/(?:[^/\\\s]+/)*[^/\\\s]+$")
+# no slash at the end, no backslash, no control character (\x00-\x1f, \x7f); spaces inside a name are ordinary (Frappe
+# keeps them: "Factura enero 2026.pdf"); "." / ".." segments and whitespace at a segment's ends are checked apart.
+# \Z, not $: "$" would also match before a trailing newline (re-review 4, instructions-26122604).
+URL_LOCAL = re.compile(r"^/(?:private/)?files/(?:[^/\\\x00-\x1f\x7f]+/)*[^/\\\x00-\x1f\x7f]+\Z")
 MAX_DOCUMENTO_BYTES = 5 * 1024 * 1024
 MAX_PERMISO = 60
 MAX_MOTIVO = 2000
@@ -166,17 +168,18 @@ def documento_privado(url):
 
 def url_normal(url):
 	"""A File URL in its one normal spelling. Local: /files/<name> or /private/files/<name> (sub-folders as plain
-	segments), every segment non-empty and neither "." nor "..", no trailing slash, no backslash or whitespace,
+	segments), every segment non-empty and neither "." nor "..", no trailing slash, no backslash, no control
+	character, no whitespace at a segment's start or end (spaces inside a name are ordinary: "Factura enero 2026.pdf"),
 	nothing left to unquote (Frappe unquotes on insert). Remote and API URLs (Frappe's URL_PREFIXES) are not disk
 	files and pass as they are, so does an empty value. Frappe resolves the disk file from pieces of the URL (the
 	last segment for a move or a delete, the prefix for a read), so any other spelling of the same file is refused
-	instead of normalised (re-review 3)."""
+	instead of normalised (re-review 3, whitespace rule re-review 4)."""
 	url = cstr(url)
 	if not url or url.startswith(URL_REMOTA):
 		return True
 	if unquote(url) != url or not URL_LOCAL.match(url):
 		return False
-	return all(segmento not in (".", "..") for segmento in url.split("/"))
+	return all(segmento not in (".", "..") and segmento == segmento.strip() for segmento in url.split("/"))
 
 
 def nombres_disco(url):

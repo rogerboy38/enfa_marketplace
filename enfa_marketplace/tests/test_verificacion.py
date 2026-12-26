@@ -888,8 +888,9 @@ class TestVerificacion(BaseLanding):
 		nombre = constancia.file_url.rsplit("/", 1)[1]
 		raras = (f"/private/files//{nombre}", f"/private/files/./{nombre}", f"/files//{nombre}", f"/private/files/{nombre}/", f"/private/files/x/../{nombre}", "/private/files/" + nombre.replace(".", "%2E", 1))
 		normales = (f"https://ajeno.example/a/{nombre}", f"/private/files/{nombre}")  # the form check passes these; the disk name catches them
-		for u in raras:
-			self.assertFalse(verificacion.url_normal(u), u)
+		espacios = (f"/private/files/ {nombre}", f"/private/files/{nombre} ", f"/private/files/{nombre}\t", f"/private/files/{nombre}\n")  # whitespace at a segment's ends: never normal
+		for u in raras + espacios:
+			self.assertFalse(verificacion.url_normal(u), repr(u))
 		for u in normales:
 			self.assertTrue(verificacion.url_normal(u), u)
 		for u in raras + normales:
@@ -898,7 +899,7 @@ class TestVerificacion(BaseLanding):
 		propio = self.archivo_de(DESK, "propio-desk.txt", b"archivo del desk zz")
 		url_propio = propio.file_url  # Frappe may suffix the name (a leftover of an earlier run on disk): compare with the stored URL
 		self.assertTrue(verificacion.permiso_archivo(propio, "write", DESK) and verificacion.permiso_archivo(propio, "delete", DESK))
-		for u in raras + normales:
+		for u in raras + normales + espacios:
 			for valores in ({"file_url": u, "is_private": 0}, {"file_url": u}, {"thumbnail_url": u}):
 				self.assertIs(self.intentar(lambda: frappe.client.set_value("File", propio.name, valores), DESK), frappe.PermissionError, (u, valores))
 			self.assertIs(self.intentar(lambda: frappe.get_doc({"doctype": "File", "file_name": "colado.txt", "is_private": 1, "file_url": u}).insert(), DESK), frappe.PermissionError, u)
@@ -921,7 +922,7 @@ class TestVerificacion(BaseLanding):
 		self.assertIn("lp-badge--ok", self.html(f"/transportista/{SLUG}/landing"))
 		# nobody saves a URL outside its normal form, the staff included: the hook's verdict for every spelling, and the
 		# save itself for the spellings Frappe's own checks let through (file_url) or never look at (thumbnail_url)
-		for u in raras:
+		for u in raras + espacios:
 			for campo in verificacion.CAMPOS_DISCO:
 				d = frappe.get_doc("File", propio.name)
 				d.set(campo, u)
@@ -1058,3 +1059,55 @@ class TestVerificacion(BaseLanding):
 		frappe.db.set_value("Supplier", self.t1, {"tax_id": RFC_EMPRESA})
 		self.assertEqual(self.enviar(permiso="SICT-1")["estado"], "En revisión")
 		self.assertEqual(self.verificar()["estado"], "Verificado")
+
+	def test_nombres_con_espacios_siguen_funcionando(self):
+		"""Re-review 4 (instructions-26122604): ordinary file names with spaces keep working everywhere — upload, edit
+		and delete by the staff, attaching to a Supplier, making an existing file public, a REST insert, the carrier's
+		own upload, an older row — while the normal-form rule still refuses control characters and whitespace at a
+		segment's ends."""
+		self.publicar()
+		for u in ("/private/files/Factura enero 2026.pdf", "/files/Orden de compra (1).pdf", "/private/files/v1.2 final.pdf", "/files/sub carpeta/Contrato firmado.pdf"):
+			self.assertTrue(verificacion.url_normal(u), u)
+		for u in ("/private/files/ Factura.pdf", "/private/files/Factura.pdf ", "/private/files/Factura.pdf\n", "/private/files/Fac\ttura.pdf", "/private/files/Factura.pdf\x7f", "/private/files/Factura.pdf ", "/private/files/ Factura.pdf", "/private/files/ /Factura.pdf"):
+			self.assertFalse(verificacion.url_normal(u), repr(u))
+		# the names carry a per-run mark: the DB rolls back after a test but the disk files stay, and Frappe refuses to
+		# move a file onto an existing public one
+		sello = frappe.generate_hash(length=5)
+		# the staff uploads, edits and deletes a file with spaces in its name
+		factura = frappe.get_doc({"doctype": "File", "file_name": f"Factura enero 2026 {sello}.pdf", "is_private": 1, "content": pdf_bytes((52, 52, 52))}).insert()
+		self.assertIn(" ", factura.file_url)
+		self.assertTrue(factura.exists_on_disk())
+		frappe.client.set_value("File", factura.name, "file_name", f"Factura enero 2026 {sello} v2.pdf")
+		self.assertEqual(frappe.db.get_value("File", factura.name, "file_name"), f"Factura enero 2026 {sello} v2.pdf")
+		frappe.client.delete("File", factura.name)
+		self.assertFalse(frappe.db.exists("File", factura.name))
+		# Operaciones attaches a contract (a plain attachment, not a verification field) to the Supplier
+		frappe.set_user(OPS)
+		try:
+			contrato = frappe.get_doc({"doctype": "File", "attached_to_doctype": "Supplier", "attached_to_name": self.t1, "file_name": f"Contrato firmado {sello}.pdf", "is_private": 1, "content": pdf_bytes((53, 53, 53))}).insert()
+		finally:
+			frappe.set_user("Administrator")
+		self.assertIn(" ", contrato.file_url)
+		self.assertEqual(self.sup("custom_verificacion_estado").custom_verificacion_estado, "Sin verificar")
+		# an existing file with spaces is made public (Frappe moves it on disk)
+		orden = frappe.get_doc({"doctype": "File", "file_name": f"Orden de compra ({sello}).pdf", "is_private": 1, "content": pdf_bytes((54, 54, 54))}).insert()
+		frappe.client.set_value("File", orden.name, "is_private", 0)
+		orden.reload()
+		self.assertTrue(orden.file_url.startswith("/files/") and " " in orden.file_url and orden.exists_on_disk(), orden.file_url)
+		# a File with a space through the REST client
+		creado = frappe.client.insert({"doctype": "File", "file_name": f"v1.2 final {sello}.txt", "is_private": 1, "content": "texto zz"})
+		self.assertIn(" ", creado["file_url"])
+		# the carrier's own upload with a space (creation stays open to it)
+		frappe.set_user(DUENO)
+		try:
+			mio = frappe.get_doc({"doctype": "File", "file_name": f"Mi factura enero {sello}.pdf", "is_private": 1, "content": pdf_bytes((55, 55, 55))}).insert()
+		finally:
+			frappe.set_user("Administrator")
+		self.assertIn(" ", mio.file_url)
+		# an older row with a space (made past the checks): the staff edits and publishes it
+		viejo = self.archivo_de("Administrator", f"Reporte anual 2025 {sello}.pdf", pdf_bytes((56, 56, 56)))
+		frappe.client.set_value("File", viejo.name, {"file_name": f"Reporte anual 2025 {sello} (final).pdf"})
+		frappe.client.set_value("File", viejo.name, "is_private", 0)
+		viejo.reload()
+		self.assertTrue(viejo.file_url.startswith("/files/") and " " in viejo.file_url, viejo.file_url)
+		frappe.local.message_log = []
