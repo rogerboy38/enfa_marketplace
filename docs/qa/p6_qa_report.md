@@ -79,16 +79,17 @@ Login redirect measured through Frappe's `LoginManager` (the value `/api/method/
 | `ops_inicio_reachable` | PASS | 200 |
 | `inicio_no_third_party_assets` | PASS | 23726 bytes html; external refs: [] |
 | `inicio_a11y_basics` | PASS | h1=1 main=True nav=True viewport=True |
-| `inicio_images_have_alt` | PASS | 0 images |
+| `inicio_images_have_alt` | PASS | 0 images: proves nothing (no `<img>` on TEST data) |
 | `landing_no_third_party_assets` | PASS | 26734 bytes html; external refs: [] |
 | `landing_a11y_basics` | PASS | h1=1 main=True nav=True viewport=True |
-| `landing_images_have_alt` | PASS | 0 images |
+| `landing_images_have_alt` | PASS | 0 images: proves nothing (no `<img>` on TEST data) |
 
 42 / 42 PASS.
 
 Notes:
 - `*_no_private_strings`: the list of private values (private WhatsApp, CLABE, CURP, verification document URLs, SICT permit number, route prices and notes, plates) was read from the demo carrier's records and searched in the public HTML and the public API. On TEST the demo carrier publishes the same number it holds privately (`custom_whatsapp_publico` = `custom_whatsapp`), so that one value is shown by design and was excluded; the distinct case is covered by `test_whatsapp_publico_oculta_el_privado` and `test_sin_fuga_de_datos_privados`.
 - `registrar_contacto_get_refused`: Frappe answers 403 to a GET on a POST-only whitelisted method; nothing was submitted.
+- `*_images_have_alt`: neither page carries an `<img>` on TEST data (no hero image, no logos, no gallery), so these two checks prove nothing about `alt` texts; the image markup is covered by the suite's renders with images (`test_f3_solo_imagenes_publicas`, `test_subir_y_eliminar_imagen`).
 - Desk buttons: the Desk scripts served by `getdoctype` to a System Manager and to an Operaciones user contain the role guard `has_role(["Operaciones", "System Manager"])` and the `En revisión` condition (Pagina Transportista) / the `En revisión` and `Verificado` branches (Supplier). A browser click-through is not possible from VM3.
 
 ## 3. Security checklist (landing spec 11) — sign-off
@@ -100,7 +101,7 @@ Notes:
 | 3 | XSS payloads escaped | `test_xss_escapado`, `test_escapa_datos_del_transportista`, `test_quienes_somos_formulario_y_autoescape`, `test_formulario_con_campos_ocultos_escapados` | JSON-LD pre-escaped on both pages (`inicio_json_ld_organization`, `landing_json_ld_localbusiness`) | PASS |
 | 4 | Colours hex only; images through `_imagen_landing` / `_imagen_publica` | `test_colores` (8), `test_colores_como_variables_css`, `test_f5_snapshot_con_colores_resueltos`, `test_f3_solo_imagenes_publicas`, `test_n2_n3_guardas_de_estado_e_imagenes` | no `/private/files/` URL on any page; no third-party asset | PASS |
 | 5 | Owner checks on every portal endpoint | `test_permisos_de_los_endpoints`, `test_invitado_y_otro_transportista`, `test_verificar_y_rechazar_solo_staff`, `test_portal_y_desk`, `test_f3_archivos_de_verificacion_protegidos`, `test_f3_segundo_transportista`, `test_portal_sigue_subiendo_y_borrando` | `guest_editor_endpoint_403`, `guest_operacion_302_login`, `guest_resource_pagina_403`, Desk scripts with the role guard | PASS |
-| 6 | Guest POST: rate limit, honeypot, minimum time, blocked numbers silent, uniform responses | `test_metodo_publico_solo_post` (10 / minute / IP, POST only), `test_trampas_y_bloqueados_misma_respuesta_sin_registro`, `test_validaciones_400`, `test_sin_aviso_publicado_503`, `test_post_sin_js_devuelve_html` | `registrar_contacto_get_refused` (no live submission on TEST by rule) | PASS |
+| 6 | Guest POST: rate limit, honeypot, minimum time, blocked numbers silent, uniform responses | `test_limite_por_ip_429` (10 / minute / IP, `test_landing_form.py`), `test_metodo_publico_solo_post` (guest access, POST only), `test_trampas_y_bloqueados_misma_respuesta_sin_registro`, `test_validaciones_400`, `test_sin_aviso_publicado_503`, `test_post_sin_js_devuelve_html` | `registrar_contacto_get_refused` (no live submission on TEST by rule) | PASS |
 | 7 | Consent rows only | `test_consentimiento_en_el_snapshot`, `test_clientes_consentimiento_y_caso_exito` | clients / success story hidden on TEST (no consented rows) | PASS |
 | 8 | CSRF for guests and signed-in visitors | `test_csrf_ambos_casos` | form carries `csrf_token`; signed-in checks sent `X-Frappe-CSRF-Token` | PASS |
 
@@ -110,7 +111,7 @@ No real RFC, constancia de situación fiscal or SICT permit was available; none 
 
 ## 5. Lighthouse (lab)
 
-Conditions: Lighthouse 13.9.1, Chromium 140, default simulated throttling (mobile: slow 4G, 4× CPU; desktop preset for the desktop rows), against the TEST development server (`bench serve`: no gzip / brotli, no HTTP/2, no cache headers) on VM3. The `is-crawlable` audit was skipped because TEST is `noindex` by design. Targets from the brief: performance ≥ 85, accessibility ≥ 90, SEO ≥ 90.
+Conditions: Lighthouse 13.9.1, Chromium 140, default simulated throttling (mobile: slow 4G, 4× CPU; desktop preset for the desktop rows), against the TEST development server (`bench serve`: no gzip / brotli, no HTTP/2, no cache headers) on VM3. TEST also serves **unminified** bundles (built with `bench build` without `--production`: `frappe-web.bundle.js` is 1.86 MB in 51,125 lines), which no production host should do. The `is-crawlable` audit was skipped because TEST is `noindex` by design. Targets from the brief: performance ≥ 85, accessibility ≥ 90, SEO ≥ 90.
 
 | Page | Form factor | Performance | Accessibility | Best practices | SEO | FCP | LCP | TBT | CLS | Speed Index |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -124,7 +125,9 @@ Transfer weight per page (no compression on the dev server):
 | Resource (carrier landing, mobile run) | Transfer | Owner |
 |---|---|---|
 | `frappe-web.bundle.5ZQPHQMX.js` | 1816 KB | Frappe website chrome |
-| `icons.svg` | 704 KB | Frappe website chrome |
+| `frappe/icons/lucide/icons.svg` | 440 KB | Frappe icon sprite |
+| `frappe/icons/espresso/icons.svg` | 193 KB | Frappe icon sprite |
+| `frappe/icons/timeless/icons.svg` | 71 KB | Frappe icon sprite |
 | `file_uploader.bundle.OF7IXU34.js` | 639 KB | Frappe website chrome |
 | `website.bundle.OBVKNJ6K.css` | 552 KB | Frappe website chrome |
 | `landing` | 27 KB | landing (this app) |
@@ -136,7 +139,7 @@ Transfer weight per page (no compression on the dev server):
 
 Reading:
 - **Accessibility, best practices and SEO meet the targets** (96–100, 100, 100). The only accessibility audit that fails is one colour-contrast node on the carrier landing (finding F-P6-2).
-- **Performance does not reach 85 on this lab.** Of the ~3.8 MB a page transfers, the landing's own assets are ~55 KB (HTML 25–28 KB, `landing.bundle.css` 22 KB, `landing.bundle.js` 7 KB); the rest is Frappe's website chrome pulled in by `templates/web.html` (`frappe-web.bundle.js` 1.86 MB, `file_uploader.bundle.js` 655 KB, `website.bundle.css` 565 KB, `icons.svg` fetched three times, ~720 KB), of which Lighthouse estimates 1.6 MB of unused JavaScript and 0.5 MB of unused CSS. On production nginx compresses text (roughly a quarter of the bytes) and caches the hashed assets, so the network part shrinks; the main-thread cost of Frappe's bundles (TBT 0.7–1.0 s on the throttled mobile profile) and the mobile layout shift (F-P6-1) remain. Measured instead of a production score: no third-party or CDN asset on either page, one `h1`, `lang`, viewport meta, landmarks, every image with `alt`.
+- **Performance does not reach 85 on this lab, and the lab is not production.** Of the ~3.8 MB a page transfers, the landing's own assets are ~55 KB (HTML 25–28 KB, `landing.bundle.css` 22 KB, `landing.bundle.js` 7 KB); the rest is Frappe's website chrome pulled in by `templates/web.html` (`frappe-web.bundle.js` 1.86 MB, `file_uploader.bundle.js` 655 KB, `website.bundle.css` 565 KB and three icon sprites, lucide / espresso / timeless, ~0.7 MB), of which Lighthouse estimates 1.6 MB of unused JavaScript and 0.5 MB of unused CSS; all of it unminified on TEST. Comet's measurements of the same pages: ~3.8 MB unminified, ~2.4 MB minified, ~0.58 MB compressed; lab mobile medians with the menu closed 67 / 63 (unminified), 83 / 81 (minified), 98 / 96 (compressed). The production steps are therefore `bench build --production`, confirming that nginx serves the assets compressed (gzip / brotli) with cache headers, and the menu fix (F-P6-1): the menu fix is what takes the score past 85, the main-thread cost of Frappe's bundles (TBT 0.7–1.0 s on the throttled mobile profile) remains a separate follow-up. Measured instead of a production score: no third-party or CDN asset on either page, one `h1`, `lang`, viewport meta, landmarks. The `alt` check proves nothing here: neither page carries an `<img>` on TEST data.
 - Cross-check with applied throttling instead of the simulation (`--throttling-method=devtools`, mobile profile, same server):
 
 | Page | Method | Performance | FCP | LCP | TBT | CLS | Speed Index |
@@ -149,7 +152,7 @@ Reading:
 ### Findings (not fixed in P6: docs and QA scope; owner decision)
 
 - **F-P6-1 — layout shift on mobile (CLS 0.29 on `/inicio`, 0.35 on the carrier landing).** Below 768 px the header's `<nav id="lp-nav">` is rendered open and `landing.bundle.js` adds `lp-header__nav--cerrado` (`display: none`) when it runs, so the header drops from 321 px (home) / 369 px (landing) to 65 px and everything below jumps up (measured with Playwright at 360 px with and without JavaScript). Desktop has no shift (CLS 0). Proposed fix (small, CSS + template): render the nav closed by default on small screens (the closed class in the markup or a mobile `display: none` rule) and let the script only toggle it, keeping a no-JavaScript fallback (for example `:target` or a `<details>` element) so the menu stays reachable without scripts.
-- **F-P6-2 — contrast of the version label in the carrier footer.** `span.lp-footer__version` (the "v3" after "ENFA Marketplace" in the credit line) renders at `#898b8d` on `#e9e9ea`: 2.81:1, below WCAG AA 4.5:1 for 14 px text. The credit line itself passes; the label fails only because `.lp-footer__version { opacity: .7 }` fades it. Proposed fix: remove the `opacity: .7` of `.lp-footer__version` so the label uses the credit colour `--lp-muted` as is (computed with `colores.contraste`: ink 72 % over the footer background ≈ `#595c5f`, 5.55:1 on `#e9e9ea`), or give it that colour explicitly. The platform home's footer does not have this label.
+- **F-P6-2 — contrast of the version label in the carrier footer.** `span.lp-footer__version` (the "v3" after "ENFA Marketplace" in the credit line) renders at `#898b8d` on `#e9e9ea`: 2.81:1, below WCAG AA 4.5:1 for 14 px text. The credit line itself passes; the label fails only because `.lp-footer__version { opacity: .7 }` fades it. Proposed fix: remove the `opacity: .7` of `.lp-footer__version` so the label uses the credit colour `--lp-muted` as is (computed with `colores.contraste`: `--lp-muted` is ink 72 % over the page background `#ffffff` ≈ `#5f6265`, 5.06:1 on the footer's `#e9e9ea`; the opacity takes it to ≈ 2.85:1, Lighthouse measured 2.81:1), or give it that colour explicitly. The platform home's footer does not have this label.
 
 The four HTML reports are kept on VM3 (`scratchpad/lh/out2/`) and can be attached on request.
 
@@ -176,14 +179,14 @@ Read from TEST on 2026-12-26. "Hidden" means the section and its menu link do no
 | `imagen_hero` | empty | plain colour band (no image) | optional image |
 | `cta_primario_texto`, `cta_secundario_texto` | "Publicar carga" / "Ir al portal de cargas" | shown | confirm |
 | `menu` (5 rows), `pasos` (3 rows) | seeded | shown; step 2 reads "Transportistas te envían sus tarifas." (v1_5 patch) | confirm step 2 wording |
-| `servicios` (6 rows) | seeded by v1_5 | shown in two blocks | review titles and texts |
+| `servicios` (6 rows) | seeded by v1_5 | shown in two blocks; the shipper row "Atención por WhatsApp" reads "Un asesor te atiende por WhatsApp en cada paso." and links to `#contacto` while no advisor number exists (see `whatsapp_asesor`) | review titles and texts; fix the advisor promise |
 | `quienes_somos` | empty | **hidden** section and menu link | supply the text (≤ 1500 characters) |
 | `confianza_titulo`, `confianza_texto` | empty | defaults "Cómo revisamos a los transportistas" + default text; block hidden anyway until a public published carrier is Verificado | confirm or supply |
 | `caso_exito_titulo / texto / autor / empresa / consentimiento` | empty / 0 | **hidden** | optional, needs the customer's consent |
 | `clientes` | 0 rows | **hidden** | optional, logos only with consent |
 | `menciones` | 0 rows | **hidden** | optional |
 | `redes` | 0 rows | no social icons in the footer | optional |
-| `whatsapp_asesor` | empty | no floating WhatsApp button, no `contactPoint` in the JSON-LD | supply the advisor number |
+| `whatsapp_asesor` | empty | no floating WhatsApp button, no `contactPoint` in the JSON-LD; **flag:** the seeded service "Atención por WhatsApp" promises "Un asesor te atiende por WhatsApp en cada paso." without a number behind it | supply the advisor number, or reword / remove that service row until there is one |
 | `invitacion_transportista` | empty | a "Soy transportista" submission gets the thank-you message without a WhatsApp link (`whatsapp_url` empty); the carrier waits for the staff contact | optional: pick an active `Invitacion WhatsApp` of type Transportista so carriers get the wa.me link at once |
 | `razon_social`, `domicilio_publico` | empty | legal line shows the brand only; no `address` in the JSON-LD | supply the legal name and public address |
 | `dominio_produccion` | `erp.kordinia.com` | canonical on that host; `noindex` elsewhere (TEST) | confirm the production host |
