@@ -40,6 +40,7 @@ from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_trans
 	MAX_QUIENES_SOMOS,
 	MAX_SUBTITULO_HERO,
 	MAX_TITULO_HERO,
+	imagen_publica,
 )
 from enfa_marketplace.api.whatsapp import E164, normalizar_whatsapp
 from enfa_marketplace.landing import colores, consultas
@@ -498,23 +499,27 @@ def guardar_borrador(slug, datos):
 	estado_antes = doc.estado
 	urls_antes = _urls_borrador(doc)
 	_aplicar_borrador(doc, datos)
+	_exigir_archivos_existentes(doc)  # a dead /files/ URL is never saved (FAIL 1, instructions-26122517)
 	doc.flags.transicion_permitida = True
+	doc.flags.editor_portal = True  # the controller's notices come back in `avisos`, not as a Desk msgprint
 	doc.estado = "Borrador"
 	doc.save(ignore_permissions=True)
 	if estado_antes != "Borrador":
 		_nota(doc, estado_antes, _("Borrador editado"))  # F2 (spec 3.4): every state change leaves its timeline note
 	# uploads the draft stopped using (replaced or removed) are freed, unless the live version still shows them
 	_recolectar_archivos(doc, urls_antes - _urls_borrador(doc))
-	return {"ok": True, "estado_anterior": estado_antes, **_resumen(doc)}
+	# `logo`: the editor mirrors it (a legacy logo outside /files/ is emptied by the controller with a notice)
+	return {"ok": True, "estado_anterior": estado_antes, "logo": doc.logo or "", **_resumen(doc)}
 
 
 @frappe.whitelist(methods=["POST"])
 def subir_imagen(slug, campo):
 	"""Multipart upload of one image for the editor: JPG, PNG or WebP by content (sniffed from the bytes and decoded
 	with Pillow, never by extension), up to 2 MB, stored as a PUBLIC File attached to the carrier's page (at most
-	MAX_ARCHIVOS_PAGINA files per page; eliminar_imagen frees slots). Returns the /files/ URL; the editor writes it
-	into the field or row and guardar_borrador validates it like any image (spec 11.4). Every refusal is a 400 in
-	Spanish (DatosInvalidos), never a 500."""
+	MAX_ARCHIVOS_PAGINA files per page; eliminar_imagen frees slots). The upload is recorded on the page
+	(archivos_subidos): only recorded uploads are ever collected (FAIL 2, instructions-26122517). Returns the /files/
+	URL; the editor writes it into the field or row and guardar_borrador validates it like any image (spec 11.4).
+	Every refusal is a 400 in Spanish (DatosInvalidos), never a 500."""
 	supplier = supplier_del_usuario(slug)
 	if campo not in CAMPOS_SUBIDA:
 		frappe.throw(_("Campo de imagen no válido."), DatosInvalidos)
@@ -556,50 +561,59 @@ def subir_imagen(slug, campo):
 			"content": contenido,
 		}
 	).insert(ignore_permissions=True)
+	_registrar_subida(doc.name, archivo_doc, campo)
 	return {
 		"ok": True,
 		"file_url": archivo_doc.file_url,
 		"campo": campo,
-		"archivos": archivos + 1,
+		"archivos": contar_archivos(doc.name),
 		"maximo": MAX_ARCHIVOS_PAGINA,
 	}
 
 
 @frappe.whitelist(methods=["POST"])
-def eliminar_imagen(slug, file_url):
-	"""Remove one of the page's uploads from the DRAFT and free its slot when possible (owner decision,
-	instructions-26122514; live rule, instructions-26122515 FAIL 1 / FAIL 2). Only a File attached to this carrier's
-	page is accepted. Gallery rows that show the image are removed whole (imagen is required), the logo / hero fields
-	and client logos are blanked, and the draft is saved first. The file itself is deleted only when the live snapshot
-	(contenido_publicado) does not use it; while it does, the deletion waits for the next approval."""
+def eliminar_imagen(slug, file_url, campo=None, fila=None):
+	"""Remove ONE reference to an image from the DRAFT, the copy the carrier clicked, and free its slot when possible
+	(owner decision, instructions-26122514; live rule, instructions-26122515; one reference at a time, FAIL 1 of
+	instructions-26122517). `campo` says where: "logo" / "imagen_hero" (the field is blanked), "galeria" (the saved row
+	`fila` that shows the image is removed whole: imagen is required) or "clientes" (that row's logo is blanked); a row
+	not saved yet has no `fila` and nothing to remove server side. The draft is saved first. The file itself goes
+	only when it is one of the editor's own uploads (archivos_subidos) and neither the saved draft (another copy) nor
+	the live snapshot (contenido_publicado) uses it; while the live version shows it, the deletion waits for the next
+	approval. A URL the draft references whose file is gone is accepted too, so the carrier can drop a dead copy."""
 	supplier = supplier_del_usuario(slug)
 	url = cstr(file_url).strip()
-	nombre = None
-	if url:
-		nombre = frappe.db.get_value(
-			"File", {"file_url": url, "attached_to_doctype": DOCTYPE_PAGINA, "attached_to_name": supplier}, "name"
-		)
-	if not nombre:
+	if campo not in CAMPOS_SUBIDA:
+		frappe.throw(_("Indica de dónde quitar la imagen (logo, imagen principal, galería o clientes)."), DatosInvalidos)
+	if fila is not None and not isinstance(fila, str):
+		frappe.throw(_("El identificador de la fila no es válido."), DatosInvalidos)
+	doc = _pagina(supplier, crear=False)
+	subidas = _urls_subidas(doc.name)
+	if not url or (url not in subidas and url not in _urls_borrador(doc)):
 		frappe.throw(_("Ese archivo no pertenece a tu página."), DatosInvalidos)
-	doc = frappe.get_doc(DOCTYPE_PAGINA, supplier)
-	_quitar_referencias(doc, url)
+	_quitar_referencia(doc, url, campo, fila)
+	en_borrador = url in _urls_borrador(doc)
 	en_vivo = url in _urls_snapshot(doc)
-	_recolectar_archivos(doc, {url})
-	eliminado = not frappe.db.exists(
-		"File", {"file_url": url, "attached_to_doctype": DOCTYPE_PAGINA, "attached_to_name": supplier}
-	)
+	eliminado = url in _recolectar_archivos(doc, {url})
 	if eliminado:
-		mensaje = _("Imagen quitada del borrador y archivo borrado.")
-	else:
+		mensaje = _("Imagen quitada y archivo borrado.")
+	elif en_borrador:
+		mensaje = _("Imagen quitada de aquí. El archivo se conserva porque tu borrador lo usa en otra parte.")
+	elif en_vivo:
 		mensaje = _(
 			"Imagen quitada del borrador. El archivo sigue en la versión publicada y se borrará cuando se apruebe la próxima versión."
 		)
+	elif url in subidas:
+		mensaje = _("Imagen quitada del borrador; el archivo ya no existía en el sitio.")
+	else:
+		mensaje = _("Imagen quitada del borrador. El archivo no se subió desde el editor y se conserva.")
 	return {
 		"ok": True,
 		"eliminado": eliminado,
-		"diferido": en_vivo and not eliminado,
+		"en_uso": en_borrador,
+		"diferido": en_vivo and not eliminado and not en_borrador,
 		"mensaje": mensaje,
-		"archivos": contar_archivos(supplier),
+		"archivos": contar_archivos(doc.name),
 		"maximo": MAX_ARCHIVOS_PAGINA,
 	}
 
@@ -615,8 +629,10 @@ def enviar_revision(slug):
 		frappe.throw(_("La página ya está publicada; edítala para crear un borrador nuevo."), DatosInvalidos)
 	if doc.estado == "En revisión" and not _version_cambiada(doc):
 		frappe.throw(_("La página ya está en revisión."), DatosInvalidos)
+	_exigir_archivos_existentes(doc)  # the carrier learns about a dead image before the reviewer does
 	antes = doc.estado
 	doc.flags.transicion_permitida = True
+	doc.flags.editor_portal = True
 	doc.estado = "En revisión"
 	doc.motivo_rechazo = None  # the reason belongs to the previous round; the editor hides it after re-sending
 	doc.enviado_en = now_datetime()
@@ -654,6 +670,7 @@ def aprobar(name, enviado_en=None):
 			),
 			DatosInvalidos,
 		)
+	_exigir_archivos_existentes(doc)  # a dead /files/ URL is never published (FAIL 1, instructions-26122517)
 	antes = doc.estado
 	urls_vivas_antes = _urls_snapshot(doc)
 	doc.flags.transicion_permitida = True
@@ -749,7 +766,22 @@ def imagen_decodificable(contenido):
 
 
 def contar_archivos(nombre):
-	return frappe.db.count("File", {"attached_to_doctype": DOCTYPE_PAGINA, "attached_to_name": nombre})
+	"""Slots in use: the editor's recorded uploads that still have a public File row attached to the page. Staff
+	attachments never count (they are never the carrier's to free)."""
+	urls = _urls_subidas(nombre)
+	if not urls:
+		return 0
+	presentes = frappe.get_all(
+		"File",
+		filters={
+			"attached_to_doctype": DOCTYPE_PAGINA,
+			"attached_to_name": nombre,
+			"is_private": 0,
+			"file_url": ["in", sorted(urls)],
+		},
+		pluck="file_url",
+	)
+	return len(urls & set(presentes))
 
 
 def _colores_resueltos(doc):
@@ -802,6 +834,7 @@ def _resumen(doc):
 		"enviado_en": format_datetime(doc.enviado_en) if doc.enviado_en else "",
 		"archivos": contar_archivos(doc.name) if not doc.is_new() else 0,
 		"maximo_archivos": MAX_ARCHIVOS_PAGINA,
+		"avisos": list(doc.flags.avisos or []),  # Spanish notices of the save (a legacy logo emptied, for instance)
 	}
 
 
@@ -925,29 +958,34 @@ def _nota(doc, antes, texto):
 	)
 
 
-def _quitar_referencias(doc, url):
-	"""Drop every DRAFT reference to an upload: gallery rows that show it are removed whole (imagen is required: an
-	emptied row would fail to save, FAIL 2), the logo / hero fields and client logos are blanked. Saved at once (the
-	save moves `modified`, so a page En revisión has to be re-sent). The live snapshot is never touched here."""
+def _quitar_referencia(doc, url, campo, fila=None):
+	"""Drop ONE draft reference to an image, the copy the carrier clicked (FAIL 1, instructions-26122517): the logo /
+	hero field is blanked, the saved gallery row `fila` that shows it is removed whole (imagen is required: an emptied
+	row would fail to save, FAIL 2), the saved client row `fila` keeps its name and loses its logo. Other copies of the
+	same URL in the draft stay. Saved at once when something changed (the save moves `modified`, so a page En revisión
+	has to be re-sent). The live snapshot is never touched here. Returns True when a reference was removed."""
 	cambiado = False
-	for campo in CAMPOS_IMAGEN:
+	if campo in CAMPOS_IMAGEN:
 		if doc.get(campo) == url:
 			doc.set(campo, None)
 			cambiado = True
-	filas = doc.get("galeria") or []
-	conservadas = [fila for fila in filas if fila.imagen != url]
-	if len(conservadas) != len(filas):
-		doc.set("galeria", [])
-		for fila in conservadas:
-			fila.idx = None
-			doc.append("galeria", fila)
-		cambiado = True
-	for fila in doc.get("clientes") or []:
-		if fila.logo == url:
-			fila.logo = None
+	elif campo == "galeria" and fila:
+		filas = doc.get("galeria") or []
+		conservadas = [f for f in filas if not (f.name == fila and f.imagen == url)]
+		if len(conservadas) != len(filas):
+			doc.set("galeria", [])
+			for f in conservadas:
+				f.idx = None
+				doc.append("galeria", f)
 			cambiado = True
+	elif campo == "clientes" and fila:
+		for f in doc.get("clientes") or []:
+			if f.name == fila and f.logo == url:
+				f.logo = None
+				cambiado = True
 	if cambiado:
 		doc.save(ignore_permissions=True)
+	return cambiado
 
 
 def _urls_snapshot(doc):
@@ -978,26 +1016,103 @@ def _urls_borrador(doc):
 	return {u for u in urls if u}
 
 
+def _subidas(nombre):
+	"""The editor's uploads recorded on the page (archivos_subidos, written by subir_imagen only): a list of
+	{url, archivo (File name), campo, en (upload time)}. Malformed content reads as nothing recorded."""
+	crudo = frappe.db.get_value(DOCTYPE_PAGINA, nombre, "archivos_subidos") if nombre else None
+	try:
+		datos = json.loads(crudo) if crudo else []
+	except ValueError:
+		datos = []
+	if not isinstance(datos, list):
+		return []
+	return [d for d in datos if isinstance(d, dict) and isinstance(d.get("url"), str) and d["url"]]
+
+
+def _urls_subidas(nombre):
+	return {s["url"] for s in _subidas(nombre)}
+
+
+def _guardar_subidas(nombre, subidas):
+	"""Written apart from the document (no validate, `modified` untouched: an upload is not an edit of the draft)."""
+	frappe.db.set_value(
+		DOCTYPE_PAGINA, nombre, "archivos_subidos", frappe.as_json(subidas) if subidas else None, update_modified=False
+	)
+
+
+def _registrar_subida(nombre, archivo_doc, campo):
+	"""Record an upload. Frappe reuses the URL of an identical file (content hash), so a URL already recorded keeps
+	its first record: every later File row with that URL on the page (a re-upload, the twin rows the attach hook
+	creates for logo / imagen_hero) is newer than `en` and goes with it."""
+	subidas = _subidas(nombre)
+	if archivo_doc.file_url in {s["url"] for s in subidas}:
+		return
+	subidas.append(
+		{"url": archivo_doc.file_url, "archivo": archivo_doc.name, "campo": campo, "en": str(archivo_doc.creation)}
+	)
+	_guardar_subidas(nombre, subidas)
+
+
 def _recolectar_archivos(doc, candidatos=()):
-	"""Delete the page's uploads that neither the live snapshot nor the draft uses: the files whose reference was just
-	removed or replaced (`candidatos`) and abandoned uploads older than MINUTOS_SUBIDA_PENDIENTE. A file the live
-	version still shows is kept whatever the draft says (FAIL 1); it goes when a later approval stops using it."""
+	"""Delete the editor's OWN uploads (the URLs recorded by subir_imagen) that neither the live snapshot nor the draft
+	uses: the ones whose reference was just removed or replaced (`candidatos`) and abandoned uploads older than
+	MINUTOS_SUBIDA_PENDIENTE. Never a private file, never a file attached by other means (a staff PDF, a Desk
+	attachment): FAIL 2, instructions-26122517. A file the live version still shows is kept whatever the draft says
+	(FAIL 1); it goes when a later approval stops using it. For a collected URL every public File row attached to the
+	page since the upload goes (the upload and its twin rows), so the file leaves the disk when no other File shares its
+	content. Records whose rows are all gone (deleted in the Desk) are dropped. Returns the URLs deleted."""
+	subidas = _subidas(doc.name)
+	if not subidas:
+		return []
 	vivos = _urls_snapshot(doc) | _urls_borrador(doc)
 	limite = add_to_date(now_datetime(), minutes=-MINUTOS_SUBIDA_PENDIENTE)
-	borrados = []
-	archivos = frappe.get_all(
+	filas = frappe.get_all(
 		"File",
-		filters={"attached_to_doctype": DOCTYPE_PAGINA, "attached_to_name": doc.name},
+		filters={
+			"attached_to_doctype": DOCTYPE_PAGINA,
+			"attached_to_name": doc.name,
+			"is_private": 0,
+			"file_url": ["in", sorted({s["url"] for s in subidas})],
+		},
 		fields=["name", "file_url", "creation"],
 	)
-	for archivo in archivos:
-		if archivo.file_url in vivos:
+	por_url = {}
+	for fila in filas:
+		por_url.setdefault(fila.file_url, []).append(fila)
+	borrados, restantes = [], []
+	for subida in subidas:
+		url = subida["url"]
+		if url not in por_url:
+			continue  # nothing of this upload is attached to the page any more: the record goes
+		if url in vivos:
+			restantes.append(subida)
 			continue
-		if archivo.file_url not in candidatos and get_datetime(archivo.creation) > limite:
-			continue  # uploaded a moment ago: the carrier is still placing it in the draft
-		frappe.delete_doc("File", archivo.name, ignore_permissions=True)
-		borrados.append(archivo.file_url)
+		if url not in candidatos and get_datetime(subida.get("en") or now_datetime()) > limite:
+			restantes.append(subida)  # uploaded a moment ago: the carrier is still placing it in the draft
+			continue
+		desde = get_datetime(subida.get("en")) if subida.get("en") else None
+		for fila in por_url[url]:
+			if fila.name == subida.get("archivo") or desde is None or get_datetime(fila.creation) >= desde:
+				frappe.delete_doc("File", fila.name, ignore_permissions=True)
+		borrados.append(url)
+	if len(restantes) != len(subidas):
+		_guardar_subidas(doc.name, restantes)
 	return borrados
+
+
+def _exigir_archivos_existentes(doc):
+	"""A /files/ URL whose file no longer exists is never saved nor published (FAIL 1, instructions-26122517): the
+	draft's public image URLs must have a File row and the file on disk. Values that are not well-formed public URLs
+	are left to the controller's spec 11.4 message."""
+	for url in sorted(_urls_borrador(doc)):
+		if not imagen_publica(url):
+			continue
+		nombre = frappe.db.get_value("File", {"file_url": url}, "name")
+		if not nombre or not frappe.get_doc("File", nombre).exists_on_disk():
+			frappe.throw(
+				_("La imagen {0} ya no existe en el sitio: quítala del borrador y súbela de nuevo.").format(url),
+				DatosInvalidos,
+			)
 
 
 def _exigir_obligatorios(tabla, numero, valores):

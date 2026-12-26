@@ -10,7 +10,9 @@ publicación se rechaza (N3). Las validaciones se omiten dentro de parches (frap
 modifican los textos: solo rechazan por longitud, color inválido, contraste, imagen no pública (spec 11.4) o límites
 del plan. Límites conscientes de una baja de plan (OD-2, spec 3.5): las filas que ya existen se conservan aunque
 excedan el plan nuevo (la página pública las recorta al renderizar); solo se rechazan filas nuevas por encima del
-límite."""
+límite. Excepción única (instructions-26122517): un logo heredado que no es un archivo público (el parche P1 copió
+Supplier.custom_logo, a veces un enlace https://) no bloquea el guardado: se vacía con un aviso en lugar de rechazar
+la página entera; un valor externo NUEVO sigue rechazándose."""
 
 import re
 
@@ -157,9 +159,29 @@ class PaginaTransportista(Document):
 			frappe.throw(_("Los años de experiencia deben ser un número entero entre 0 y 99."), DatosInvalidos)
 		self.anos_experiencia = cint(texto)
 
+	def _quitar_logo_legado(self):
+		"""Migrated logos (instructions-26122517): a logo that is not a public upload and is unchanged since the saved
+		page (the P1 patch copied Supplier.custom_logo, often an https:// link) must not block every save. It is
+		emptied with a notice: msgprint for the Desk, flags.avisos for the portal editor (api.landing returns them). A
+		NEW value outside /files/ is still refused by _validar_imagenes (spec 11.4); the v1_4 patch
+		logo_pagina_transportista_legado cleans the stored rows."""
+		logo = (self.logo or "").strip()
+		if not logo or imagen_publica(logo):
+			return
+		antes = self.get_doc_before_save()
+		if antes is None or (antes.logo or "").strip() != logo:
+			return
+		self.logo = None
+		aviso = _("El logotipo anterior no era un archivo del sitio y se quitó de la página; súbelo de nuevo desde el editor.")
+		self.flags.avisos = [*(self.flags.avisos or []), aviso]
+		if not self.flags.editor_portal:
+			frappe.msgprint(aviso, indicator="orange")
+
 	def _validar_imagenes(self):
 		"""Spec 11.4 (P2 deferred the save-time check to P4): image fields and row images hold public uploads only;
-		an external URL, a private file or a path trick is refused instead of being dropped silently."""
+		an external URL, a private file or a path trick is refused instead of being dropped silently. The one
+		exception is a legacy logo already stored on the page (_quitar_logo_legado)."""
+		self._quitar_logo_legado()
 		valores = [self.imagen_hero, self.logo]
 		valores += [fila.imagen for fila in self.get("galeria") or []]
 		valores += [fila.logo for fila in self.get("clientes") or []]
