@@ -49,6 +49,8 @@ body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-sectio
 .lp-container { width: 100%; max-width: var(--lp-max); margin: 0 auto; padding-left: var(--lp-gutter); padding-right: var(--lp-gutter); }
 .lp-ico { width: 1.25em; height: 1.25em; flex: none; vertical-align: -0.25em; }
 .lp-visualmente-oculto { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* P5 F5: anchor targets inside the lead form (profile preselect); they land below the sticky header like the sections */
+.lp-ancla { display: block; height: 0; scroll-margin-top: var(--lp-sticky); }
 
 /* buttons */
 .lp-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 18px; border-radius: 999px; font-weight: 700; text-decoration: none; border: 1px solid var(--lp-line); background: var(--lp-surface); color: var(--ink); transition: transform .12s ease, box-shadow .12s ease; }
@@ -87,7 +89,12 @@ body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-sectio
 /* without a hero image the colored band is only as tall as its text and buttons (P2-fix polish) */
 .lp-hero:not(.lp-hero--imagen) { min-height: 0; }
 .lp-hero__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.lp-hero__overlay { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, .55), rgba(0, 0, 0, .35)); display: none; }
+/* review F3 (instructions-26122608): .lp img { height: auto } outranked .lp-hero__img, so the image covered only its
+   intrinsic height at 360 px; the scrim is darker everywhere so white text keeps >= 4.5:1 even over a white photo
+   (black at 60 % over white leaves #666: 5.7:1); the title inherits the hero color instead of Frappe's heading color */
+.lp .lp-hero__img { height: 100%; }
+.lp .lp-hero__titulo { color: inherit; }
+.lp-hero__overlay { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, .72), rgba(0, 0, 0, .6)); display: none; }
 .lp-hero--imagen .lp-hero__overlay { display: block; }
 .lp-hero__contenido { position: relative; padding-top: 56px; padding-bottom: 56px; }
 .lp-hero__titulo { font-size: clamp(1.9rem, 6vw, 3.2rem); line-height: 1.1; margin: 0 0 12px; font-weight: 800; letter-spacing: -.01em; }

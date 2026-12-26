@@ -15,6 +15,11 @@ coverage table; the figures are cached for an hour. Rules:
 - services: the two blocks of Landing Plataforma.servicios (activo rows, ordered);
 - clients and the success story only with consent (N10);
 - footer items render only when set; WhatsApp through normalizar_whatsapp; social links https only.
+Review fixes (instructions-26122608): a carrier counts as public while its page has a published snapshot
+(contenido_publicado), whatever the draft's estado (F2); the brand is Website Settings app_name / app_logo (F4); menu
+anchors to sections absent from the page are dropped and the two contact rows preselect the form's profile (F5);
+home_page = "inicio" is for guests only — home_page_usuario (hook get_website_user_home_page) sends signed-in users to
+"me", which Frappe maps to the desk or the portal (F1, owner's Option A); demo / test match whole words (note).
 Every value that reaches the template is escaped there (Frappe's Jinja does not autoescape)."""
 
 import json
@@ -31,6 +36,7 @@ from enfa_marketplace.api.whatsapp import E164, normalizar_whatsapp
 from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_transportista import imagen_publica
 from enfa_marketplace.landing import colores, consultas
 
+
 CACHE_CIFRAS = "enfa_inicio_cifras"
 CACHE_SEGUNDOS = 3600
 ESTADOS_COMPLETADOS = ("Entregado", "Cerrado")
@@ -38,12 +44,14 @@ PUBLICOS = ("Quien envía carga", "Transportistas")
 ETIQUETAS_PUBLICO = {"Quien envía carga": "Para quien envía carga", "Transportistas": "Para transportistas"}
 ICONOS = {"documento", "camion", "reloj", "escudo", "globo", "check"}
 DEMO_SLUG = "transportes-demo"
-DEMO_PALABRAS = ("demo", "test")
+DEMO_PALABRAS = {"demo", "test"}  # whole words only: "Contestal" and "Demoliciones" are real names (review note)
+PERFILES_MENU = {"#contacto-cliente": "Necesito transporte", "#contacto-transportista": "Soy transportista"}  # F5 anchors in the form
+ANCLAS_FIJAS = {"inicio", "contacto", "contacto-cliente", "contacto-transportista", "lp-footer", "top"}
 REDES = {"Facebook", "Instagram", "LinkedIn", "TikTok", "YouTube"}
 RUTA_COTIZAR = "/cotizar-flete"
 RUTA_PORTAL = "/viajes-abiertos"
 RUTA_LANDING = "/transportista/{slug}/landing"
-NOMBRE_PLATAFORMA = "ENFA Marketplace"
+NOMBRE_PLATAFORMA = "ENFA"  # fallback when Website Settings.app_name is empty (the patch seeds "ENFA")
 TITULO_DEFAULT = "Cotiza tu flete y encuentra transportistas"
 SUBTITULO_DEFAULT = "Publica tu carga, recibe cotizaciones y sigue tu viaje hasta la entrega."
 CONFIANZA_TITULO_DEFAULT = "Cómo revisamos a los transportistas"
@@ -80,23 +88,29 @@ def normalizar_estado(valor):
 	return "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
 
 
+def _palabras(texto):
+	return set(re.split(r"[^a-z0-9]+", cstr(texto).lower()))
+
+
 def es_demo(nombre, slug=None, docname=None):
 	"""Q10: the demo carrier (slug transportes-demo) and anything whose name (supplier_name or the document name) or
-	slug carries "demo" or "test", case-insensitive."""
+	slug carries the WORD "demo" or "test" (case-insensitive, whole words: "Transportes Demo", "fletes-test", "_Test
+	ENFA" match; "Contestal" and "Demoliciones" do not)."""
 	slug = cstr(slug).strip().lower()
 	if slug == DEMO_SLUG:
 		return True
-	textos = (cstr(nombre).lower(), cstr(docname).lower(), slug)
-	return any(palabra in texto for texto in textos for palabra in DEMO_PALABRAS)
+	return bool((_palabras(nombre) | _palabras(docname) | _palabras(slug)) & DEMO_PALABRAS)
 
 
 # --- carriers --------------------------------------------------------------------------------------------------------
 
 
 def transportistas_publicos():
-	"""Enabled Suppliers with the public page on and a published Pagina Transportista (name = supplier), with the
-	fields the home needs. Demo / test carriers are included here and filtered by each caller (Q10 applies to the
-	figures and the trust section; featured carriers are the staff's explicit choice)."""
+	"""Enabled Suppliers with the public page on and a PUBLISHED page: a Pagina Transportista (name = supplier) whose
+	contenido_publicado holds a snapshot, exactly what the carrier landing serves (F2: the draft's estado turns
+	Borrador while the carrier edits and the public page stays live; a Publicada page without a snapshot is not
+	public). Demo / test carriers are included here and filtered by each caller (Q10 applies to the figures and the
+	trust section; featured carriers are the staff's explicit choice)."""
 	filas = frappe.get_all(
 		"Supplier",
 		filters={"disabled": 0, "custom_public_enabled": 1},
@@ -105,13 +119,15 @@ def transportistas_publicos():
 	)
 	if not filas:
 		return []
-	publicadas = set(
-		frappe.get_all(
+	publicadas = {
+		p.name
+		for p in frappe.get_all(
 			"Pagina Transportista",
-			filters={"name": ["in", [f.name for f in filas]], "estado": "Publicada"},
-			pluck="name",
+			filters={"name": ["in", [f.name for f in filas]]},
+			fields=["name", "contenido_publicado"],
 		)
-	)
+		if _snapshot_publicado(p.contenido_publicado)
+	}
 	salida = []
 	for f in filas:
 		slug = cstr(f.custom_slug).strip().lower()
@@ -120,6 +136,19 @@ def transportistas_publicos():
 			f.demo = es_demo(f.supplier_name, slug, f.name)
 			salida.append(f)
 	return salida
+
+
+def _snapshot_publicado(contenido):
+	"""Same reading as landing.consultas.snapshot_publico: a non-empty dict means a published page."""
+	if not contenido:
+		return False
+	if isinstance(contenido, dict):
+		return bool(contenido)
+	try:
+		snapshot = json.loads(contenido)
+	except (TypeError, ValueError):
+		return False
+	return isinstance(snapshot, dict) and bool(snapshot)
 
 
 def transportistas_activos():
@@ -307,19 +336,43 @@ def menciones(plataforma):
 # --- header, hero, footer, SEO ------------------------------------------------------------------------------------------
 
 
-def menu():
+def menu(presentes=None):
+	"""Landing Plataforma.menu for the platform (Plataforma / Ambas, activo, safe destinations). With `presentes` (the
+	ids of the sections this render shows) an anchor to a section that is not on the page is dropped (F5: "¿Quiénes
+	somos?" pointed nowhere while the text was empty); the form's profile anchors are always present."""
 	filas = []
 	for f in consultas.contexto_menu("Plataforma"):
 		etiqueta = cstr(f.get("etiqueta")).strip()
 		destino = cstr(f.get("destino")).strip()
-		if etiqueta and _destino_seguro(destino):
-			filas.append({"etiqueta": etiqueta, "destino": destino, "externo": destino.startswith("https://")})
+		if not etiqueta or not _destino_seguro(destino):
+			continue
+		if presentes is not None and destino.startswith("#") and destino[1:] not in (set(presentes) | ANCLAS_FIJAS):
+			continue
+		filas.append({"etiqueta": etiqueta, "destino": destino, "externo": destino.startswith("https://")})
 	return filas
 
 
+def marca():
+	"""The brand from Website Settings (F4): app_name (fallback "ENFA") and app_logo (public files only; the website
+	banner_image as a second choice; "" means the text brand with its initial)."""
+	ajustes = frappe.db.get_value("Website Settings", "Website Settings", ["app_name", "app_logo", "banner_image"], as_dict=True) or frappe._dict()
+	nombre = _texto(ajustes.get("app_name"), 60) or NOMBRE_PLATAFORMA
+	return {"nombre": nombre, "logo": imagen_publica(ajustes.get("app_logo")) or imagen_publica(ajustes.get("banner_image"))}
+
+
 def logo_plataforma():
-	"""Website Settings' website logo (banner_image), public files only; "" means the text brand."""
-	return imagen_publica(frappe.db.get_single_value("Website Settings", "banner_image"))
+	return marca()["logo"]
+
+
+def home_page_usuario(user=None):
+	"""Hook get_website_user_home_page (hooks.py; F1, owner's Option A): a signed-in user lands on "me" — Frappe maps
+	it to the desk for System Users and to the portal for portal users — so Website Settings.home_page = "inicio"
+	applies to guests only and the login redirect (redirect-to first, then the home page) keeps working. None for
+	Guest lets Frappe fall through to Website Settings.home_page."""
+	user = user or frappe.session.user
+	if not user or user == "Guest":
+		return None
+	return "me"
 
 
 def hero(plataforma):
@@ -351,10 +404,10 @@ def redes(plataforma):
 	]
 
 
-def pie(plataforma):
+def pie(plataforma, presentes=None):
 	numero, url = whatsapp_asesor(plataforma)
 	return {
-		"menu": menu(),
+		"menu": menu(presentes),
 		"privacidad_url": privacidad_url(),
 		"whatsapp": numero,
 		"whatsapp_url": url,
@@ -371,13 +424,14 @@ def host_actual():
 	return host.split(":")[0].strip().lower()
 
 
-def seo(plataforma, datos_hero, pie_datos, logo):
+def seo(plataforma, datos_hero, pie_datos, logo, nombre_marca=None):
 	"""Title, description, canonical https://{dominio_produccion}/, OG tags, indexability (host must be the
 	production domain) and the Organization JSON-LD; the JSON is serialized so no user text can close the script."""
 	dominio = cstr(plataforma.dominio_produccion).strip().lower().rstrip("/")
 	canonical = f"https://{dominio}/" if dominio else get_url("/")
 	descripcion = (datos_hero["subtitulo"] or _(SUBTITULO_DEFAULT))[:META_DESCRIPCION_MAX]
-	titulo = f"{NOMBRE_PLATAFORMA} · {datos_hero['titulo']}"
+	nombre_marca = nombre_marca or NOMBRE_PLATAFORMA
+	titulo = f"{nombre_marca} · {datos_hero['titulo']}"
 	indexable = bool(dominio) and host_actual() == dominio
 
 	def absoluta(url):
@@ -391,7 +445,7 @@ def seo(plataforma, datos_hero, pie_datos, logo):
 	organizacion = {
 		"@context": "https://schema.org",
 		"@type": "Organization",
-		"name": pie_datos["razon_social"] or NOMBRE_PLATAFORMA,
+		"name": pie_datos["razon_social"] or nombre_marca,
 		"url": canonical,
 		"description": descripcion,
 	}

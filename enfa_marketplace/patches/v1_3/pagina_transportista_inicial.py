@@ -20,16 +20,16 @@ from frappe.utils import now
 ENFA = {"primario": "#28BAA4", "secundario": "#FD7A55", "fondo": "#FFFFFF", "texto": "#212529"}
 MENU = [
 	("¿Quiénes somos?", "Ancla", "#quienes-somos", "Ambas", 1, 1),
-	("Necesito transportistas", "Ancla", "#contacto", "Ambas", 2, 1),
+	("Necesito transportistas", "Ancla", "#contacto-cliente", "Ambas", 2, 1),  # P5 F5: preselects the form's profile
 	("Necesito cargas", "Ruta", "/viajes-abiertos", "Ambas", 3, 1),
 	("Soy cliente", "Ruta", "/login?redirect-to=/mis-viajes", "Ambas", 4, 1),
-	("Soy transportista", "Ancla", "#contacto", "Ambas", 5, 1),
+	("Soy transportista", "Ancla", "#contacto-transportista", "Ambas", 5, 1),  # P5 F5
 ]
 # (titulo, texto, icono). Paso Landing.icono is a Select: when a row carries no value Frappe writes the first option,
 # "documento", for every step (model.create_new.get_default_value), so the icon is seeded per step (instructions-26122509)
 PASOS = [
 	("Publica tu carga", "Cotiza tu flete en línea y publica tu carga en minutos.", "documento"),
-	("Recibe cotizaciones", "Transportistas verificados te envían sus tarifas.", "camion"),
+	("Recibe cotizaciones", "Transportistas te envían sus tarifas.", "camion"),  # P5 review note: no "verificados" promise
 	("Elige y da seguimiento", "Compara, elige y sigue tu viaje hasta la entrega.", "reloj"),
 ]
 

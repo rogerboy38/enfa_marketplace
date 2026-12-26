@@ -17,6 +17,7 @@ from unittest.mock import patch
 import frappe
 
 from enfa_marketplace.landing import colores, inicio
+from enfa_marketplace.patches.v1_3 import pagina_transportista_inicial
 from enfa_marketplace.patches.v1_5 import plataforma_inicio
 from enfa_marketplace.tests.test_landing import DOMINIO, DUENO, BaseLanding, snapshot
 from enfa_marketplace.tests.test_public_api import SLUG
@@ -30,6 +31,7 @@ class TestInicio(BaseLanding):
 	def setUp(self):
 		super().setUp()
 		inicio.limpiar_cache_cifras()
+		frappe.db.set_single_value("Website Settings", {"app_name": "ENFA Marketplace", "app_logo": None})  # the brand (F4) as the tests expect it
 		frappe.db.set_single_value(
 			"Landing Plataforma",
 			{"titulo_hero": None, "subtitulo_hero": None, "imagen_hero": None, "quienes_somos": None, "whatsapp_asesor": None,
@@ -451,3 +453,198 @@ class TestInicio(BaseLanding):
 		self.assertIsNone(api_landing._slug(""))
 		self.assertIsNone(api_landing._slug(None))
 		self.assertIn('<input type="hidden" name="slug" value="">', html)
+
+	# --- review fixes (instructions-26122608) -----------------------------------------------------------------------
+
+	def test_f1_inicio_para_invitados_desk_o_portal_tras_entrar(self):
+		"""F1 (owner's Option A): home_page = inicio is for guests; signed-in users land on "me", which Frappe maps to
+		the desk (System User) or the portal (portal user), so the login redirect is unchanged and "/" differs by user."""
+		from frappe.website.utils import get_home_page
+
+		self.assertEqual(frappe.get_hooks("get_website_user_home_page")[-1], "enfa_marketplace.landing.inicio.home_page_usuario")
+		self.assertIsNone(inicio.home_page_usuario("Guest"))
+		self.assertEqual(inicio.home_page_usuario(DUENO), "me")
+		frappe.db.set_single_value("Website Settings", "home_page", "inicio")
+		frappe.cache.delete_value("home_page")
+
+		def home(usuario, user_type=None):
+			frappe.set_user(usuario)
+			try:
+				frappe.cache.delete_value("home_page")
+				if user_type:
+					frappe.local.session.data.user_type = user_type
+				return get_home_page()
+			finally:
+				frappe.set_user("Administrator")
+
+		self.dueno()
+		self.assertEqual(home("Guest"), "inicio")
+		self.assertEqual(home(DUENO, "Website User"), "portal")
+		self.assertEqual(home("Administrator", "System User"), "desk")
+		# "/" as a guest is the home; a signed-in carrier is sent on, never to the home
+		self.assertIn('id="lp-hero-titulo"', self.html("/"))
+		frappe.cache.delete_value("home_page")
+		r = self.pagina("/", DUENO)
+		self.assertIn(r.status_code, (200, 301, 302, 303, 307))
+		if r.status_code == 200:
+			self.assertNotIn('id="lp-hero-titulo"', frappe.safe_decode(r.get_data()))
+
+	def test_f2_borrador_no_quita_al_transportista(self):
+		"""F2: a carrier is public while its page has a published snapshot, whatever the draft's estado: a draft save
+		(Borrador) keeps it in trust, figures and featured; a Publicada page without a snapshot is not public."""
+		self.publicar()
+		frappe.db.set_value("Supplier", self.t1, "custom_destacado", 1)
+		uno = self.nuevo_supplier("Fletes Uno ZZ", "fletes-uno-zz")
+		frappe.db.set_value("Supplier", uno, "custom_verificacion_estado", "Verificado")
+		self.set_single(min_transportistas=1)
+		html = self.inicio()
+		self.assertIn('id="transportistas"', html)
+		self.assertIn('id="confianza"', html)
+		self.assertIn('data-cifra="transportistas"><span class="lp-cifra__valor">1<', html)
+		for supplier in (self.t1, uno):
+			frappe.db.set_value("Pagina Transportista", supplier, "estado", "Borrador")  # the carrier edits its draft
+		inicio.limpiar_cache_cifras()
+		html = self.inicio()
+		self.assertIn('id="transportistas"', html)
+		self.assertIn('id="confianza"', html)
+		self.assertIn('data-cifra="transportistas"><span class="lp-cifra__valor">1<', html)
+		self.assertEqual([f.name for f in inicio.transportistas_activos()], [uno])
+		# Publicada without a snapshot (or with an empty one) is not a public page
+		frappe.db.set_value("Pagina Transportista", uno, {"estado": "Publicada", "contenido_publicado": None})
+		frappe.db.set_value("Pagina Transportista", self.t1, {"estado": "Publicada", "contenido_publicado": "{}"})
+		inicio.limpiar_cache_cifras()
+		html = self.inicio()
+		self.assertNotIn('id="transportistas"', html)
+		self.assertNotIn('id="confianza"', html)
+		self.assertNotIn('id="cifras"', html)
+		self.assertFalse({self.t1, uno} & {f.name for f in inicio.transportistas_publicos()})  # other public records of the site may exist
+
+	def test_f3_hero_titulo_imagen_y_veladura(self):
+		"""F3: the hero title inherits the hero color (not Frappe's heading color), the image fills the band, and the
+		scrim keeps white text at 4.5:1 even over a white photo; without an image the band pair comes from colores."""
+		css = self.css()
+		self.assertRegex(css, r"\.lp \.lp-hero__titulo \{[^}]*color: inherit")
+		self.assertRegex(css, r"\.lp \.lp-hero__img \{[^}]*height: 100%")
+		m = re.search(r"\.lp-hero__overlay \{[^}]*linear-gradient\(180deg, rgba\(0, 0, 0, (\.\d+)\), rgba\(0, 0, 0, (\.\d+)\)\)", css)
+		self.assertIsNotNone(m)
+		for alfa in (float("0" + m.group(1)), float("0" + m.group(2))):
+			gris = round(255 * (1 - alfa))
+			self.assertGreaterEqual(colores.contraste("#FFFFFF", "#{0:02x}{0:02x}{0:02x}".format(gris)), colores.MIN_CONTRASTE, alfa)
+		self.assertIn(".lp-hero--imagen { color: #fff; }", css)
+		self.set_single(imagen_hero=PNG_URL)
+		hero = self.seccion(self.inicio(), "inicio")
+		self.assertIn('class="lp-hero__img"', hero)
+		self.assertIn('<h1 class="lp-hero__titulo"', hero)
+		paleta = colores.resolver(None)
+		self.assertGreaterEqual(colores.contraste(paleta["primario"], paleta["on_primario"]), colores.MIN_CONTRASTE)
+
+	def test_f4_marca_de_website_settings(self):
+		"""F4: the brand is Website Settings app_name / app_logo (header, title, og:site_name, footer, JSON-LD when
+		razon_social is empty; a private logo gives the initial); the patch seeds "ENFA" when app_name is empty or
+		"Frappe" and keeps anything else."""
+		frappe.db.set_single_value("Website Settings", {"app_name": "Marca ZZ", "app_logo": PNG_URL})
+		html = self.inicio()
+		cabecera = re.search(r"<header.*?</header>", html, re.S).group(0)
+		self.assertIn("Marca ZZ", cabecera)
+		self.assertIn(f'src="{PNG_URL}"', cabecera)
+		self.assertNotIn("ENFA Marketplace", cabecera)
+		self.assertIn("<title>Marca ZZ · ", html)
+		self.assertIn('content="Marca ZZ"', html)  # og:site_name
+		self.assertIn('"name": "Marca ZZ"', html)  # Organization without razon_social
+		self.assertIn("Marca ZZ", re.search(r"<footer.*?</footer>", html, re.S).group(0))
+		frappe.db.set_single_value("Website Settings", "app_logo", "/private/files/logo-zz.png")
+		cabecera = re.search(r"<header.*?</header>", self.inicio(), re.S).group(0)
+		self.assertNotIn("/private/files/", cabecera)
+		self.assertIn('class="lp-header__inicial" aria-hidden="true">M<', cabecera)
+		for valor in ("", "Frappe", "frappe"):
+			frappe.db.set_single_value("Website Settings", "app_name", valor)
+			with patch.object(frappe.db, "commit"):
+				self.assertTrue(plataforma_inicio.set_brand())
+			self.assertEqual(frappe.db.get_single_value("Website Settings", "app_name"), "ENFA")
+		with patch.object(frappe.db, "commit"):
+			self.assertFalse(plataforma_inicio.set_brand())
+		frappe.db.set_single_value("Website Settings", "app_name", "Marca ZZ")
+		with patch.object(frappe.db, "commit"):
+			self.assertFalse(plataforma_inicio.set_brand())
+		self.assertEqual(frappe.db.get_single_value("Website Settings", "app_name"), "Marca ZZ")
+
+	def test_f5_menu_perfil_y_secciones_ocultas(self):
+		"""F5: the two contact rows point at the form's profile anchors (patch for existing sites, P1 constants for
+		fresh ones; landing.js preselects the profile); anchors to sections absent from the page are dropped."""
+		destinos = {m.etiqueta: m.destino for m in self.single().menu}
+		self.assertEqual((destinos["Necesito transportistas"], destinos["Soy transportista"]), ("#contacto", "#contacto"))  # the P1 seed on this site
+		with patch.object(frappe.db, "commit"):
+			self.assertEqual(plataforma_inicio.actualizar_menu_contacto(), 2)
+			self.assertEqual(plataforma_inicio.actualizar_menu_contacto(), 0)
+		destinos = {m.etiqueta: m.destino for m in self.single().menu}
+		self.assertEqual((destinos["Necesito transportistas"], destinos["Soy transportista"]), ("#contacto-cliente", "#contacto-transportista"))
+		self.assertIn(("Necesito transportistas", "Ancla", "#contacto-cliente", "Ambas", 2, 1), pagina_transportista_inicial.MENU)
+		self.assertIn(("Soy transportista", "Ancla", "#contacto-transportista", "Ambas", 5, 1), pagina_transportista_inicial.MENU)
+		html = self.inicio()
+		cabecera = re.search(r"<header.*?</header>", html, re.S).group(0)
+		self.assertIn('href="#contacto-cliente"', cabecera)
+		self.assertIn('href="#contacto-transportista"', cabecera)
+		self.assertIn('<span class="lp-ancla" id="contacto-cliente"', html)
+		self.assertIn('<span class="lp-ancla" id="contacto-transportista"', html)
+		js = open(frappe.get_app_path("enfa_marketplace", "public", "js", "landing.bundle.js"), encoding="utf-8").read()
+		for marca in ('"#contacto-cliente": "Necesito transporte"', '"#contacto-transportista": "Soy transportista"', '"hashchange"', 'a[href^="#contacto-"]'):
+			self.assertIn(marca, js, marca)
+		self.assertIn(".lp-ancla {", self.css())
+		# the carrier landing carries the same anchors (shared form include)
+		self.publicar()
+		self.assertIn('id="contacto-transportista"', self.html(f"/transportista/{SLUG}/landing"))
+		# links to hidden sections disappear: "¿Quiénes somos?" while the text is empty, back when it is set
+		self.assertNotIn('href="#quienes-somos"', html)
+		self.set_single(quienes_somos="Somos la plataforma ZZ")
+		html = self.inicio()
+		self.assertIn('href="#quienes-somos"', re.search(r"<header.*?</header>", html, re.S).group(0))
+		self.assertIn('href="#quienes-somos"', re.search(r"<footer.*?</footer>", html, re.S).group(0))
+		# an anchor to a section the home never has is dropped too; routes stay
+		lp = self.single()
+		lp.append("menu", {"etiqueta": "Fantasma ZZ", "tipo": "Ancla", "destino": "#galeria", "visible_en": "Plataforma", "orden": 20, "activo": 1})
+		lp.append("menu", {"etiqueta": "Ruta ZZ", "tipo": "Ruta", "destino": "/cotizar-flete", "visible_en": "Plataforma", "orden": 21, "activo": 1})
+		lp.save(ignore_permissions=True)
+		html = self.inicio()
+		self.assertNotIn("Fantasma ZZ", html)
+		self.assertIn("Ruta ZZ", html)
+
+	def test_f6_sin_fugas_en_inicio(self):
+		"""F6 (§12.1): a guest render of /inicio with a featured carrier that holds private data (WhatsApp, CLABE, CURP,
+		a route with tarifa_base and notes, verification documents) shows none of it."""
+		from enfa_marketplace.tests.test_landing import CLABE, CURP, NOTA_PRIVADA
+		from enfa_marketplace.tests.test_whatsapp_api import TEL_T1
+
+		self.publicar()
+		frappe.db.set_value(
+			"Supplier",
+			self.t1,
+			{"custom_destacado": 1, "custom_clabe": CLABE, "custom_curp": CURP, "custom_whatsapp": TEL_T1, "custom_whatsapp_publico": None,
+			 "custom_constancia_fiscal": "/private/files/constancia-zz.pdf", "custom_permiso_sict_documento": "/private/files/permiso-zz.pdf",
+			 "custom_permiso_sict_numero": "SICT-SECRETO-ZZ", "custom_verificacion_estado": "Verificado"},
+		)
+		frappe.get_doc(
+			{"doctype": "Ruta Transportista", "supplier": self.t1, "vehiculo": self.v1, "origen": "Querétaro ZZ", "destino": "Monterrey ZZ",
+			 "tipo_de_unidad": self.unidad, "tarifa_base": 98765.43, "dias_disponibles": "L,M,X", "notas": NOTA_PRIVADA}
+		).insert(ignore_permissions=True)
+		html = self.inicio()
+		self.assertIn('id="transportistas"', html)  # the carrier's card is on the page
+		for secreto in (CLABE, CURP, TEL_T1, "98765", "98,765", NOTA_PRIVADA, "/private/files/", "constancia-zz", "permiso-zz", "SICT-SECRETO-ZZ"):
+			self.assertNotIn(secreto, html, secreto)
+
+	def test_notas_paso_dos_y_demo_palabras_completas(self):
+		"""Notes: the seeded step 2 no longer promises verified carriers (patch for existing rows, P1 constant for fresh
+		installs); the demo / test filter matches whole words only."""
+		paso = self.single().pasos[1]
+		frappe.db.set_value("Paso Landing", paso.name, "texto", "Transportistas verificados te envían sus tarifas")  # as TEST holds it today
+		with patch.object(frappe.db, "commit"):
+			self.assertEqual(plataforma_inicio.actualizar_paso_verificados(), 1)
+			self.assertEqual(plataforma_inicio.actualizar_paso_verificados(), 0)
+		self.assertEqual(frappe.db.get_value("Paso Landing", paso.name, "texto"), plataforma_inicio.PASO_VERIFICADOS_NUEVO)
+		self.assertEqual(pagina_transportista_inicial.PASOS[1][1], plataforma_inicio.PASO_VERIFICADOS_NUEVO)
+		html = self.inicio()
+		self.assertNotIn("verificados te envían", html)
+		self.assertIn("Transportistas te envían sus tarifas.", html)
+		for nombre, slug in (("Contestal SA", "contestal"), ("Demoliciones MX", "demoliciones-mx"), ("Fletes Norte", "fletes-norte"), ("Testigo Express", "testigo-express")):
+			self.assertFalse(inicio.es_demo(nombre, slug, nombre), nombre)
+		for nombre, slug, doc in (("Transportes Demo", "transportes-demo-2", None), ("Fletes TEST SA", "fletes", None), ("Acme", "demo-acme", None), ("Acme", "acme-test", None), ("Acme", "acme", "_Test ENFA v5 Transp 1")):
+			self.assertTrue(inicio.es_demo(nombre, slug, doc), nombre)

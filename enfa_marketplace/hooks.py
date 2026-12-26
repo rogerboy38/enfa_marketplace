@@ -45,6 +45,10 @@ app_license = "mit"
 # include js in doctype views
 # Landing P4b (spec 3.8): verification indicator and the Operaciones buttons on the Supplier form
 doctype_js = {"Supplier": "public/js/supplier.js"}
+
+# Landing P5 F1 (owner's Option A, instructions-26122608): Website Settings.home_page = "inicio" is for guests; signed-in
+# users land on "me" (Frappe: desk for System Users, portal for portal users), so the login redirect is unchanged
+get_website_user_home_page = "enfa_marketplace.landing.inicio.home_page_usuario"
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
