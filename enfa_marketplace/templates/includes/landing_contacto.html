@@ -1,0 +1,18 @@
+{% from "templates/includes/landing_icons.html" import icono %}
+{#- Section 3 (spec 5.1), #contacto: the short lead form belongs to P3 (templates/includes/landing_form.html); P2
+    only includes it when it exists. No form is invented here and nothing is posted anywhere. -#}
+<section class="lp-section lp-contacto" id="contacto" aria-labelledby="lp-contacto-titulo">
+	<div class="lp-container">
+		<h2 class="lp-section__titulo" id="lp-contacto-titulo">{{ _("Cotiza con nosotros") }}</h2>
+		<p class="lp-section__texto">{{ _("Escríbenos por WhatsApp o pide tu cotización en línea; respondemos a la brevedad.") }}</p>
+		<div class="lp-contacto__acciones">
+			{% if whatsapp_url %}
+				<a class="lp-btn lp-btn--wa" href="{{ whatsapp_url | e }}" target="_blank" rel="noopener">{{ icono("whatsapp") }}<span>{{ _("Cotizar por WhatsApp") }}</span></a>
+			{% endif %}
+			<a class="lp-btn lp-btn--primary" href="{{ cotizar_url | e }}">{{ _("Cotizar flete") }}</a>
+		</div>
+		<div class="lp-contacto__form" aria-live="polite">
+			{% include "templates/includes/landing_form.html" ignore missing %}
+		</div>
+	</div>
+</section>

@@ -2,23 +2,22 @@
 
 import frappe
 from frappe import _
+from frappe.utils import flt, get_datetime, now_datetime
+
+from enfa_marketplace import comisiones
 
 
 def get_party(party_type, user=None):
-	"""Customer or Supplier linked to the user (Portal Users table first, then Contact links)."""
+	"""Customer or Supplier the user acts for: the party whose Portal Users table lists the user, else None.
+
+	Only staff edits Portal Users. The former fallback through Contact links was removed (instructions-26122420):
+	stock Frappe lets every signed-in user create its own Contact linked to any Supplier or Customer, so it would
+	have made anyone "the party" for /operacion saves, carrier bids, customer trips and landing previews. Users who
+	were linked only through a Contact get None until staff adds them to the party's Portal Users."""
 	user = user or frappe.session.user
 	if user == "Guest":
 		return None
-	party = frappe.db.get_value("Portal User", {"parenttype": party_type, "user": user}, "parent")
-	if party:
-		return party
-	rows = frappe.db.sql(
-		"""select dl.link_name from `tabContact` c
-		join `tabDynamic Link` dl on dl.parent = c.name and dl.parenttype = 'Contact'
-		where c.user = %s and dl.link_doctype = %s limit 1""",
-		(user, party_type),
-	)
-	return rows[0][0] if rows else None
+	return frappe.db.get_value("Portal User", {"parenttype": party_type, "user": user}, "parent") or None
 
 
 def require_party(party_type):
@@ -31,18 +30,25 @@ def require_party(party_type):
 	return party
 
 
+def cotizaciones_cerradas(fecha_limite):
+	"""Same rule as Viaje.cotizaciones_cerradas, for list rows: the bid deadline is set and has passed."""
+	return bool(fecha_limite) and get_datetime(fecha_limite) <= now_datetime()
+
+
 @frappe.whitelist()
 def viajes_abiertos_options():
+	"""Cotizar Viaje options: open trips still taking bids (past the deadline the form would refuse them)."""
 	require_party("Supplier")
 	rows = frappe.get_all(
 		"Viaje",
 		filters={"status": "Abierto"},
-		fields=["name", "origen", "destino", "fecha", "tipo_de_unidad"],
+		fields=["name", "origen", "destino", "fecha", "tipo_de_unidad", "fecha_limite_cotizacion"],
 		order_by="fecha asc",
 	)
 	return [
 		{"value": r.name, "label": f"{r.name} · {r.origen} → {r.destino} · {r.fecha} · {r.tipo_de_unidad or ''}"}
 		for r in rows
+		if not cotizaciones_cerradas(r.fecha_limite_cotizacion)
 	]
 
 
@@ -57,31 +63,108 @@ def mis_vehiculos_options():
 
 @frappe.whitelist(methods=["POST"])
 def aceptar_cotizacion(cotizacion):
-	"""Customer accepts a carrier quote for one of their own trips."""
+	"""Customer accepts a carrier bid for one of their own trips. Returns the price-guard note, if any."""
 	cliente = require_party("Customer")
 	cot = frappe.get_doc("Cotizacion Transportista", cotizacion)
 	if frappe.db.get_value("Viaje", cot.viaje, "cliente") != cliente:
 		frappe.throw(_("Esta cotización no corresponde a uno de sus viajes."), frappe.PermissionError)
 	cot.flags.ignore_permissions = True
-	cot.aceptar()
-	return cot.viaje
+	return {"viaje": cot.viaje, "aviso": cot.aceptar()}
+
+
+@frappe.whitelist()
+def comision_para_tarifa(tarifa, viaje=None):
+	"""Carrier portal: the platform fee on a bid (shown before bidding). Reseller trips carry no platform fee: the
+	carrier sells the freight to the trip's Company and invoices it the tarifa. With
+	Configuracion Plataforma.mostrar_comision_transportista off, nothing but {"mostrar": false}."""
+	transportista = require_party("Supplier")
+	if not comisiones.mostrar_comision_transportista():
+		return {"mostrar": False}
+	if viaje and frappe.db.get_value("Viaje", viaje, "tier") == comisiones.TIER_RESELLER:
+		return {"mostrar": True, "modelo": comisiones.MODELO_RESELLER, "porcentaje": 0, "comision": 0, "neto": flt(tarifa)}
+	porcentaje = comisiones.porcentaje_comision_viaje(viaje, transportista) if viaje else comisiones.porcentaje_comision_vigente()
+	comision = comisiones.monto_comision(tarifa, porcentaje)
+	return {
+		"mostrar": True,
+		"modelo": comisiones.MODELO_MARKETPLACE,
+		"porcentaje": porcentaje,
+		"comision": comision,
+		"neto": flt(tarifa) - comision,
+	}
+
+
+# carrier-driven tracking steps; Cerrado and Cancelado stay with ENFA / the desk
+TRANSICIONES_TRANSPORTISTA = {"Asignado": "En Transito", "En Transito": "Entregado"}
+
+
+@frappe.whitelist(methods=["POST"])
+def actualizar_estado_viaje(viaje, status):
+	"""Carrier marks its own assigned trip En Transito, then Entregado (8.1 step 8)."""
+	transportista = require_party("Supplier")
+	doc = frappe.get_doc("Viaje", viaje)
+	if doc.transportista != transportista:
+		frappe.throw(_("Este viaje no está asignado a usted."), frappe.PermissionError)
+	if TRANSICIONES_TRANSPORTISTA.get(doc.status) != status:
+		frappe.throw(_("No se puede pasar el viaje de {0} a {1}.").format(_(doc.status), _(status)))
+	doc.status = status
+	doc.flags.ignore_permissions = True
+	doc.save()
+	return doc.status
+
+
+def tasa_iva_informativa():
+	return flt(frappe.db.get_single_value("Configuracion Plataforma", "porcentaje_iva_informativo"))
+
+
+def con_iva(monto, tasa):
+	"""LIVA 18-J fr. I: the offered price, its IVA and the total, shown separately (the transporter's IVA)."""
+	iva = round(flt(monto) * tasa / 100, 2)
+	return {"iva": iva, "total": flt(monto) + iva}
 
 
 def viajes_del_cliente(cliente):
-	viajes = frappe.get_all(
-		"Viaje",
-		filters={"cliente": cliente},
-		fields=["name", "origen", "destino", "fecha", "tipo_de_unidad", "status", "precio_cliente", "moneda",
-		        "cotizacion_aceptada"],
-		order_by="fecha desc",
+	"""The customer's own trips, plus Consolidado trips that carry one of its Sales Orders (tracking only)."""
+	campos = ["name", "origen", "destino", "fecha", "tipo_de_unidad", "status", "precio_cliente", "moneda", "cliente",
+	          "cotizacion_aceptada", "precio_estimado", "distancia_km", "fuente_estimado", "transportista",
+	          "consolidado", "fecha_entrega", "cfdi_transportista_uuid"]
+	viajes = frappe.get_all("Viaje", filters={"cliente": cliente}, fields=campos, order_by="fecha desc")
+	consolidados = frappe.get_all(
+		"Sales Order",
+		filters={"customer": cliente, "custom_viaje": ["is", "set"], "docstatus": ["<", 2]},
+		pluck="custom_viaje",
+	)
+	propios = {v.name for v in viajes}
+	extra = [n for n in set(consolidados) if n not in propios]
+	if extra:
+		viajes += frappe.get_all(
+			"Viaje", filters={"name": ["in", extra], "consolidado": 1}, fields=campos, order_by="fecha desc"
+		)
+	tasa = tasa_iva_informativa()
+	folios = dict(
+		frappe.get_all(
+			"Cotizacion Flete",
+			filters={"viaje": ["in", [v.name for v in viajes] or [""]], "custom_folio_publico": ["is", "set"]},
+			fields=["viaje", "custom_folio_publico"],
+			as_list=True,
+		)
 	)
 	for v in viajes:
-		v.cotizaciones = frappe.get_all(
-			"Cotizacion Transportista",
-			filters={"viaje": v.name, "status": ["in", ["Enviada", "Aceptada"]]},
-			fields=["name", "transportista", "vehiculo", "precio_cliente", "moneda", "status", "observaciones"],
-			order_by="precio_cliente asc",
-		)
+		v.es_propio = v.cliente == cliente
+		v.folio = folios.get(v.name) if v.es_propio else None
+		v.tasa_iva = tasa
+		v.update({f"precio_{k}": val for k, val in con_iva(v.precio_cliente, tasa).items()})
+		v.cotizaciones = []
+		if v.es_propio:
+			# the customer sees each offer's final price (precio_cliente), its IVA and total; never the carrier's
+			# tarifa field or the platform commission (Bunny review 2026-12-14)
+			v.cotizaciones = frappe.get_all(
+				"Cotizacion Transportista",
+				filters={"viaje": v.name, "status": ["in", ["Enviada", "Aceptada"]]},
+				fields=["name", "transportista", "precio_cliente", "moneda", "status", "observaciones"],
+				order_by="precio_cliente asc",
+			)
+			for c in v.cotizaciones:
+				c.update(con_iva(c.precio_cliente, tasa))
 	return viajes
 
 
@@ -89,7 +172,7 @@ def viajes_para_transportista(transportista):
 	viajes = frappe.get_all(
 		"Viaje",
 		filters={"status": "Abierto"},
-		fields=["name", "origen", "destino", "fecha", "tipo_de_unidad", "distancia_km", "carga"],
+		fields=["name", "origen", "destino", "fecha", "tipo_de_unidad", "distancia_km", "carga", "fecha_limite_cotizacion"],
 		order_by="fecha asc",
 	)
 	mias = {
@@ -97,10 +180,26 @@ def viajes_para_transportista(transportista):
 		for r in frappe.get_all(
 			"Cotizacion Transportista",
 			filters={"transportista": transportista},
-			fields=["name", "viaje", "tarifa", "status"],
+			fields=["name", "viaje", "tarifa", "comision_estimada", "status"],
 		)
 	}
 	for v in viajes:
 		v.mi_cotizacion = mias.get(v.name)
+		v.cerrado = cotizaciones_cerradas(v.fecha_limite_cotizacion)
+		v.cierre = get_datetime(v.fecha_limite_cotizacion).strftime("%d/%m/%Y %H:%M") if v.fecha_limite_cotizacion else ""
 	mis_cotizaciones = sorted(mias.values(), key=lambda r: r.name, reverse=True)
 	return viajes, mis_cotizaciones
+
+
+def viajes_asignados(transportista):
+	"""The carrier's won trips that are still moving or recently delivered, with the next tracking step."""
+	viajes = frappe.get_all(
+		"Viaje",
+		filters={"transportista": transportista, "status": ["in", ["Asignado", "En Transito", "Entregado"]]},
+		fields=["name", "origen", "destino", "fecha", "status", "tarifa", "comision_monto", "moneda", "cliente"],
+		order_by="fecha asc",
+	)
+	for v in viajes:
+		v.siguiente = TRANSICIONES_TRANSPORTISTA.get(v.status)
+		v.neto = flt(v.tarifa) - flt(v.comision_monto)
+	return viajes

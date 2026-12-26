@@ -1,0 +1,142 @@
+{
+ "actions": [],
+ "autoname": "field:canal",
+ "creation": "2026-12-22 21:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "canal",
+  "descripcion",
+  "numero",
+  "digitos",
+  "phone_number_id",
+  "waba_id",
+  "column_break_estado",
+  "entorno",
+  "activo",
+  "aprobado",
+  "fecha_aprobacion",
+  "section_notas",
+  "notas"
+ ],
+ "fields": [
+  {
+   "description": "Identificador inmutable en minúsculas (publico, envios, cotizador, sandbox, produccion_mx…). ENFA Settings apunta a él.",
+   "fieldname": "canal",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Canal",
+   "reqd": 1,
+   "set_only_once": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "descripcion",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Descripción"
+  },
+  {
+   "description": "E.164 con +, por ejemplo +15559020200. Los enlaces wa.me usan los dígitos sin +.",
+   "fieldname": "numero",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Número"
+  },
+  {
+   "fieldname": "digitos",
+   "fieldtype": "Data",
+   "label": "Dígitos",
+   "read_only": 1
+  },
+  {
+   "description": "Phone number ID del número en Meta (referencia; el trigger de Kapso se liga a él en Kapso, no aquí).",
+   "fieldname": "phone_number_id",
+   "fieldtype": "Data",
+   "label": "Phone Number ID (Meta)"
+  },
+  {
+   "fieldname": "waba_id",
+   "fieldtype": "Data",
+   "label": "WABA ID"
+  },
+  {
+   "fieldname": "column_break_estado",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "sandbox",
+   "fieldname": "entorno",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Entorno",
+   "options": "sandbox\nproduccion",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "description": "Apagado: el canal no emite enlaces ni envía.",
+   "fieldname": "activo",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Activo"
+  },
+  {
+   "description": "Solo se exige en producción: sin aprobación no se emiten enlaces ni QR productivos.",
+   "fieldname": "aprobado",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Aprobado por Meta"
+  },
+  {
+   "fieldname": "fecha_aprobacion",
+   "fieldtype": "Date",
+   "label": "Fecha de aprobación"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_notas",
+   "fieldtype": "Section Break",
+   "label": "Notas"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-22 21:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Canal WhatsApp",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Operaciones"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

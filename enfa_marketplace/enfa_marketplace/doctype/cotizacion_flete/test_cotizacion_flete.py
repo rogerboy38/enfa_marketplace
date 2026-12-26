@@ -4,6 +4,9 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
+# the pricing tests build their own documents; auto-generated ERPNext records (Customer -> Loyalty Program ->
+# Payment Gateway...) are not needed and break on benches without the payments app
+IGNORE_TEST_RECORD_DEPENDENCIES = ["Customer", "Company", "Viaje", "Tipo de Unidad", "Currency"]
 
 def _doc(**kw):
 	"""Spec 2.4 worked example: Camioneta 3.5 t, 300 km, 5 h, 10 h/day, 5 h maneuver, Cv 6.50, Cf 1,800,
@@ -52,3 +55,27 @@ class TestCotizacionFlete(IntegrationTestCase):
 		doc.calcular()
 		self.assertAlmostEqual(doc.costo_fijo_ida, (2 + 0.5) * 1800)
 		self.assertAlmostEqual(doc.costo_regreso_completo, 300 * 6.5 + 450 + 1 * 1800)
+
+	def test_dias_regreso_minimo(self):
+		"""ENFA Settings.dias_regreso_minimo: the return leg counts at least that many days (instructions-26122007);
+		the outbound days win when they are longer, and a return typed on the quote is kept."""
+		anterior = frappe.db.get_single_value("ENFA Settings", "dias_regreso_minimo")
+
+		def fijar(minimo):
+			frappe.db.set_single_value("ENFA Settings", "dias_regreso_minimo", minimo)
+			frappe.clear_cache(doctype="ENFA Settings")
+
+		try:
+			for minimo, esperado in ((1, 1), (0.2, 0.5), (0, 0.5)):
+				fijar(minimo)
+				doc = _doc()
+				doc.calcular()
+				self.assertAlmostEqual(doc.dias_ida, 0.5)
+				self.assertAlmostEqual(doc.dias_regreso, esperado)
+				self.assertAlmostEqual(doc.costo_regreso_completo, 300 * 6.5 + 450 + esperado * 1800)
+			fijar(1)
+			doc = _doc(dias_regreso=0.3)
+			doc.calcular()
+			self.assertAlmostEqual(doc.dias_regreso, 0.3)
+		finally:
+			fijar(anterior or 0)

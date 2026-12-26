@@ -1,0 +1,4 @@
+.enfa-timeline { display: flex; flex-wrap: wrap; gap: .25rem; margin: .75rem 0 1rem; padding: 0; list-style: none; }
+.enfa-timeline li { flex: 1 1 6rem; text-align: center; font-size: .8rem; color: var(--text-muted); border-top: 4px solid var(--gray-300); padding-top: .35rem; }
+.enfa-timeline li.hecho { color: var(--text-color); border-top-color: var(--green-500); }
+.enfa-timeline li.actual { font-weight: 600; border-top-color: var(--blue-500); color: var(--text-color); }

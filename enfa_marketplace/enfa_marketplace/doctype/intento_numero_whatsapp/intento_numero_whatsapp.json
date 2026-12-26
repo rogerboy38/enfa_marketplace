@@ -1,0 +1,141 @@
+{
+ "actions": [],
+ "autoname": "format:INT-{YYYY}-{#####}",
+ "creation": "2026-12-22 21:45:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "numero",
+  "digitos",
+  "fecha_intento",
+  "origen",
+  "column_break_datos",
+  "resultado",
+  "motivo",
+  "run_id",
+  "message_id",
+  "section_meta",
+  "bloqueado_meta",
+  "fecha_bloqueo_meta"
+ ],
+ "fields": [
+  {
+   "fieldname": "numero",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Número",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "digitos",
+   "fieldtype": "Data",
+   "label": "Dígitos",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_intento",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Fecha del intento",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "default": "WhatsApp bot",
+   "fieldname": "origen",
+   "fieldtype": "Select",
+   "label": "Origen",
+   "options": "WhatsApp bot\nDesk\nAPI",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_datos",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "contado: cuenta para el umbral; bloqueado: este intento activó el bloqueo; ignorado: el número ya estaba bloqueado.",
+   "fieldname": "resultado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Resultado",
+   "options": "contado\nbloqueado\nignorado\nagrupado",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "motivo",
+   "fieldtype": "Data",
+   "label": "Motivo",
+   "read_only": 1
+  },
+  {
+   "fieldname": "run_id",
+   "fieldtype": "Data",
+   "label": "Run ID (Kapso)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "message_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Message ID",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_meta",
+   "fieldtype": "Section Break",
+   "label": "Bloqueo en Meta"
+  },
+  {
+   "fieldname": "bloqueado_meta",
+   "fieldtype": "Check",
+   "label": "Bloqueado en Meta",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_bloqueo_meta",
+   "fieldtype": "Datetime",
+   "label": "Fecha de bloqueo en Meta",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-23 01:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Intento Numero WhatsApp",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Operaciones"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

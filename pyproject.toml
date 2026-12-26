@@ -9,6 +9,8 @@ readme = "README.md"
 dynamic = ["version"]
 dependencies = [
     # "frappe~=16.0.0" # Installed and managed by bench.
+    "dnspython>=2.6,<3",  # widget email MX check (api.public.dominio_recibe_correo)
+    "qrcode[pil]>=8,<9",  # QR of Invitacion WhatsApp (doctype/invitacion_whatsapp)
 ]
 
 [build-system]

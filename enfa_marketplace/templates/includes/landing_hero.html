@@ -1,0 +1,19 @@
+{% from "templates/includes/landing_icons.html" import icono %}
+{#- Section 2 (spec 5.1), #inicio: title, subtitle, hero image with a dark overlay and the two CTAs. The WhatsApp
+    button appears only with a public number (custom_whatsapp_publico). -#}
+<section class="lp-hero{% if vista.imagen_hero %} lp-hero--imagen{% endif %}" id="inicio" aria-labelledby="lp-hero-titulo">
+	{% if vista.imagen_hero %}
+		<img class="lp-hero__img" src="{{ vista.imagen_hero | e }}" alt="" width="1600" height="900" fetchpriority="high">
+	{% endif %}
+	<div class="lp-hero__overlay" aria-hidden="true"></div>
+	<div class="lp-container lp-hero__contenido">
+		<h1 class="lp-hero__titulo" id="lp-hero-titulo">{{ vista.titulo_hero | e }}</h1>
+		{% if vista.subtitulo_hero %}<p class="lp-hero__subtitulo">{{ vista.subtitulo_hero | e }}</p>{% endif %}
+		<div class="lp-hero__cta">
+			{% if whatsapp_url %}
+				<a class="lp-btn lp-btn--wa" href="{{ whatsapp_url | e }}" target="_blank" rel="noopener">{{ icono("whatsapp") }}<span>{{ _("Cotizar por WhatsApp") }}</span></a>
+			{% endif %}
+			<a class="lp-btn lp-btn--primary" href="{{ cotizar_url | e }}">{{ _("Cotizar flete") }}</a>
+		</div>
+	</div>
+</section>

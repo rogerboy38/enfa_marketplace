@@ -207,6 +207,7 @@ app_license = "mit"
 # ----------------
 # before_request = ["enfa_marketplace.utils.before_request"]
 # after_request = ["enfa_marketplace.utils.after_request"]
+after_request = ["enfa_marketplace.encabezados.encabezados_marco"]
 
 # Job Events
 # ----------
@@ -260,6 +261,7 @@ app_license = "mit"
 required_apps = ["erpnext"]
 
 after_install = "enfa_marketplace.install.after_install"
+setup_wizard_complete = "enfa_marketplace.install.setup_wizard_complete"
 
 fixtures = [
 	{
@@ -268,7 +270,66 @@ fixtures = [
 			[
 				"name",
 				"in",
-				["Vehicle-custom_transportista", "Purchase Order-custom_viaje", "Sales Order-custom_viaje"],
+				[
+					"Vehicle-custom_transportista",
+					"Purchase Order-custom_viaje",
+					"Sales Order-custom_viaje",
+					"Sales Order-custom_orden_de_terceros",
+					"Sales Order-custom_estado_viaje",
+					"Sales Invoice-custom_viaje",
+					"Sales Invoice-custom_tipo_factura",
+					"Supplier-custom_modelo_operacion",
+					"Supplier-custom_regimen_fiscal",
+					"Supplier-custom_curp",
+					"Supplier-custom_clabe",
+					"Supplier-custom_cliente_comision",
+					"Customer-custom_regimen_fiscal",
+					"Company-custom_regimen_fiscal",
+					"Company-custom_tipo_tenant",
+					"Company-custom_modelo_negocio",
+					"Purchase Invoice-custom_viaje",
+					"Sales Invoice-custom_regla_fiscal",
+					"Sales Invoice-custom_revision_fiscal",
+					"Purchase Invoice-custom_regla_fiscal",
+					"Purchase Invoice-custom_revision_fiscal",
+					"Customer-custom_whatsapp",
+					"Supplier-custom_whatsapp",
+					"Supplier-custom_whatsapp_opt_out",
+					"Supplier-custom_section_pagina_publica",
+					"Supplier-custom_slug",
+					"Supplier-custom_plan",
+					"Supplier-custom_widget_grace_until",
+					"Supplier-custom_public_enabled",
+					"Supplier-custom_column_break_pagina_publica",
+					"Supplier-custom_descripcion_publica",
+					"Supplier-custom_logo",
+					"Supplier-custom_color",
+					"Supplier-custom_whatsapp_publico",
+					"Vehicle-custom_tipo_de_unidad",
+					"Lead-custom_folio_cotizacion",
+					"Lead-custom_origen_widget",
+					"Lead-custom_transportista_slug",
+					"Supplier-custom_section_operacion",
+					"Supplier-custom_operacion_cargada",
+					"Supplier-custom_plantilla_version",
+					"Supplier-custom_horario",
+					"Supplier-custom_cobertura",
+					"Vehicle-custom_capacidad_ton",
+					"Vehicle-custom_ejes",
+					"Supplier-custom_destacado",
+					"Supplier-custom_constancia_fiscal",
+					"Supplier-custom_permiso_sict_numero",
+					"Supplier-custom_permiso_sict_documento",
+					"Supplier-custom_verificacion_estado",
+					"Supplier-custom_verificacion_motivo",
+					"Supplier-custom_verificado_por",
+					"Supplier-custom_verificado_en",
+					"Lead-custom_perfil_landing",
+					"Lead-custom_cargas_4_semanas",
+					"Lead-custom_aviso_aceptado",
+					"Lead-custom_aviso_aceptado_en",
+					"Lead-custom_utm_original",
+				],
 			]
 		],
 	},
@@ -276,11 +337,41 @@ fixtures = [
 
 scheduler_events = {
 	"daily": ["enfa_marketplace.enfa_marketplace.doctype.cotizacion_flete.cotizacion_flete.expirar_cotizaciones"],
+	# instructions-26122213: re-alert operations about manual-onboarding requests still pending
+	"hourly": ["enfa_marketplace.alta_manual.reavisar_pendientes"],
+}
+
+# Carrier admins (role Transportista Admin, User.custom_transportista) reach only their own carrier's correction
+# requests, and may select (not read) only their own trips in the request form (instructions-26122001).
+_SOLICITUD_CORRECCION = (
+	"enfa_marketplace.enfa_marketplace.doctype.solicitud_correccion_estado_viaje.solicitud_correccion_estado_viaje"
+)
+permission_query_conditions = {
+	"Solicitud Correccion Estado Viaje": f"{_SOLICITUD_CORRECCION}.permission_query_conditions",
+	"Viaje": f"{_SOLICITUD_CORRECCION}.viaje_permission_query_conditions",
+}
+has_permission = {
+	"Solicitud Correccion Estado Viaje": f"{_SOLICITUD_CORRECCION}.has_permission",
 }
 
 website_route_rules = [
 	{"from_route": "/mis-viajes", "to_route": "mis_viajes"},
 	{"from_route": "/viajes-abiertos", "to_route": "viajes_abiertos"},
+	{"from_route": "/cotizar-flete", "to_route": "cotizar_flete"},
+	{"from_route": "/transportista/<slug>/operacion", "to_route": "transportista/operacion"},
+	{"from_route": "/transportista/<slug>/landing", "to_route": "transportista/landing"},
+	{"from_route": "/transportista/<slug>", "to_route": "transportista/landing"},
+]
+
+# Landing P2 (spec 9, Decision 5 / Path A): the old /landscape URL answers 301 to /landing. Frappe resolves these
+# before the route rules (frappe/website/path_resolver.py) and, with forward_query_parameters, keeps ?utm_source=...
+website_redirects = [
+	{
+		"source": r"/transportista/([a-z0-9-]+)/landscape/?",
+		"target": r"/transportista/\1/landing",
+		"redirect_http_status": 301,
+		"forward_query_parameters": True,
+	},
 ]
 
 standard_portal_menu_items = [
@@ -289,3 +380,53 @@ standard_portal_menu_items = [
 	{"title": "Viajes Abiertos", "route": "/viajes-abiertos", "reference_doctype": "Viaje", "role": "Supplier"},
 	{"title": "Cotizar Viaje", "route": "/cotizar-viaje", "reference_doctype": "Cotizacion Transportista", "role": "Supplier"},
 ]
+
+doc_events = {
+	"Sales Order": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos",
+		"validate": "enfa_marketplace.ordenes.validar_orden_consolidada",
+	},
+	"Sales Invoice": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos",
+		"validate": "enfa_marketplace.ordenes.validar_orden_de_terceros",
+		"before_submit": "enfa_marketplace.finanzas.validar_envio_factura_venta",
+		"on_submit": "enfa_marketplace.finanzas.al_cambiar_factura",
+		"on_cancel": "enfa_marketplace.finanzas.al_cambiar_factura",
+	},
+	"Delivery Note": {
+		"validate": "enfa_marketplace.ordenes.validar_orden_de_terceros",
+	},
+	"Purchase Order": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos_compra",
+	},
+	"Purchase Invoice": {
+		"before_validate": "enfa_marketplace.impuestos.aplicar_impuestos_compra",
+		"validate": "enfa_marketplace.finanzas.validar_factura_compra",
+		"before_submit": "enfa_marketplace.finanzas.validar_envio_factura_compra",
+		"on_submit": "enfa_marketplace.finanzas.al_cambiar_factura",
+		"on_cancel": "enfa_marketplace.finanzas.al_cambiar_factura",
+	},
+	# Viaje financial states follow payments against its invoices (finanzas.py)
+	"Payment Entry": {
+		"on_submit": "enfa_marketplace.finanzas.al_cambiar_pago",
+		"on_cancel": "enfa_marketplace.finanzas.al_cambiar_pago",
+	},
+	"Journal Entry": {
+		"on_submit": "enfa_marketplace.finanzas.al_cambiar_pago",
+		"on_cancel": "enfa_marketplace.finanzas.al_cambiar_pago",
+	},
+	"Viaje": {
+		"on_update": "enfa_marketplace.api.whatsapp.on_viaje_abierto",
+	},
+	"Customer": {
+		"validate": "enfa_marketplace.api.whatsapp.validar_whatsapp",
+	},
+	"Supplier": {
+		"validate": [
+			"enfa_marketplace.api.whatsapp.validar_whatsapp",
+			"enfa_marketplace.api.public.validar_pagina_publica",
+		],
+		# Landing P3 (spec 15.4): a Supplier change drops the carrier's cached public snapshot (enfa_landing)
+		"on_update": "enfa_marketplace.api.landing.limpiar_cache",
+	},
+}
