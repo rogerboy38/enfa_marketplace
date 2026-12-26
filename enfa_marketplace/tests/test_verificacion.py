@@ -15,6 +15,7 @@ import re
 import frappe
 from frappe.utils import set_request
 from PIL import Image
+from pypdf import PdfWriter
 from werkzeug.exceptions import Forbidden
 
 from enfa_marketplace import verificacion
@@ -93,11 +94,15 @@ class TestVerificacion(BaseLanding):
 	def enviar(self, rfc=RFC_EMPRESA, permiso="SICT-123456", tipo="SICT", usuario=DUENO):
 		return self.como(usuario, "enviar_verificacion", SLUG, rfc, permiso, tipo)
 
-	def verificar(self, usuario=OPS, supplier=None):
-		return self.como(usuario, "verificar", supplier or self.t1)
+	def verificar(self, usuario=OPS, supplier=None, modificado=None):
+		return self.como(usuario, "verificar", supplier or self.t1, modificado)
 
-	def rechazar(self, motivo, usuario=OPS):
-		return self.como(usuario, "rechazar_verificacion", self.t1, motivo)
+	def rechazar(self, motivo, usuario=OPS, modificado=None):
+		return self.como(usuario, "rechazar_verificacion", self.t1, motivo, modificado)
+
+	def modificado(self):
+		"""What the reviewer's Desk form shows as `modified`."""
+		return str(frappe.db.get_value("Supplier", self.t1, "modified"))
 
 	def sup(self, *campos):
 		return frappe.db.get_value("Supplier", self.t1, list(campos), as_dict=True)
@@ -257,13 +262,20 @@ class TestVerificacion(BaseLanding):
 		for funcion in ("subir_documento_verificacion", "enviar_verificacion", "verificar", "rechazar_verificacion"):
 			self.assertIn(getattr(api_landing, funcion), frappe.whitelisted)
 			self.assertNotIn(getattr(api_landing, funcion), frappe.guest_methods)
-		# missing items: no verification, in Spanish, listing what is missing
+		# a request never sent cannot be verified nor rejected (F1)
+		self.assert400(self.verificar, texto="Solo se puede verificar una solicitud En revisión")
+		self.assert400(self.rechazar, "x", texto="Solo se puede rechazar una solicitud En revisión")
+		self.documentos()
+		frappe.db.set_value("Supplier", self.t1, {"tax_id": RFC_EMPRESA, "custom_permiso_sict_numero": "SICT-1"})
+		self.enviar(permiso="SICT-1")
+		# missing items on a sent request: no verification, in Spanish, listing what is missing
+		frappe.db.set_value("Supplier", self.t1, {"tax_id": None, "custom_permiso_sict_numero": None, "custom_constancia_fiscal": None, "custom_permiso_sict_documento": None})
 		e = self.assert400(self.verificar, texto="No se puede verificar; falta")
 		for falta in ("RFC", "Constancia", "Número de permiso", "Documento del permiso"):
 			self.assertIn(falta, str(e))
-		self.documentos()
-		self.assert400(self.verificar, texto="RFC")
 		frappe.db.set_value("Supplier", self.t1, {"tax_id": RFC_EMPRESA, "custom_permiso_sict_numero": "SICT-1"})
+		self.subir(pdf_bytes(), "custom_constancia_fiscal")
+		self.subir(png_bytes(), "custom_permiso_sict_documento", nombre="permiso.png")
 		self.enviar(permiso="SICT-1")
 		frappe.db.set_value("Supplier", self.t1, "custom_permiso_sict_numero", None)
 		self.assert400(self.verificar, texto="Número de permiso")
@@ -287,7 +299,9 @@ class TestVerificacion(BaseLanding):
 		self.como(DUENO, "enviar_revision", SLUG)
 		self.como("Administrator", "aprobar", self.t1)
 		self.assertEqual((self.pagina_estado(), self.sup("custom_verificacion_estado").custom_verificacion_estado), ("Publicada", "Sin verificar"))
-		# rejection: reason required, state Rechazado, the carrier reads it in the portal
+		# rejection: on a request En revisión, reason required, state Rechazado, the carrier reads it in the portal
+		self.assert400(self.rechazar, "Motivo ZZ", texto="Solo se puede rechazar una solicitud En revisión")
+		frappe.db.set_value("Supplier", self.t1, "custom_verificacion_estado", "En revisión")
 		self.assert400(self.rechazar, "   ", texto="Indica el motivo")
 		r = self.rechazar("El permiso adjunto es estatal ZZ")
 		sup = self.sup("custom_verificacion_estado", "custom_verificacion_motivo", "custom_verificado_por")
@@ -390,7 +404,200 @@ class TestVerificacion(BaseLanding):
 		self.assertIn("public/js/supplier.js", frappe.get_hooks("doctype_js").get("Supplier", []))
 		fuente = open(frappe.get_app_path("enfa_marketplace", "public", "js", "supplier.js"), encoding="utf-8").read()
 		guarda = fuente.index('frappe.user.has_role(["Operaciones", "System Manager"])')
-		self.assertGreater(fuente.index("enfa_marketplace.api.landing.verificar"), guarda)
-		self.assertGreater(fuente.index("enfa_marketplace.api.landing.rechazar_verificacion"), guarda)
+		revision = fuente.index('if (estado !== "En revisión") {')
+		self.assertGreater(revision, guarda)
+		self.assertGreater(fuente.index("enfa_marketplace.api.landing.verificar"), revision)
+		self.assertGreater(fuente.index("enfa_marketplace.api.landing.rechazar_verificacion"), revision)
+		self.assertEqual(fuente.count("modificado: frm.doc.modified"), 2)  # F1: the opened version travels with both calls
 		self.assertIn("custom_verificacion_estado", fuente)
 		self.assertIn("enfa_marketplace.verificacion.validar_supplier", frappe.get_hooks("doc_events").get("Supplier", {}).get("validate", []))
+		self.assertIn("enfa_marketplace.verificacion.supplier_renombrado", frappe.get_hooks("doc_events").get("Supplier", {}).get("after_rename", []))
+		for evento in ("on_update", "on_trash"):
+			self.assertIn("enfa_marketplace.verificacion.archivo_verificacion_cambiado", frappe.get_hooks("doc_events").get("File", {}).get(evento, []))
+		self.assertIn("enfa_marketplace.verificacion.permiso_archivo", frappe.get_hooks("has_permission").get("File", []))
+
+	def solicitud_lista(self, permiso="SICT-1"):
+		"""Both documents, RFC and permit stored, request sent: a request En revisión."""
+		self.documentos()
+		frappe.db.set_value("Supplier", self.t1, {"tax_id": RFC_EMPRESA, "custom_permiso_sict_numero": permiso})
+		return self.enviar(permiso=permiso)
+
+	def test_f1_solo_en_revision_y_version_abierta(self):
+		"""Re-review F1 (instructions-26122601): the reviewers act only on a request En revisión and only on the
+		version they opened (the Desk sends the Supplier's `modified`); a request changed or re-sent since is refused."""
+		self.publicar()
+		self.solicitud_lista()
+		abierto = self.modificado()  # the reviewer opens the form here
+		# the carrier swaps the permit document: the request resets, the stale click is refused
+		self.subir(pdf_bytes((3, 3, 3)), "custom_permiso_sict_documento", nombre="otro.pdf")
+		self.assertEqual(self.sup("custom_verificacion_estado").custom_verificacion_estado, "Sin verificar")
+		self.assert400(self.verificar, modificado=abierto, texto="Solo se puede verificar una solicitud En revisión")
+		self.assert400(self.rechazar, "x", modificado=abierto, texto="Solo se puede rechazar una solicitud En revisión")
+		# re-sent with another permit number: the stale value fails, the current one approves
+		self.enviar(permiso="SICT-2")
+		self.assert400(self.verificar, modificado=abierto, texto="cambió después de abrirla")
+		actual = self.modificado()
+		self.assertNotEqual(actual, abierto)
+		r = self.verificar(modificado=actual)
+		self.assertEqual((r["estado"], self.sup("custom_permiso_sict_numero").custom_permiso_sict_numero), ("Verificado", "SICT-2"))
+		# a verified or rejected request is not acted on again until the carrier re-sends it
+		self.assert400(self.verificar, texto="Solo se puede verificar una solicitud En revisión")
+		self.assert400(self.rechazar, "x", texto="Solo se puede rechazar una solicitud En revisión")
+		# rechazar likewise: the stale value fails, the current one rejects
+		self.enviar(permiso="SICT-3")
+		abierto = self.modificado()
+		self.enviar(permiso="SICT-4")
+		self.assert400(self.rechazar, "Motivo ZZ", modificado=abierto, texto="cambió después de abrirla")
+		self.assertEqual(self.rechazar("Motivo ZZ", modificado=self.modificado())["estado"], "Rechazado")
+		# a second-level Desk value (no microseconds) still matches
+		self.enviar(permiso="SICT-5")
+		self.assertEqual(self.verificar(modificado=self.modificado()[:19])["estado"], "Verificado")
+
+	def test_f2_mismo_pdf_para_los_dos_documentos(self):
+		"""Re-review F2: the same PDF uploaded for both documents shares one URL and one disk file (Frappe's content
+		hash); replacing one document deletes only that field's File row, the other keeps its document and the
+		request can be sent."""
+		self.publicar()
+		mismo = pdf_bytes((44, 44, 44))
+		r1 = self.subir(mismo, "custom_constancia_fiscal", nombre="uno.pdf")
+		r2 = self.subir(mismo, "custom_permiso_sict_documento", nombre="dos.pdf")
+		sup = self.sup("custom_constancia_fiscal", "custom_permiso_sict_documento")
+		self.assertEqual(sup.custom_constancia_fiscal, sup.custom_permiso_sict_documento)  # one URL for both
+		self.assertEqual(frappe.db.count("File", {"file_url": sup.custom_constancia_fiscal}), 2)
+		self.assertTrue(r1["documentos"]["custom_constancia_fiscal"]["cargado"] and r2["documentos"]["custom_permiso_sict_documento"]["cargado"])
+		# replacing the permit keeps the tax certificate: its row, its file on disk, its download
+		self.subir(pdf_bytes((45, 45, 45)), "custom_permiso_sict_documento", nombre="permiso-nuevo.pdf")
+		despues = self.sup("custom_constancia_fiscal", "custom_permiso_sict_documento")
+		self.assertEqual(despues.custom_constancia_fiscal, sup.custom_constancia_fiscal)
+		self.assertNotEqual(despues.custom_permiso_sict_documento, sup.custom_permiso_sict_documento)
+		self.assertTrue(verificacion.documento_privado(despues.custom_constancia_fiscal))
+		self.assertTrue(verificacion.documento_privado(despues.custom_permiso_sict_documento))
+		constancia = frappe.get_doc("File", {"attached_to_doctype": "Supplier", "attached_to_name": self.t1, "attached_to_field": "custom_constancia_fiscal"})
+		self.assertEqual(constancia.file_url, despues.custom_constancia_fiscal)
+		self.assertTrue(constancia.exists_on_disk())
+		self.assertEqual(self.descargar(constancia.file_url, "Administrator").status_code, 200)
+		self.assertEqual(frappe.db.count("File", {"attached_to_doctype": "Supplier", "attached_to_name": self.t1, "attached_to_field": "custom_permiso_sict_documento"}), 1)
+		self.assertEqual(frappe.db.count("File", {"file_url": sup.custom_constancia_fiscal}), 1)  # only the permit's old row went
+		frappe.db.set_value("Supplier", self.t1, {"tax_id": RFC_EMPRESA})
+		self.assertEqual(self.enviar(permiso="SICT-9")["estado"], "En revisión")
+		self.assertEqual(verificacion.faltantes(self.sup("tax_id", "custom_constancia_fiscal", "custom_permiso_sict_numero", "custom_permiso_sict_documento")), [])
+
+	def test_f3_archivos_de_verificacion_protegidos(self):
+		"""Re-review F3: once uploaded, the owner carrier cannot make a verification File public, repoint it or delete
+		it (the badge would survive the change); the staff can, and any such change resets the state."""
+		self.publicar()
+		self.solicitud_lista()
+		self.verificar()
+		self.assertEqual(self.sup("custom_verificacion_estado").custom_verificacion_estado, "Verificado")
+		constancia = frappe.get_doc("File", {"attached_to_doctype": "Supplier", "attached_to_name": self.t1, "attached_to_field": "custom_constancia_fiscal"})
+		permiso = frappe.get_doc("File", {"attached_to_doctype": "Supplier", "attached_to_name": self.t1, "attached_to_field": "custom_permiso_sict_documento"})
+		self.assertEqual(constancia.owner, DUENO)
+		self.assertFalse(frappe.has_permission("File", "write", doc=constancia.name, user=DUENO))
+		self.assertFalse(frappe.has_permission("File", "delete", doc=constancia.name, user=DUENO))
+		self.assertTrue(frappe.has_permission("File", "read", doc=constancia.name, user=DUENO))
+		# the hook itself: no objection for the reviewer roles or for reads, denial for the owner carrier's changes
+		self.assertTrue(verificacion.permiso_archivo(constancia, "write", OPS) and verificacion.permiso_archivo(constancia, "delete", "Administrator"))
+		self.assertTrue(verificacion.permiso_archivo(constancia, "read", DUENO))
+		self.assertFalse(verificacion.permiso_archivo(constancia, "write", DUENO) or verificacion.permiso_archivo(constancia, "delete", DUENO) or verificacion.permiso_archivo(constancia, "create", DUENO))
+
+		def como_dueno(accion):
+			frappe.set_user(DUENO)
+			try:
+				return accion()
+			except Exception as e:  # noqa: BLE001 - the class is the assertion
+				return type(e)
+			finally:
+				frappe.set_user("Administrator")
+				frappe.local.message_log = []
+
+		def publicar_archivo():
+			d = frappe.get_doc("File", constancia.name)
+			d.is_private = 0
+			d.save()
+
+		def repuntar():
+			d = frappe.get_doc("File", permiso.name)
+			d.file_url = constancia.file_url
+			d.save()
+
+		def crear():
+			return frappe.get_doc({"doctype": "File", "attached_to_doctype": "Supplier", "attached_to_name": self.t1, "attached_to_field": "custom_constancia_fiscal", "file_name": "colado.pdf", "is_private": 1, "content": pdf_bytes((9, 9, 9))}).insert().name
+
+		self.assertIs(como_dueno(publicar_archivo), frappe.PermissionError)
+		self.assertIs(como_dueno(repuntar), frappe.PermissionError)
+		self.assertIs(como_dueno(lambda: frappe.delete_doc("File", constancia.name)), frappe.PermissionError)
+		self.assertIs(como_dueno(crear), frappe.PermissionError)
+		sup = self.sup("custom_verificacion_estado", "custom_constancia_fiscal", "custom_permiso_sict_documento")
+		self.assertEqual(sup.custom_verificacion_estado, "Verificado")
+		for d in (constancia, permiso):
+			d.reload()
+			self.assertEqual((d.is_private, d.attached_to_name), (1, self.t1))
+		self.assertEqual((constancia.file_url, permiso.file_url), (sup.custom_constancia_fiscal, sup.custom_permiso_sict_documento))
+		# reading is untouched: guest 403, staff 200, the uploading carrier 200; the badge shows
+		self.assertIs(self.descargar(constancia.file_url, "Guest"), Forbidden)
+		self.assertEqual(self.descargar(constancia.file_url, OPS).status_code, 200)
+		self.assertEqual(self.descargar(constancia.file_url, DUENO).status_code, 200)
+		self.assertIn("lp-badge--ok", self.html(f"/transportista/{SLUG}/landing"))
+		# the staff may change the row, and any change sends the verification back to Sin verificar
+		d = frappe.get_doc("File", permiso.name)
+		d.attached_to_field = "custom_logo"
+		d.save()
+		self.assertEqual(self.sup("custom_verificacion_estado", "custom_verificado_por"), {"custom_verificacion_estado": "Sin verificar", "custom_verificado_por": None})
+		self.assertNotIn("lp-badge--ok", self.html(f"/transportista/{SLUG}/landing"))
+		d.attached_to_field = "custom_permiso_sict_documento"
+		d.save()
+		frappe.db.set_value("Supplier", self.t1, {"custom_verificacion_estado": "Verificado", "custom_verificado_por": OPS})
+		frappe.delete_doc("File", constancia.name)
+		self.assertEqual(self.sup("custom_verificacion_estado").custom_verificacion_estado, "Sin verificar")
+		self.assertFalse(verificacion.documento_privado(sup.custom_constancia_fiscal))
+
+	def test_f4_renombrar_reinicia_la_verificacion(self):
+		"""Re-review F4: renaming the Supplier changes the reviewed name without validate (ERPNext writes supplier_name
+		with db_set); the after_rename hook sends the verification back to Sin verificar; the documents follow."""
+		self.publicar()
+		self.solicitud_lista()
+		self.verificar()
+		nuevo = self.t1 + " Renombrado ZZ"
+		frappe.rename_doc("Supplier", self.t1, nuevo, force=True)
+		sup = frappe.db.get_value("Supplier", nuevo, ["custom_verificacion_estado", "custom_verificado_por", "custom_verificado_en", "custom_constancia_fiscal"], as_dict=True)
+		self.assertEqual((sup.custom_verificacion_estado, sup.custom_verificado_por, sup.custom_verificado_en), ("Sin verificar", None, None))
+		self.assertEqual(frappe.db.count("File", {"attached_to_doctype": "Supplier", "attached_to_name": nuevo, "attached_to_field": ["in", list(verificacion.CAMPOS_DOCUMENTO)]}), 2)
+		self.assertTrue(verificacion.documento_privado(sup.custom_constancia_fiscal))
+		# observation, not P4b's: a Supplier rename leaves its Pagina Transportista under the old name (P1 names the
+		# page after the Supplier), so the public page is not found afterwards (302); reported for a follow-up
+		self.assertEqual(self.pagina(f"/transportista/{SLUG}/landing").status_code, 302)
+		self.assertTrue(frappe.db.exists("Pagina Transportista", self.t1) and not frappe.db.exists("Pagina Transportista", nuevo))
+
+	def test_notas_documentos_danados_y_verificado_desde_el_desk(self):
+		"""Re-review notes: a damaged or password-protected PDF and a truncated image are a clear 400 (never a 500);
+		a staff save that sets Verificado needs the four items and records who / when."""
+		self.publicar()
+		completo = pdf_bytes((60, 60, 60))
+		self.assert400(self.subir, completo[: len(completo) // 2], nombre="roto.pdf", texto="dañado o incompleto")
+		self.assert400(self.subir, b"%PDF-1.4\n%basura zz\n", nombre="falso.pdf", texto="dañado o incompleto")
+		cifrado = PdfWriter()
+		cifrado.add_blank_page(width=72, height=72)
+		cifrado.encrypt("clave-zz")
+		buf = io.BytesIO()
+		cifrado.write(buf)
+		self.assert400(self.subir, buf.getvalue(), nombre="cifrado.pdf", texto="protegido con contraseña")
+		jpg = io.BytesIO()
+		Image.new("RGB", (96, 96), (1, 2, 3)).save(jpg, format="JPEG", quality=90)
+		self.assert400(self.subir, jpg.getvalue()[: len(jpg.getvalue()) * 6 // 10], nombre="roto.jpg", texto="dañado o incompleto")
+		self.assertEqual(verificacion.documento_legible(completo, "pdf"), "ok")
+		self.assertEqual(verificacion.documento_legible(buf.getvalue(), "pdf"), "cifrado")
+		self.assertEqual(verificacion.documento_legible(png_bytes(), "png"), "ok")
+		self.assertEqual(frappe.db.count("File", {"attached_to_doctype": "Supplier", "attached_to_name": self.t1}), 0)  # nothing stored
+		# a staff save that sets Verificado: refused without the four items, stamps who / when with them
+		def guardar_verificado():
+			doc = frappe.get_doc("Supplier", self.t1)
+			doc.custom_verificacion_estado = "Verificado"
+			doc.save()
+			frappe.local.message_log = []
+
+		self.assert400(guardar_verificado, texto="No se puede verificar; falta")
+		self.assertEqual(self.sup("custom_verificacion_estado").custom_verificacion_estado, "Sin verificar")
+		self.solicitud_lista()
+		guardar_verificado()
+		sup = self.sup("custom_verificacion_estado", "custom_verificado_por", "custom_verificado_en", "custom_verificacion_motivo")
+		self.assertEqual((sup.custom_verificacion_estado, sup.custom_verificado_por, bool(sup.custom_verificado_en), sup.custom_verificacion_motivo), ("Verificado", "Administrator", True, None))

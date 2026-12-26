@@ -352,6 +352,9 @@ permission_query_conditions = {
 	"Viaje": f"{_SOLICITUD_CORRECCION}.viaje_permission_query_conditions",
 }
 has_permission = {
+	# Landing P4b F3: the verification documents (private Files attached to the Supplier) can be read by whoever Frappe
+	# allows, but only Operaciones / System Manager may create, change or delete them (controller hooks can only deny)
+	"File": "enfa_marketplace.verificacion.permiso_archivo",
 	"Solicitud Correccion Estado Viaje": f"{_SOLICITUD_CORRECCION}.has_permission",
 }
 
@@ -422,6 +425,12 @@ doc_events = {
 	"Customer": {
 		"validate": "enfa_marketplace.api.whatsapp.validar_whatsapp",
 	},
+	"File": {
+		# Landing P4b F3: a verification document made public, repointed, moved or deleted sends the Supplier's
+		# verification back to Sin verificar, whoever did it
+		"on_update": "enfa_marketplace.verificacion.archivo_verificacion_cambiado",
+		"on_trash": "enfa_marketplace.verificacion.archivo_verificacion_cambiado",
+	},
 	"Supplier": {
 		"validate": [
 			"enfa_marketplace.api.whatsapp.validar_whatsapp",
@@ -429,6 +438,8 @@ doc_events = {
 			# Landing P4b (spec 3.8): only Operaciones changes the verification state; reviewed data changes reset it
 			"enfa_marketplace.verificacion.validar_supplier",
 		],
+		# Landing P4b F4: a rename changes the reviewed name without validate; the verification starts over
+		"after_rename": "enfa_marketplace.verificacion.supplier_renombrado",
 		# Landing P3 (spec 15.4): a Supplier change drops the carrier's cached public snapshot (enfa_landing)
 		"on_update": "enfa_marketplace.api.landing.limpiar_cache",
 	},

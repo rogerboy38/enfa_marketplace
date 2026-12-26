@@ -1177,7 +1177,11 @@ def subir_documento_verificacion(slug, campo):
 	extension = verificacion.tipo_documento(contenido)
 	if not extension:
 		frappe.throw(_("Solo se aceptan documentos PDF, JPG o PNG."), DatosInvalidos)
-	anterior = frappe.db.get_value("Supplier", supplier, campo)
+	legible = verificacion.documento_legible(contenido, extension)  # a damaged or password-protected file is a 400, never a 500
+	if legible == "cifrado":
+		frappe.throw(_(verificacion.MENSAJE_CIFRADO), DatosInvalidos)
+	if legible != "ok":
+		frappe.throw(_(verificacion.MENSAJE_DANADO), DatosInvalidos)
 	nombre = f"{frappe.scrub(slug or supplier)}-{campo.replace('custom_', '')}-{frappe.generate_hash(length=10)}.{extension}"
 	archivo_doc = frappe.get_doc(
 		{
@@ -1191,7 +1195,7 @@ def subir_documento_verificacion(slug, campo):
 			"content": contenido,
 		}
 	).insert(ignore_permissions=True)
-	verificacion.guardar_documento(supplier, campo, archivo_doc.file_url, anterior)
+	verificacion.guardar_documento(supplier, campo, archivo_doc)
 	return {"ok": True, "campo": campo, **verificacion.resumen(supplier)}
 
 
@@ -1207,19 +1211,22 @@ def enviar_verificacion(slug, rfc, permiso, tipo_permiso=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def verificar(supplier):
-	"""Operaciones / System Manager only: the four items present and valid → Verificado, who / when stamped. Separate
-	from the page review: it never sets the page Publicada and aprobar never verifies."""
+def verificar(supplier, modificado=None):
+	"""Operaciones / System Manager only, on a request En revisión and on the version the reviewer opened (the Desk
+	sends the Supplier's `modified` it displayed; a request changed or re-sent since is refused, F1): the four items
+	present and valid → Verificado, who / when stamped. Separate from the page review: it never sets the page
+	Publicada and aprobar never verifies."""
 	supplier = cstr(supplier)
-	resultado = verificacion.verificar(supplier)
+	resultado = verificacion.verificar(supplier, modificado)
 	limpiar_cache(supplier)
 	return {"ok": True, **resultado}
 
 
 @frappe.whitelist(methods=["POST"])
-def rechazar_verificacion(supplier, motivo=None):
-	"""Operaciones / System Manager only: Rechazado with a required reason the carrier reads in its portal."""
+def rechazar_verificacion(supplier, motivo=None, modificado=None):
+	"""Operaciones / System Manager only, on a request En revisión and on the version the reviewer opened (F1):
+	Rechazado with a required reason the carrier reads in its portal."""
 	supplier = cstr(supplier)
-	resultado = verificacion.rechazar(supplier, motivo)
+	resultado = verificacion.rechazar(supplier, motivo, modificado)
 	limpiar_cache(supplier)
 	return {"ok": True, **resultado}
