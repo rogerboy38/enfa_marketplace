@@ -1859,9 +1859,47 @@ def convertir_a_customer(telefono, oportunidad=None):
 			}
 		)
 		customer.flags.ignore_permissions = True
+		primarios = _separar_primarios(customer)
 		customer.insert()
+		_restaurar_primarios(customer, primarios)
 		cliente = customer.name
 	return {"ok": True, "customer": cliente, "created": created, "lead": lead.name, "opportunity": op_nombre}
+
+
+CAMPOS_PRIMARIOS = ("customer_primary_contact", "customer_primary_address")
+
+
+def _separar_primarios(customer):
+	"""instructions-26122519: ERPNext's _make_customer copies the Lead's default Contact / Address into
+	customer_primary_contact / customer_primary_address, and Customer.on_update then "ensures" is_primary_contact /
+	is_primary_address through frappe.set_value, that is a Contact / Address save as the session user with the usual
+	permission checks. The bot role holds no DocType rights on purpose and the role All lost Contact write
+	(v1_4.contacto_permiso_rol_all), so that save raised PermissionError and a Lead-only caller could no longer become a
+	Customer (nor get a quote). The primary links leave the document for the insert, so on_update has nothing to
+	ensure, and _restaurar_primarios writes them back itself. Returns {field: value} for that call."""
+	primarios = {campo: customer.get(campo) for campo in CAMPOS_PRIMARIOS}
+	for campo in CAMPOS_PRIMARIOS:
+		customer.set(campo, None)
+	return primarios
+
+
+def _restaurar_primarios(customer, primarios):
+	"""The writes ERPNext would have done, on the Lead's own Contact / Address only and without a permission-checked
+	save: the is_primary flags, the Customer's primary links and what a save with the links in place fills in (the
+	fetched mobile_no / email_id, the address display). No permission is granted to the bot role or to anyone."""
+	contacto = primarios.get("customer_primary_contact")
+	if contacto:
+		frappe.db.set_value("Contact", contacto, "is_primary_contact", 1)
+		datos = frappe.db.get_value("Contact", contacto, ["mobile_no", "email_id"], as_dict=True) or frappe._dict()
+		customer.db_set({"customer_primary_contact": contacto, "mobile_no": datos.mobile_no, "email_id": datos.email_id})
+	direccion = primarios.get("customer_primary_address")
+	if direccion:
+		from frappe.contacts.doctype.address.address import render_address
+
+		frappe.db.set_value("Address", direccion, "is_primary_address", 1)
+		customer.db_set(
+			{"customer_primary_address": direccion, "primary_address": render_address(direccion, check_permissions=False)}
+		)
 
 
 @endpoint
