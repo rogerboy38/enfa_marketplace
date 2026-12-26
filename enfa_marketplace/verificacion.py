@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 """Carrier verification (Landing P4b: spec 3.8, 3.5 with D6 / D9 / D10, 11; instructions-26122522, re-review fixes
-instructions-26122601).
+instructions-26122601 and instructions-26122602).
 
 The "Verificado" badge of the public page states that ENFA reviewed the carrier's RFC and its SICT (federal) permit.
 It is available on every plan, Gratis included, and never derives from the plan (D6 / D9): the landing reads only
@@ -13,25 +13,37 @@ endpoint; only the badge is public. Verification is independent from the page re
 verificar never publishes).
 
 State machine of custom_verificacion_estado: Sin verificar → En revisión (enviar) → Verificado (verificar) or
-Rechazado (rechazar); the reviewers act only on a request En revisión and only on the version they opened (the
-Supplier's `modified` stamp travels with the Desk call, F1). Any change to the reviewed data (RFC, name, permit
-number, either document) by anyone puts it back to Sin verificar: validar_supplier (Supplier.validate), the portal
-endpoints that write those fields, supplier_renombrado (a rename changes the name without validate, F4) and the File
-hooks (a verification File made public, repointed, moved or deleted, F3). The verification Files are protected on the
-server: whoever Frappe lets read them keeps reading (the uploading carrier as owner, the staff), but only Operaciones /
-System Manager may create, change or delete them (permiso_archivo, has_permission hook for File). Only Operaciones /
-System Manager change the state fields on a Supplier save (server guard) and a save that sets Verificado needs the
-four items and records who / when; the portal endpoints write the state with db.set_value after their own checks.
-The permit type is what the carrier declares (tipo_permiso): there is no SICT registry to check numbers against."""
+Rechazado (rechazar); Verificado → Rechazado with a reason (revocar: the staff withdraw a verification, owner
+approved). The reviewers act only on a request En revisión (a Supplier Verificado for revocar) and only on the
+version they opened (the Supplier's `modified` stamp travels with the Desk call, F1). Any change to the reviewed data
+(RFC, name, permit number, either document) by anyone puts it back to Sin verificar: validar_supplier
+(Supplier.validate), the portal endpoints that write those fields, supplier_renombrado (a rename changes the name
+without validate, F4) and the File hooks (a verification File made public, repointed, moved or deleted, F3).
+
+The verification Files are protected on the server: whoever Frappe lets read them keeps reading (the uploading
+carrier as owner, the staff), but only Operaciones / System Manager may create, change, share or delete them
+(permiso_archivo, has_permission hook for File). The hook judges the row as stored and as sent (a request may move
+the file out of its field in the same call) and covers any File that shares the URL or the bytes (content hash) of a
+verification document: Frappe gives a second upload of the same bytes the same URL and disk file and, when any row
+with that content changes is_private, moves the file and rewrites file_url / is_private on all of them directly in
+the database; archivo_verificacion_cambiado then resets every Supplier whose documents share that content.
+
+Only Operaciones / System Manager change the state fields on a Supplier save (server guard, a new Supplier included)
+and a save that sets Verificado — an insert too — needs the four items and records who / when; the portal endpoints
+write the state with db.set_value after their own checks. The permit type is what the carrier declares
+(tipo_permiso): there is no SICT registry to check numbers against. A PDF that only restricts printing or editing
+(owner password, empty user password) opens without a password and is accepted; one that needs a password to open is
+refused with a clear message."""
 
 import io
 import re
 
 import frappe
 from frappe import _
-from frappe.utils import cstr, format_datetime, get_datetime, now_datetime
+from frappe.core.doctype.file.utils import decode_file_content, get_content_hash
+from frappe.utils import cstr, escape_html, format_datetime, get_datetime, get_fullname, now_datetime
 from PIL import Image, ImageFile
-from pypdf import PdfReader
+from pypdf import PasswordType, PdfReader
 
 from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_transportista import DatosInvalidos
 
@@ -90,14 +102,20 @@ def tipo_documento(contenido):
 
 
 def documento_legible(contenido, extension):
-	"""The bytes parse as what their signature says: "ok", "cifrado" (a password-protected PDF) or "danado" (a PDF
-	pypdf cannot open, an image Pillow cannot fully decode). Checked before the File insert, so a damaged upload is a
-	clear 400 here and never a 500 later (Frappe parses PDFs when it stores them)."""
+	"""The bytes parse as what their signature says: "ok", "cifrado" (a PDF that needs a password to open) or "danado"
+	(a PDF pypdf cannot open, an image Pillow cannot fully decode). A PDF that only restricts printing or editing
+	(owner password, empty user password) opens with the empty password and is "ok". Checked before the File insert,
+	so a damaged upload is a clear 400 here and never a 500 later (Frappe parses PDFs when it stores them)."""
 	if extension == "pdf":
 		try:
 			lector = PdfReader(io.BytesIO(contenido), strict=False)
 			if lector.is_encrypted:
-				return "cifrado"
+				try:
+					abierto = lector.decrypt("") != PasswordType.NOT_DECRYPTED
+				except Exception:
+					abierto = False
+				if not abierto:
+					return "cifrado"
 			if len(lector.pages) < 1:
 				return "danado"
 			lector.pages[0].get("/Type")  # parses the first page object
@@ -182,24 +200,30 @@ def reiniciar(supplier):
 # --- Supplier hooks --------------------------------------------------------------------------------------------------
 
 
+def _estado(d):
+	return _normal(d.get("custom_verificacion_estado")) or ESTADO_INICIAL
+
+
 def validar_supplier(doc, method=None):
 	"""Supplier.validate (hooks.py): (1) only Operaciones / System Manager change the verification state fields on a
-	save (the portal endpoints write them with db.set_value after their own checks); (2) a change to the reviewed
-	data (RFC, name, permit number, either document) by anyone puts the verification back to Sin verificar and clears
-	who / when; (3) a staff save that sets Verificado needs the four items and records who / when (re-review note).
-	Patches, installs and migrates are left alone."""
+	save (the portal endpoints write them with db.set_value after their own checks), a new Supplier included: it is
+	compared with the initial state, so a non-staff insert cannot set the state fields (re-review 2); (2) a change to
+	the reviewed data (RFC, name, permit number, either document) by anyone puts the verification back to Sin
+	verificar and clears who / when; (3) a save that sets Verificado — an insert too — needs the four items and records
+	who / when (re-review note, re-review 2). Patches, installs and migrates are left alone."""
 	if _interno() or doc.flags.verificacion_interna:
 		return
 	antes = doc.get_doc_before_save()
-	if antes is None:
-		if _normal(doc.get("custom_verificacion_estado")) not in (None, ESTADO_INICIAL) and not es_staff():
-			frappe.throw(_("El estado de verificación solo lo cambia Operaciones."), frappe.PermissionError)
-		return
-	cambio_estado = any(_normal(doc.get(c)) != _normal(antes.get(c)) for c in CAMPOS_ESTADO)
+	nuevo = antes is None
+	if nuevo:
+		antes = frappe._dict(custom_verificacion_estado=ESTADO_INICIAL)  # what a new Supplier is compared with
+	cambio_estado = _estado(doc) != _estado(antes) or any(
+		_normal(doc.get(c)) != _normal(antes.get(c)) for c in CAMPOS_ESTADO if c != "custom_verificacion_estado"
+	)
 	if cambio_estado and not es_staff():
 		frappe.throw(_("El estado de verificación solo lo cambia Operaciones."), frappe.PermissionError)
-	estado = _normal(doc.get("custom_verificacion_estado")) or ESTADO_INICIAL
-	if estado != ESTADO_INICIAL and any(_normal(doc.get(c)) != _normal(antes.get(c)) for c in CAMPOS_REVISADOS):
+	estado = _estado(doc)
+	if not nuevo and estado != ESTADO_INICIAL and any(_normal(doc.get(c)) != _normal(antes.get(c)) for c in CAMPOS_REVISADOS):
 		doc.custom_verificacion_estado = ESTADO_INICIAL
 		doc.custom_verificado_por = None
 		doc.custom_verificado_en = None
@@ -208,7 +232,7 @@ def validar_supplier(doc, method=None):
 			indicator="orange",
 		)
 		return
-	if estado == "Verificado" and _normal(antes.get("custom_verificacion_estado")) != "Verificado":
+	if estado == "Verificado" and _estado(antes) != "Verificado":
 		faltan = faltantes(doc)
 		if faltan:
 			frappe.throw(_("No se puede verificar; falta: {0}.").format(", ".join(faltan)), DatosInvalidos)
@@ -228,21 +252,93 @@ def supplier_renombrado(doc, method=None, old=None, new=None, merge=False):
 # --- File hooks (the verification documents) -----------------------------------------------------------------------------
 
 
+CAMPOS_IDENTIDAD = ("attached_to_doctype", "attached_to_name", "attached_to_field", "file_url", "content_hash")
+
+
+def _hash_contenido(doc):
+	"""The content hash of a File being created from bytes: Frappe computes it after the permission check (in
+	before_insert), so the hook computes it here to recognise a second upload of a verification document's bytes. Best
+	effort (None when there is nothing to hash); the checks on the stored row at write / delete time are exact."""
+	if doc.get("content_hash"):
+		return doc.content_hash
+	contenido = doc.get("content")
+	if not contenido:
+		return None
+	try:
+		if doc.get("decode") and isinstance(contenido, str):
+			contenido = decode_file_content(contenido)
+		return get_content_hash(contenido)
+	except Exception:
+		return None
+
+
+def _filas(doc):
+	"""The File as sent and, for an existing row, as stored: a request may send another field, document or URL than
+	the stored ones (moving the file out of its field in the same call, re-review 2), so both sides are judged."""
+	filas = [doc]
+	if doc.get("name") and not doc.get("__islocal"):
+		almacenado = frappe.db.get_value("File", doc.name, list(CAMPOS_IDENTIDAD), as_dict=True)
+		if almacenado:
+			filas.append(almacenado)
+	return filas
+
+
+def suppliers_con_documento(urls=(), hashes=()):
+	"""The Suppliers with a verification document (a File row on one of the two fields) sharing any of these URLs or
+	content hashes."""
+	o_filtros = []
+	if urls := [u for u in set(urls) if u]:
+		o_filtros.append(["file_url", "in", urls])
+	if hashes := [h for h in set(hashes) if h]:
+		o_filtros.append(["content_hash", "in", hashes])
+	if not o_filtros:
+		return set()
+	return set(
+		frappe.get_all(
+			"File",
+			filters={"attached_to_doctype": "Supplier", "attached_to_field": ["in", list(CAMPOS_DOCUMENTO)]},
+			or_filters=o_filtros,
+			pluck="attached_to_name",
+		)
+	)
+
+
+def toca_verificacion(doc):
+	"""True when the File is a verification document as sent or as stored, or shares its URL or its bytes (content
+	hash) with one: Frappe gives a second upload of the same bytes the same URL and disk file and, when any row with
+	that content changes is_private, moves the file and rewrites file_url / is_private on all of them directly in the
+	database (re-review 2), so a copy is as sensitive as the document itself."""
+	filas = _filas(doc)
+	if any(es_archivo_verificacion(f) for f in filas):
+		return True
+	hashes = {f.get("content_hash") for f in filas}
+	if not doc.get("name") or doc.get("__islocal"):
+		hashes.add(_hash_contenido(doc))
+	return bool(suppliers_con_documento(urls={f.get("file_url") for f in filas}, hashes=hashes))
+
+
 def permiso_archivo(doc, ptype=None, user=None, **kwargs):
-	"""has_permission hook for File (hooks.py). A verification document keeps Frappe's read rules (the uploading
-	carrier reads it as its owner, the staff through the Desk) but only Operaciones / System Manager may create,
-	change, share or delete it: the owner carrier cannot make it public, repoint its URL or delete it once uploaded
-	(F3). Controller hooks can only deny: True means no objection."""
-	if ptype in PTYPES_LECTURA or not es_archivo_verificacion(doc):
+	"""has_permission hook for File (hooks.py). A verification document — and any File sharing its URL or its bytes —
+	keeps Frappe's read rules (the uploading carrier reads it as its owner, the staff through the Desk) but only
+	Operaciones / System Manager may create, change, share or delete it, judged on the row as stored and as sent: the
+	owner carrier cannot make it public, repoint its URL, move it out of its field or delete it once uploaded, nor
+	through a second copy of the same bytes (F3, re-review 2). Controller hooks can only deny: True means no objection."""
+	if ptype in PTYPES_LECTURA:
+		return True
+	if not toca_verificacion(doc):
 		return True
 	return es_staff(user)
 
 
 def archivo_verificacion_cambiado(doc, method=None):
-	"""File on_update / on_trash (hooks.py): any change to a verification document's row, whoever made it (made
-	public, URL repointed, moved to another document or field, deleted), sends that Supplier's verification back to
-	Sin verificar (F3). The portal's own replacement sets frappe.flags.verificacion_interna (its upload already reset
-	the state)."""
+	"""File on_update / on_trash (hooks.py). A verification document's own row changed (made public, URL repointed,
+	moved to another document or field) or deleted, whoever did it → its Supplier back to Sin verificar (F3). A File
+	sharing the bytes or the URL of verification documents changed its is_private → Frappe moved the shared disk file
+	and rewrote file_url / is_private on every row with that content directly in the database
+	(update_existing_file_docs), so those rows changed without their own hooks: every Supplier whose documents share
+	the content goes back to Sin verificar (re-review 2). Deleting such a copy leaves the disk file (Frappe keeps it
+	while a row shares the content) and resets nothing. The portal's own replacement sets
+	frappe.flags.verificacion_interna (its upload already reset the state)."""
 	if _interno():
 		return
 	objetivo = set()
@@ -257,6 +353,10 @@ def archivo_verificacion_cambiado(doc, method=None):
 		if es_archivo_verificacion(antes):
 			objetivo.add(antes.attached_to_name)
 		cambiado = any(_normal(doc.get(c)) != _normal(antes.get(c)) for c in CAMPOS_ARCHIVO)
+		if _normal(doc.get("is_private")) != _normal(antes.get("is_private")):
+			objetivo |= suppliers_con_documento(
+				urls={antes.get("file_url"), doc.get("file_url")}, hashes={antes.get("content_hash"), doc.get("content_hash")}
+			)
 	if not cambiado:
 		return
 	for supplier in objetivo:
@@ -350,10 +450,10 @@ def exigir_revisor():
 		frappe.throw(_("Solo Operaciones verifica transportistas."), frappe.PermissionError)
 
 
-def _solicitud(supplier, accion, modificado):
-	"""The Supplier row for a reviewer action: it must exist, be En revisión (F1) and, when the Desk sends the
-	`modified` it displayed, be the very version the reviewer opened (a re-sent or changed request is refused until
-	the form is reloaded, F1)."""
+def _solicitud(supplier, accion, modificado, estado_requerido=EN_REVISION):
+	"""The Supplier row for a reviewer action: it must exist, be in the required state (En revisión for verificar /
+	rechazar, Verificado for revocar; F1) and, when the Desk sends the `modified` it displayed, be the very version
+	the reviewer opened (a re-sent or changed request is refused until the form is reloaded, F1)."""
 	sup = frappe.db.get_value(
 		"Supplier",
 		supplier,
@@ -363,8 +463,9 @@ def _solicitud(supplier, accion, modificado):
 	if not sup:
 		frappe.throw(_("Transportista no encontrado."), frappe.DoesNotExistError)
 	estado = sup.custom_verificacion_estado or ESTADO_INICIAL
-	if estado != EN_REVISION:
-		frappe.throw(_("Solo se puede {0} una solicitud En revisión (estado actual: {1}).").format(accion, estado), DatosInvalidos)
+	if estado != estado_requerido:
+		objeto = _("una solicitud En revisión") if estado_requerido == EN_REVISION else _("un transportista Verificado")
+		frappe.throw(_("Solo se puede {0} {1} (estado actual: {2}).").format(accion, objeto, estado), DatosInvalidos)
 	if modificado and not mismo_instante(modificado, sup.modified):
 		frappe.throw(
 			_("La solicitud cambió después de abrirla (última modificación {0}); recarga el formulario antes de {1}.").format(
@@ -414,6 +515,41 @@ def rechazar(supplier, motivo, modificado=None):
 			"custom_verificado_en": None,
 		},
 	)
+	return resumen(supplier)
+
+
+def revocar(supplier, motivo, modificado=None):
+	"""Operaciones / System Manager withdraw a verification (owner approved, instructions-26122602): a Supplier
+	Verificado, on the version the reviewer opened (F1 rule) → Rechazado with a required reason the carrier reads in
+	the portal and answers by fixing and re-sending through the normal path (Sin verificar would hide that a decision
+	was taken). Who / when: an Info comment by the reviewer on the Supplier's timeline (no new fields, nothing to
+	migrate); custom_verificado_por / _en are cleared because nothing is verified any more."""
+	exigir_revisor()
+	motivo = " ".join(cstr(motivo).split())[:MAX_MOTIVO]
+	if not motivo:
+		frappe.throw(_("Indica el motivo de la revocación."), DatosInvalidos)
+	_solicitud(supplier, _("revocar"), modificado, estado_requerido="Verificado")
+	frappe.db.set_value(
+		"Supplier",
+		supplier,
+		{
+			"custom_verificacion_estado": "Rechazado",
+			"custom_verificacion_motivo": motivo,
+			"custom_verificado_por": None,
+			"custom_verificado_en": None,
+		},
+	)
+	frappe.get_doc(
+		{
+			"doctype": "Comment",
+			"comment_type": "Info",
+			"reference_doctype": "Supplier",
+			"reference_name": supplier,
+			"comment_email": frappe.session.user,
+			"comment_by": get_fullname(frappe.session.user),
+			"content": _("Verificación revocada: {0}").format(escape_html(motivo)),
+		}
+	).insert(ignore_permissions=True)
 	return resumen(supplier)
 
 

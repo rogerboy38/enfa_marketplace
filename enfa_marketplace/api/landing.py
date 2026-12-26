@@ -1230,3 +1230,14 @@ def rechazar_verificacion(supplier, motivo=None, modificado=None):
 	resultado = verificacion.rechazar(supplier, motivo, modificado)
 	limpiar_cache(supplier)
 	return {"ok": True, **resultado}
+
+
+@frappe.whitelist(methods=["POST"])
+def revocar_verificacion(supplier, motivo=None, modificado=None):
+	"""Operaciones / System Manager only (owner approved, instructions-26122602): a Supplier Verificado, on the version
+	the reviewer opened → Rechazado with a required reason the carrier reads in its portal; who / when recorded as a
+	comment on the Supplier's timeline."""
+	supplier = cstr(supplier)
+	resultado = verificacion.revocar(supplier, motivo, modificado)
+	limpiar_cache(supplier)
+	return {"ok": True, **resultado}
