@@ -571,8 +571,12 @@ class TestInicio(BaseLanding):
 	def test_f5_menu_perfil_y_secciones_ocultas(self):
 		"""F5: the two contact rows point at the form's profile anchors (patch for existing sites, P1 constants for
 		fresh ones; landing.js preselects the profile); anchors to sections absent from the page are dropped."""
+		# the pre-P5 rows, whatever the site holds (an old seed, a fresh install or a migrated site): the test sets them itself
+		for m in self.single().menu:
+			if m.etiqueta in plataforma_inicio.MENU_CONTACTO:
+				frappe.db.set_value("Menu Landing", m.name, "destino", "#contacto", update_modified=False)
 		destinos = {m.etiqueta: m.destino for m in self.single().menu}
-		self.assertEqual((destinos["Necesito transportistas"], destinos["Soy transportista"]), ("#contacto", "#contacto"))  # the P1 seed on this site
+		self.assertEqual((destinos["Necesito transportistas"], destinos["Soy transportista"]), ("#contacto", "#contacto"))
 		with patch.object(frappe.db, "commit"):
 			self.assertEqual(plataforma_inicio.actualizar_menu_contacto(), 2)
 			self.assertEqual(plataforma_inicio.actualizar_menu_contacto(), 0)
@@ -589,7 +593,7 @@ class TestInicio(BaseLanding):
 		js = open(frappe.get_app_path("enfa_marketplace", "public", "js", "landing.bundle.js"), encoding="utf-8").read()
 		for marca in ('"#contacto-cliente": "Necesito transporte"', '"#contacto-transportista": "Soy transportista"', '"hashchange"', 'a[href^="#contacto-"]'):
 			self.assertIn(marca, js, marca)
-		self.assertIn(".lp-ancla {", self.css())
+		self.assertRegex(self.css(), r"\.lp-ancla \{[^}]*position: absolute")  # the anchors take no layout space (no grid gap above the form title)
 		# the carrier landing carries the same anchors (shared form include)
 		self.publicar()
 		self.assertIn('id="contacto-transportista"', self.html(f"/transportista/{SLUG}/landing"))

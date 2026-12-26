@@ -49,8 +49,10 @@ body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-sectio
 .lp-container { width: 100%; max-width: var(--lp-max); margin: 0 auto; padding-left: var(--lp-gutter); padding-right: var(--lp-gutter); }
 .lp-ico { width: 1.25em; height: 1.25em; flex: none; vertical-align: -0.25em; }
 .lp-visualmente-oculto { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-/* P5 F5: anchor targets inside the lead form (profile preselect); they land below the sticky header like the sections */
-.lp-ancla { display: block; height: 0; scroll-margin-top: var(--lp-sticky); }
+/* P5 F5: anchor targets inside the lead form (profile preselect); they land below the sticky header like the sections.
+   Absolutely positioned (the form is position: relative), so they are no grid items and add no gap above the form title
+   (re-review, instructions-26122609) */
+.lp-ancla { position: absolute; top: 0; left: 0; width: 0; height: 0; scroll-margin-top: var(--lp-sticky); }
 
 /* buttons */
 .lp-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 18px; border-radius: 999px; font-weight: 700; text-decoration: none; border: 1px solid var(--lp-line); background: var(--lp-surface); color: var(--ink); transition: transform .12s ease, box-shadow .12s ease; }
