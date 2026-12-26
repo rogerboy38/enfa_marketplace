@@ -8,6 +8,9 @@
     The honeypot sitio_web sits off-screen, out of the tab order and hidden from assistive technology. -#}
 {% set q = frappe.form_dict %}
 <form class="lp-form" id="lp-form" method="post" action="/api/method/enfa_marketplace.api.landing.registrar_contacto">
+	{#- P5 F5: targets of the menu rows "Necesito transportistas" / "Soy transportista"; landing.js preselects the profile for them -#}
+	<span class="lp-ancla" id="contacto-cliente" aria-hidden="true"></span>
+	<span class="lp-ancla" id="contacto-transportista" aria-hidden="true"></span>
 	<h3 class="lp-form__titulo">{{ _("Déjanos tus datos y te contactamos") }}</h3>
 	<fieldset class="lp-form__grupo lp-form__perfil">
 		<legend class="lp-form__legend">{{ _("Selecciona tu perfil") }}</legend>

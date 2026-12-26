@@ -49,6 +49,10 @@ body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-sectio
 .lp-container { width: 100%; max-width: var(--lp-max); margin: 0 auto; padding-left: var(--lp-gutter); padding-right: var(--lp-gutter); }
 .lp-ico { width: 1.25em; height: 1.25em; flex: none; vertical-align: -0.25em; }
 .lp-visualmente-oculto { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* P5 F5: anchor targets inside the lead form (profile preselect); they land below the sticky header like the sections.
+   Absolutely positioned (the form is position: relative), so they are no grid items and add no gap above the form title
+   (re-review, instructions-26122609) */
+.lp-ancla { position: absolute; top: 0; left: 0; width: 0; height: 0; scroll-margin-top: var(--lp-sticky); }
 
 /* buttons */
 .lp-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 18px; border-radius: 999px; font-weight: 700; text-decoration: none; border: 1px solid var(--lp-line); background: var(--lp-surface); color: var(--ink); transition: transform .12s ease, box-shadow .12s ease; }
@@ -87,12 +91,24 @@ body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-sectio
 /* without a hero image the colored band is only as tall as its text and buttons (P2-fix polish) */
 .lp-hero:not(.lp-hero--imagen) { min-height: 0; }
 .lp-hero__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.lp-hero__overlay { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, .55), rgba(0, 0, 0, .35)); display: none; }
+/* review F3 (instructions-26122608): .lp img { height: auto } outranked .lp-hero__img, so the image covered only its
+   intrinsic height at 360 px; the scrim is darker everywhere so white text keeps >= 4.5:1 even over a white photo
+   (black at 60 % over white leaves #666: 5.7:1); the title inherits the hero color instead of Frappe's heading color */
+.lp .lp-hero__img { height: 100%; }
+.lp .lp-hero__titulo { color: inherit; }
+.lp-hero__overlay { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, .72), rgba(0, 0, 0, .6)); display: none; }
 .lp-hero--imagen .lp-hero__overlay { display: block; }
 .lp-hero__contenido { position: relative; padding-top: 56px; padding-bottom: 56px; }
 .lp-hero__titulo { font-size: clamp(1.9rem, 6vw, 3.2rem); line-height: 1.1; margin: 0 0 12px; font-weight: 800; letter-spacing: -.01em; }
 .lp-hero__subtitulo { font-size: clamp(1.05rem, 2.6vw, 1.3rem); margin: 0 0 24px; max-width: 42rem; opacity: .95; }
 .lp-hero__cta { display: flex; flex-wrap: wrap; gap: 12px; }
+
+/* hero CTA on the colored band (P5 fold-in, instructions-26122607): without an image the band is the primary color and
+   the primary button was the same color (orange on orange on the legacy palette, teal on teal on ENFA's): on a
+   no-image hero the primary and secondary buttons take the page background with the ink text (a pair validated at
+   >= 4.5:1 by landing.colores) and a border, so they read as buttons; with an image the overlay already separates them */
+.lp-hero:not(.lp-hero--imagen) .lp-btn--primary, .lp-hero:not(.lp-hero--imagen) .lp-btn--secondary { background: var(--bg); border-color: var(--bg); color: var(--ink); box-shadow: 0 2px 10px rgba(0, 0, 0, .18); }
+.lp-hero:not(.lp-hero--imagen) .lp-btn--primary:hover, .lp-hero:not(.lp-hero--imagen) .lp-btn--secondary:hover { background: var(--lp-surface); }
 
 /* sections */
 .lp-section { padding: 48px 0; border-top: 1px solid var(--lp-line); }
@@ -237,4 +253,57 @@ body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-sectio
 	.lp-form__titulo, .lp-form__perfil, .lp-form__whatsapp, .lp-form__cargas, .lp-form__consentimiento, .lp-form__acciones, .lp-form__resultado { grid-column: 1 / -1; }
 	.lp-form__perfil { display: flex; gap: 24px; flex-wrap: wrap; }
 	.lp-form__perfil .lp-form__legend { flex-basis: 100%; }
+}
+
+/* Landing P5 — platform home /inicio (spec 5.2, 5.4, 5.5): services (two blocks), trust, figures, featured carriers,
+   media mentions and the platform footer. Same palette variables and breakpoints as the carrier landing. */
+.lp-header__brand--plataforma .lp-header__nombre { max-width: none; }
+.lp-servicios__bloques { display: grid; gap: 24px; }
+.lp-servicios__lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.lp-servicio { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; padding: 16px; border: 1px solid var(--lp-line); border-radius: var(--lp-radius); background: var(--lp-surface); }
+.lp-servicio__icono { grid-row: 1 / span 2; color: var(--c1); display: flex; align-items: flex-start; padding-top: 2px; }
+.lp-servicio__titulo { margin: 0; font-size: 1.05rem; }
+.lp-servicio__titulo a { text-decoration: none; }
+.lp-servicio__titulo a:hover { text-decoration: underline; }
+.lp-servicio__texto { margin: 0; color: var(--lp-muted); font-size: .95rem; }
+.lp-confianza__grid { display: grid; gap: 16px; }
+.lp-confianza__texto { margin: 0; max-width: 48rem; white-space: pre-line; }
+.lp-confianza__lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.lp-confianza__item { display: flex; gap: 10px; align-items: flex-start; }
+.lp-confianza__item .lp-ico { color: var(--c1); margin-top: 2px; }
+.lp-cifras__lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: 1fr; }
+.lp-cifra { padding: 20px; border: 1px solid var(--lp-line); border-radius: var(--lp-radius); background: var(--lp-surface); text-align: center; }
+.lp-cifra__valor { display: block; font-size: clamp(2rem, 6vw, 2.8rem); font-weight: 800; color: var(--c1); line-height: 1.1; }
+.lp-cifra__etiqueta { display: block; margin-top: 6px; color: var(--lp-muted); font-weight: 600; }
+.lp-destacados__lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: 1fr; }
+.lp-destacado { border: 1px solid var(--lp-line); border-radius: var(--lp-radius); padding: 16px; background: var(--lp-surface); display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
+.lp-destacado__logo { width: 48px; height: 48px; border-radius: 10px; object-fit: contain; background: #fff; border: 1px solid var(--lp-line); grid-row: 1 / span 3; }
+.lp-destacado__inicial { width: 48px; height: 48px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; background: var(--c1); color: var(--on-c1); font-weight: 800; font-size: 20px; grid-row: 1 / span 3; }
+.lp-destacado__nombre { margin: 0; font-size: 1.05rem; }
+.lp-destacado__nombre a { text-decoration: none; }
+.lp-destacado__nombre a:hover { text-decoration: underline; }
+.lp-destacado__datos { margin: 0; color: var(--lp-muted); font-size: .95rem; }
+.lp-destacado__estados { margin: 0; color: var(--lp-muted); font-size: .9rem; }
+.lp-medios__lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.lp-medio { padding: 12px 16px; border: 1px solid var(--lp-line); border-radius: var(--lp-radius); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.lp-medio__medio { font-weight: 700; }
+.lp-medio__fecha { color: var(--lp-muted); font-size: .9rem; }
+.lp-caso { margin: 24px 0 0; padding: 18px; border: 1px solid var(--lp-line); border-radius: var(--lp-radius); background: var(--lp-soft); max-width: 48rem; }
+.lp-caso__titulo { margin: 0 0 8px; font-size: 1.1rem; }
+.lp-caso__texto { margin: 0 0 8px; white-space: pre-line; }
+.lp-caso__autor { margin: 0; font-weight: 700; color: var(--lp-muted); }
+.lp-footer__plataforma { display: grid; gap: 16px; }
+.lp-footer__legal { margin: 0; color: var(--lp-muted); font-size: .9rem; white-space: pre-line; }
+.lp-footer__redes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.lp-footer__redes a { font-weight: 600; text-decoration: none; }
+.lp-footer__redes a:hover { text-decoration: underline; }
+@media (min-width: 768px) {
+	.lp-servicios__bloques { grid-template-columns: 1fr 1fr; }
+	.lp-cifras__lista { grid-template-columns: repeat(3, 1fr); }
+	.lp-destacados__lista { grid-template-columns: repeat(2, 1fr); }
+	.lp-confianza__grid { grid-template-columns: 2fr 1fr; align-items: start; }
+	.lp-footer__plataforma { grid-template-columns: 1fr 1fr; }
+}
+@media (min-width: 1200px) {
+	.lp-destacados__lista { grid-template-columns: repeat(3, 1fr); }
 }

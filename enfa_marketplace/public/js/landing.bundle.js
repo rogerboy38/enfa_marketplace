@@ -171,3 +171,40 @@
 			});
 	});
 })();
+
+/* Landing P5 F5 (instructions-26122608): the menu rows "Necesito transportistas" (#contacto-cliente) and "Soy
+   transportista" (#contacto-transportista) preselect the lead form's profile — on load (a link from another page),
+   on hash changes and on clicks on those anchors (a repeated click fires no hashchange). Without JS the anchors still
+   land on the form. The radios' change event lets the P3 form script adjust the cargas question and the button. */
+(function () {
+	"use strict";
+
+	var form = document.getElementById("lp-form");
+	if (!form) {
+		return;
+	}
+	var perfiles = { "#contacto-cliente": "Necesito transporte", "#contacto-transportista": "Soy transportista" };
+
+	var marcar = function (hash) {
+		var valor = perfiles[hash];
+		if (!valor) {
+			return;
+		}
+		var radio = form.querySelector('input[name="perfil"][value="' + valor + '"]');
+		if (radio && !radio.checked) {
+			radio.checked = true;
+			radio.dispatchEvent(new Event("change", { bubbles: true }));
+		}
+	};
+
+	marcar(window.location.hash);
+	window.addEventListener("hashchange", function () {
+		marcar(window.location.hash);
+	});
+	document.addEventListener("click", function (ev) {
+		var enlace = ev.target.closest('a[href^="#contacto-"]');
+		if (enlace) {
+			marcar(enlace.getAttribute("href"));
+		}
+	});
+})();
