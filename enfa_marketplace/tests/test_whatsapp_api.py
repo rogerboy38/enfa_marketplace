@@ -887,6 +887,65 @@ class TestCrmWhatsApp(BaseWhatsApp):
 		self.assertEqual((again["customer"], again["created"], again["opportunity"]), (cliente.name, False, r["opportunity"]))
 		self.assertEqual(frappe.db.count("Customer", {"lead_name": lead}), 1)
 
+	def test_conversion_sin_derechos_de_contact_para_el_bot(self):
+		"""instructions-26122519: the role All lost Contact write (v1_4.contacto_permiso_rol_all) and the bot role holds
+		no DocType rights, yet a Lead-only caller still becomes a Customer: the conversion writes the primary Contact,
+		and a staff-made Address, itself with ignore_permissions on the Lead's own records (ERPNext's Customer.on_update
+		"ensure" is a permission-checked save). Nothing is opened: the bot, the role All and a portal user keep no
+		Contact create / write, and a user without the bot role cannot run the conversion."""
+		lead = self.lead()
+		contacto = frappe.db.get_value("Dynamic Link", {"parenttype": "Contact", "link_doctype": "Lead", "link_name": lead}, "parent")
+		self.assertTrue(contacto)
+		# an Address staff added to the Lead (owner Administrator, not the bot): the same "ensure" save on Address
+		direccion = frappe.get_doc(
+			{"doctype": "Address", "address_title": "Guadalupe ZZ", "address_type": "Billing", "address_line1": "Calle 1 ZZ",
+			 "city": "Querétaro", "country": "Mexico", "links": [{"link_doctype": "Lead", "link_name": lead}]}
+		).insert(ignore_permissions=True)
+		self.assertNotEqual(frappe.db.get_value("Address", direccion.name, "owner"), BOT)
+		self.assertFalse(frappe.has_permission("Contact", "write", user=BOT))
+		self.assertFalse(frappe.has_permission("Address", "write", doc=direccion.name, user=BOT))
+		status, r = self.llamar("oportunidad_a_customer", self.TEL)
+		self.assertEqual(status, 200, r)
+		cliente = frappe.get_doc("Customer", r["customer"])
+		self.assertEqual((cliente.customer_primary_contact, cliente.customer_primary_address), (contacto, direccion.name))
+		self.assertTrue(cliente.mobile_no)
+		self.assertEqual(cliente.mobile_no, frappe.db.get_value("Contact", contacto, "mobile_no"))
+		self.assertEqual(frappe.db.get_value("Contact", contacto, "is_primary_contact"), 1)
+		self.assertEqual(frappe.db.get_value("Address", direccion.name, "is_primary_address"), 1)
+		self.assertIn("Calle 1 ZZ", cliente.primary_address or "")
+		for dt, dn in (("Contact", contacto), ("Address", direccion.name)):
+			self.assertTrue(frappe.db.exists("Dynamic Link", {"parenttype": dt, "parent": dn, "link_doctype": "Customer", "link_name": cliente.name}), dt)
+		self.assertEqual(frappe.db.get_value("Lead", lead, "status"), "Converted")
+		# nothing opened: the bot still cannot create or edit a Contact outside the conversion
+		self.assertFalse(frappe.has_permission("Contact", "write", user=BOT))
+		self.assertFalse(frappe.has_permission("Contact", "create", user=BOT))
+		frappe.set_user(BOT)
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				frappe.get_doc({"doctype": "Contact", "first_name": "ZZ Bot directo", "links": [{"link_doctype": "Customer", "link_name": cliente.name}]}).insert()
+			with self.assertRaises(frappe.PermissionError):
+				frappe.get_doc("Contact", contacto).save()
+		finally:
+			frappe.set_user("Administrator")
+			frappe.local.message_log = []
+		# the PR #7 restriction stays: the role All has neither create nor write on Contact, a portal user neither
+		fila = frappe.db.get_value("Custom DocPerm", {"parent": "Contact", "role": "All", "permlevel": 0}, ["write", "create"], as_dict=True)
+		self.assertIsNotNone(fila, "v1_4.contacto_permiso_rol_all has not run on this site")
+		self.assertEqual((fila.write, fila.create), (0, 0))
+		portal = "zz-portal-conversion@example.com"
+		if not frappe.db.exists("User", portal):
+			frappe.get_doc({"doctype": "User", "email": portal, "first_name": "ZZ Portal", "send_welcome_email": 0,
+			                "user_type": "Website User", "roles": [{"role": "Customer"}]}).insert(ignore_permissions=True)
+		self.assertFalse(frappe.has_permission("Contact", "create", user=portal))
+		self.assertFalse(frappe.has_permission("Contact", "write", doc=contacto, user=portal))
+		# a user without the bot role cannot run the conversion
+		otro = "zz-sin-rol-conversion@example.com"
+		if not frappe.db.exists("User", otro):
+			frappe.get_doc({"doctype": "User", "email": otro, "first_name": "ZZ Sin Rol", "send_welcome_email": 0,
+			                "user_type": "System User"}).insert(ignore_permissions=True)
+		status, r = self.llamar("oportunidad_a_customer", self.TEL, usuario=otro)
+		self.assertEqual((status, r.get("error")), (403, "no_autorizado"), r)
+
 	def test_oportunidad_ajena_y_errores(self):
 		self.assertEqual(self.llamar("oportunidad_a_customer", self.TEL)[1], {"error": "lead_no_encontrado"})
 		self.assertEqual(self.llamar("oportunidad_a_customer", None)[1], {"error": "falta_campo", "campo": "phone"})
