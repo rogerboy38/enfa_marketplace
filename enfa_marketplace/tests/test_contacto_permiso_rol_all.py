@@ -9,7 +9,9 @@ Contact Phone. After it a non-staff user neither creates a Contact nor edits its
 lookup keeps working for staff-created and bot-created (ignore_permissions) Contacts, Frappe's and ERPNext's own
 Contact writers keep working, existing Contacts do not change and a second run is a no-op. Runs on a site with
 allow_tests (enfa-fresh); every test rolls back to the BaseV5 savepoint and clears the Contact meta cache. The audit
-call is mocked because Error Log rows survive the rollback."""
+call is mocked because Error Log rows survive the rollback. Self-contained since instructions-26122521: setUp removes
+the Contact Custom DocPerm rows inside the test transaction, so every test starts from the stock rules the patch was
+written for and verifies it on any site, migrated or not."""
 
 import contextlib
 import inspect
@@ -46,6 +48,17 @@ class TestContactoPermisoRolAll(BaseV5):
 					{"doctype": "User", "email": email, "first_name": "ZZ Contacto", "send_welcome_email": 0,
 					 "roles": [{"role": r} for r in roles]}
 				).insert(ignore_permissions=True)
+		# instructions-26122521: every test starts from the stock state the patch was written for, whatever the site has.
+		# On a site where the patch already ran (TEST, enfa-fresh after a migrate, a fresh install through install.py) the
+		# Contact Custom DocPerm rows are deleted inside the test transaction (by primary key), so the permission system
+		# reads the standard DocPerm rows again (role All with create / write / read if_owner); the BaseV5 rollback
+		# restores the rows and tearDown clears the Contact meta cache. What each test asserts about the patch is unchanged.
+		self.custom_sitio = self.reglas("Custom DocPerm")
+		if self.custom_sitio:
+			for nombre in frappe.get_all("Custom DocPerm", filters={"parent": "Contact"}, pluck="name"):
+				frappe.db.delete("Custom DocPerm", {"name": nombre})
+			frappe.clear_cache(doctype="Contact")
+		frappe.local.role_permissions = {}  # per-user rule cache of this process, filled by earlier tests
 		self.custom_antes = self.reglas("Custom DocPerm")
 		self.estandar = self.reglas("DocPerm")
 

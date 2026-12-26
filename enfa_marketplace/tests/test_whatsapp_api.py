@@ -896,6 +896,13 @@ class TestCrmWhatsApp(BaseWhatsApp):
 		lead = self.lead()
 		contacto = frappe.db.get_value("Dynamic Link", {"parenttype": "Contact", "link_doctype": "Lead", "link_name": lead}, "parent")
 		self.assertTrue(contacto)
+		# staff completes the Lead's Contact: an e-mail (Customer.email_id is fetched from the primary Contact like
+		# mobile_no, instructions-26122521) and a different first name (documented below)
+		c = frappe.get_doc("Contact", contacto)
+		c.add_email("guadalupe-zz@example.com", is_primary=1)
+		c.first_name = "Lupita ZZ"
+		c.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Contact", contacto, "email_id"), "guadalupe-zz@example.com")
 		# an Address staff added to the Lead (owner Administrator, not the bot): the same "ensure" save on Address
 		direccion = frappe.get_doc(
 			{"doctype": "Address", "address_title": "Guadalupe ZZ", "address_type": "Billing", "address_line1": "Calle 1 ZZ",
@@ -910,6 +917,12 @@ class TestCrmWhatsApp(BaseWhatsApp):
 		self.assertEqual((cliente.customer_primary_contact, cliente.customer_primary_address), (contacto, direccion.name))
 		self.assertTrue(cliente.mobile_no)
 		self.assertEqual(cliente.mobile_no, frappe.db.get_value("Contact", contacto, "mobile_no"))
+		self.assertEqual(cliente.email_id, "guadalupe-zz@example.com")  # fetched from the primary Contact as well
+		self.assertEqual(cliente.email_id, frappe.db.get_value("Contact", contacto, "email_id"))
+		# current behaviour, documented (Comet's note): the Customer is named after the Lead (ERPNext maps lead_name),
+		# the Contact's own first / last name is not copied when it differs; quoting does not depend on it
+		self.assertEqual(cliente.customer_name, "Guadalupe ZZ")
+		self.assertEqual(frappe.db.get_value("Contact", contacto, "first_name"), "Lupita ZZ")
 		self.assertEqual(frappe.db.get_value("Contact", contacto, "is_primary_contact"), 1)
 		self.assertEqual(frappe.db.get_value("Address", direccion.name, "is_primary_address"), 1)
 		self.assertIn("Calle 1 ZZ", cliente.primary_address or "")
