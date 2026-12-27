@@ -396,17 +396,27 @@ def cotizar_publico(origen, destino, tipo_de_unidad, transportista=None, fecha=N
 	}
 
 
+# first-touch attribution on an existing Lead (owner decision 1 = (b), instructions-26122618): written only while empty
+PRIMER_TOQUE = ("custom_origen_widget", "custom_transportista_slug", "custom_perfil_landing")
+
+
 def registrar_lead(folio, slug, nombre, telefono, email, origen=None, extras=None, solo_si_vacio=(), fusionar_json=()):
 	"""Lead for a public contact: the quote forms and widget (with a folio) and the landing form (Landing P3, no
 	folio). A returning visitor (same WhatsApp, else same email) keeps one Lead, which takes the newest folio when one
 	is given: ERPNext refuses a second Lead with the same email. `origen` defaults to the quote forms' rule (Widget on
 	a carrier page, else Portal); only the landing passes "Landing". `extras` are more Lead fields (P3: profile, UTM,
-	consent); on an existing Lead only the values given (not None) are written, the fields named in `solo_si_vacio`
-	only while the Lead has them empty (first-touch attribution: the landing's four UTM fields), the JSON-object
-	fields named in `fusionar_json` merged key by key into the stored value, stored keys winning (the landing's
-	custom_utm_original: first touch per key), and custom_folio_cotizacion is never blanked. A known email arriving
-	with another WhatsApp keeps its stored numbers and gets the new one as a timestamped Comment
-	(anotar_whatsapp_nuevo; owner decision, instructions-26122503)."""
+	consent); on an existing Lead only the values given (not None) are written.
+
+	Attribution is first-touch (owner decision 1 = (b), instructions-26122618): custom_origen_widget,
+	custom_transportista_slug and custom_perfil_landing (PRIMER_TOQUE) and the fields named in `solo_si_vacio` (the
+	landing's four UTM fields) are written only while the Lead has them empty, so a later submission with another
+	origin, carrier or profile keeps the first values and a submission from the platform home (no slug) never erases
+	the carrier slug; the JSON-object fields named in `fusionar_json` merge key by key into the stored value, stored
+	keys winning (custom_utm_original: first touch per key). Everything else given updates to the latest: the consent
+	evidence and the current need from the landing (extras), the newest folio, and email_id when a new address comes
+	and no other Lead holds it (ERPNext keeps it unique); custom_folio_cotizacion is never blanked. A known email
+	arriving with another WhatsApp keeps its stored numbers and gets the new one as a timestamped Comment, and a Lead
+	without any number takes the one received (anotar_whatsapp_nuevo; owner decision, instructions-26122503)."""
 	origen = origen or ("Widget" if slug else "Portal")
 	extras = {campo: valor for campo, valor in (extras or {}).items() if valor is not None}
 	existente = None
@@ -421,10 +431,15 @@ def registrar_lead(folio, slug, nombre, telefono, email, origen=None, extras=Non
 		if folio:
 			valores["custom_folio_cotizacion"] = folio
 		valores.update(extras)
-		campos = [campo for campo in (*solo_si_vacio, *fusionar_json) if campo in valores]
+		primer_toque = tuple(dict.fromkeys((*PRIMER_TOQUE, *solo_si_vacio)))
+		campos = [campo for campo in (*primer_toque, *fusionar_json) if campo in valores]
+		actuales = frappe.db.get_value("Lead", existente, [*campos, "email_id"], as_dict=True) or {}
+		if email and email != (actuales.get("email_id") or "") and not frappe.db.exists(
+			"Lead", {"email_id": email, "name": ["!=", existente]}
+		):
+			valores["email_id"] = email  # a newly provided address, unless another Lead already holds it
 		if campos:
-			actuales = frappe.db.get_value("Lead", existente, campos, as_dict=True) or {}
-			for campo in solo_si_vacio:
+			for campo in primer_toque:
 				if actuales.get(campo):
 					valores.pop(campo, None)
 			for campo in fusionar_json:

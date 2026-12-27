@@ -361,16 +361,30 @@ Branch `feat/v5-marketplace`, PRs #3 … #14 (tech_spec_v6 section 16). Two mech
 
 | Fieldname | Type | Options / default | Origin | Mechanism | Written by |
 |---|---|---|---|---|---|
-| `custom_origen_widget` | Select | `Widget` / `WhatsApp` / `Portal` / **`Landing`** (default `Widget`) | option added by P1 (`60385d0`) | fixture (the option list of the existing field; a migrate updates it) | `registrar_contacto` writes `Landing` on a new Lead and overwrites it on an existing one (repeat rules below) |
-| `custom_perfil_landing` | Select | `` / `Necesito transporte` / `Soy transportista` | P1 | fixture | `registrar_contacto`; overwritten on a repeat submission |
-| `custom_cargas_4_semanas` | Select | `` / `1` / `2-10` / `11-30` / `Más de 30` | P1 | fixture | `registrar_contacto`; overwritten when the repeat submission carries one (carrier submissions carry none) |
-| `custom_aviso_aceptado` | Link `Aviso Privacidad` | | P1 | fixture | `registrar_contacto`: the published notice accepted; overwritten on a repeat submission |
-| `custom_aviso_aceptado_en` | Datetime | | P1 | fixture | `registrar_contacto`; overwritten with the newest timestamp on a repeat submission |
+| `custom_origen_widget` | Select | `Widget` / `WhatsApp` / `Portal` / **`Landing`** (default `Widget`) | option added by P1 (`60385d0`) | fixture (the option list of the existing field; a migrate updates it) | `registrar_contacto` writes `Landing` on a new Lead; first-touch on an existing one (repeat rules below) |
+| `custom_perfil_landing` | Select | `` / `Necesito transporte` / `Soy transportista` | P1 | fixture | `registrar_contacto`; first-touch: written only while empty |
+| `custom_cargas_4_semanas` | Select | `` / `1` / `2-10` / `11-30` / `Más de 30` | P1 | fixture | `registrar_contacto`; updated to the latest when the submission carries one (the current need; carrier submissions carry none) |
+| `custom_aviso_aceptado` | Link `Aviso Privacidad` | | P1 | fixture | `registrar_contacto`: the published notice accepted; updated on every submission (consent evidence) |
+| `custom_aviso_aceptado_en` | Datetime | | P1 | fixture | `registrar_contacto`; updated with the newest timestamp on every submission (consent evidence) |
 | `custom_utm_original` | Small Text, read-only | raw UTM JSON: `utm_source` / `utm_medium` / `utm_campaign` / `ref` 80 characters each, `utm_content` 140 (500 in all) | P1 | fixture | `registrar_contacto`: first touch kept, later visits merge key by key (stored keys win) |
 
-Unchanged definitions (12.5 / 12.7) the form also feeds: `custom_transportista_slug` receives the carrier page's slug through `public.registrar_lead` (empty when the form is sent from the platform home) and is overwritten on a repeat submission, so a repeat from the home blanks it; `custom_folio_cotizacion` is not written by the landing form and is never blanked.
+Unchanged definitions (12.5 / 12.7) the form also feeds: `custom_transportista_slug` receives the carrier page's slug through `public.registrar_lead` on a new Lead and is first-touch on an existing one, so a repeat from the platform home (no slug) never erases the carrier; `custom_folio_cotizacion` is not written by the landing form and is never blanked.
 
-**Repeat submission on an existing Lead (current behaviour, `api/public.py` `registrar_lead`; owner decision pending from Comet's P6 review):** the visitor is matched by WhatsApp (`mobile_no`), else by e-mail. The standard `utm_source` / `utm_medium` / `utm_campaign` / `utm_content` fields are first-touch (written only while empty; `utm_source`, `utm_medium` and `utm_campaign` only when the master record exists, no matching source → UTM Source `Landing ENFA`), and `custom_utm_original` merges key by key with the stored keys winning. Everything else the form sends overwrites the stored value: `custom_origen_widget`, `custom_transportista_slug`, `custom_perfil_landing`, `custom_cargas_4_semanas` (when sent), `custom_aviso_aceptado`, `custom_aviso_aceptado_en`. The name and e-mail of an existing Lead are not changed; a known e-mail arriving with another WhatsApp keeps its stored numbers and records the new one in a timestamped Comment.
+**Repeat submission on an existing Lead (owner decision 1 = (b), decided in instructions-26122618; `api/public.py` `registrar_lead`, `PRIMER_TOQUE`):** the visitor is matched by WhatsApp (`mobile_no`), else by e-mail.
+
+| Field | On a repeat submission |
+|---|---|
+| `custom_origen_widget`, `custom_transportista_slug`, `custom_perfil_landing` | first-touch: written only while empty; a submission from the platform home (no slug) never erases the carrier slug |
+| `utm_source`, `utm_medium`, `utm_campaign`, `utm_content` | first-touch, as before (the three Links only when the master record exists; no matching source → UTM Source `Landing ENFA`) |
+| `custom_utm_original` | merged key by key, stored keys winning |
+| `custom_aviso_aceptado`, `custom_aviso_aceptado_en` | updated to the latest (consent evidence) |
+| `custom_cargas_4_semanas` | updated to the latest when the submission carries one (current need) |
+| `email_id` | takes a newly provided address unless another Lead already holds it |
+| `mobile_no`, `whatsapp_no` | kept (dedup by mobile finds the stored number); a known e-mail with another WhatsApp gets a timestamped Comment, and a Lead without any number takes the one received |
+| `custom_folio_cotizacion` | never blanked by the landing; the quote forms move it to the newest folio |
+| `first_name` | not changed |
+
+The quote forms and the widget share `registrar_lead`, so their attribution fields follow the same first touch.
 
 ### 9.2 Supplier
 
