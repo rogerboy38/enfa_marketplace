@@ -78,8 +78,12 @@ body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-sectio
 .lp-header__toggle .lp-ico--cerrar { display: none; }
 .lp-header__toggle[aria-expanded="true"] .lp-ico--menu { display: none; }
 .lp-header__toggle[aria-expanded="true"] .lp-ico--cerrar { display: inline; }
-.lp-header__nav { flex-basis: 100%; }
-.lp-header__nav--cerrado { display: none; }
+/* F-P6-1 (instructions-26122615): below 768 px the list is closed from the first paint, so the script has nothing to
+   close on load and the header keeps its height (the old open-then-closed start shifted the page by ~260 px, CLS .29).
+   The toggle opens it with .lp-header__nav--abierto; without scripts the <noscript> style in landing_header.html shows
+   the list and hides the toggle. */
+.lp-header__nav { flex-basis: 100%; display: none; }
+.lp-header__nav--abierto { display: block; }
 .lp-header__lista { list-style: none; margin: 0; padding: 8px 0 12px; display: flex; flex-direction: column; gap: 4px; }
 .lp-header__link { display: block; padding: 10px 8px; border-radius: 8px; text-decoration: none; font-weight: 600; }
 .lp-header__link:hover { background: var(--lp-soft); text-decoration: none; }
@@ -191,7 +195,9 @@ body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-sectio
 .lp-footer__dato { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; text-decoration: none; font-weight: 600; }
 .lp-footer__links { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .lp-footer__credito { margin: 0; color: var(--lp-muted); font-size: .9rem; }
-.lp-footer__version { opacity: .7; }
+/* F-P6-2 (instructions-26122615): the version label keeps the credit colour at full opacity; opacity .7 left it at
+   2.81:1 on the footer, while --lp-muted on --lp-soft measures 5.06:1 on the ENFA palette (WCAG AA 4.5:1) */
+.lp-footer__version { color: inherit; }
 
 /* 12 floating WhatsApp */
 .lp-wa { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 50; width: 56px; height: 56px; border-radius: 50%; background: var(--lp-wa); color: var(--lp-on-wa); display: flex; align-items: center; justify-content: center; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); text-decoration: none; }
@@ -204,7 +210,7 @@ body.lp-body:has(.lp-preview) .lp-hero, body.lp-body:has(.lp-preview) .lp-sectio
 @media (min-width: 768px) {
 	.lp { --lp-gutter: 24px; }
 	.lp-header__toggle { display: none; }
-	.lp-header__nav, .lp-header__nav--cerrado { display: block; flex-basis: auto; }
+	.lp-header__nav { display: block; flex-basis: auto; }
 	.lp-header__lista { flex-direction: row; align-items: center; gap: 4px; padding: 0; }
 	.lp-header__cta { margin: 0 0 0 8px; }
 	.lp-hero__contenido { padding-top: 88px; padding-bottom: 88px; }

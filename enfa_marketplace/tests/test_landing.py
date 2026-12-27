@@ -10,6 +10,7 @@ Every test rolls back to the BaseV5 savepoint. Runs on a site with allow_tests (
 from urllib.parse import parse_qsl, urlsplit
 
 import os
+import re
 
 import frappe
 from frappe.utils import set_request
@@ -503,3 +504,60 @@ class TestLandingP2Fix(BaseLanding):
 		self.assertRegex(css, r"body\.lp-body \{[^}]*height: auto;[^}]*min-height: 100vh;")  # undoes Frappe's body height 100%
 		self.assertRegex(css, r"@media \(min-width: 768px\) and \(max-width: 1023\.98px\) \{ \.lp \{ --lp-sticky: \d+px; \} \}")
 		self.assertIn(".lp-hero:not(.lp-hero--imagen) { min-height: 0; }", css)
+
+
+class TestLandingP6Correcciones(BaseLanding):
+	"""P6 findings (instructions-26122615): F-P6-1 the mobile menu is closed from the first paint and still usable
+	without scripts; F-P6-2 the footer version label keeps the credit colour without opacity."""
+
+	def js(self):
+		return open(frappe.get_app_path("enfa_marketplace", "public", "js", "landing.bundle.js"), encoding="utf-8").read()
+
+	def test_f_p6_1_menu_cerrado_desde_el_primer_pintado_y_alternativa_sin_script(self):
+		"""Below 768 px the stylesheet hides the list itself, so the script has nothing to close on load and the header
+		keeps its first-paint height (the old open-then-closed start shifted the page: CLS .29 / .35); the toggle opens
+		it with lp-header__nav--abierto; a <noscript> style parsed before the list shows it and hides the toggle when
+		scripts are off, so the menu stays usable."""
+		css = self.css()
+		self.assertRegex(css, r"\.lp-header__nav \{[^}]*display: none;[^}]*\}")
+		self.assertIn(".lp-header__nav--abierto { display: block; }", css)
+		self.assertNotIn("lp-header__nav--cerrado", css)
+		escritorio = re.search(r"@media \(min-width: 768px\) \{\n(.*?)\n\}", css, re.S).group(1)
+		self.assertIn(".lp-header__toggle { display: none; }", escritorio)
+		self.assertIn(".lp-header__nav { display: block; flex-basis: auto; }", escritorio)
+		js = self.js()
+		self.assertNotIn("lp-header__nav--cerrado", js)
+		self.assertIn('nav.classList.toggle("lp-header__nav--abierto", abierto);', js)
+		# the only calls that close the menu answer a menu link, Escape or a click outside: none at start-up
+		resto = js.split("var abrir = function (abierto) {", 1)[1]
+		despues = resto.split("};", 1)[1]
+		self.assertNotIn("abrir(", despues.split('toggle.addEventListener("click"', 1)[0])
+		self.assertEqual(despues.count("abrir(false)"), 3)
+		self.publicar()
+		sin_script = "<noscript><style>.lp-header__nav { display: block; } .lp-header__toggle { display: none; }</style></noscript>"
+		for ruta in (f"/transportista/{SLUG}/landing", "/inicio"):
+			cabecera = re.search(r"<header.*?</header>", self.html(ruta), re.S).group(0)
+			self.assertIn('<nav class="lp-header__nav" id="lp-nav"', cabecera)
+			self.assertNotIn("lp-header__nav--abierto", cabecera)
+			self.assertIn('aria-expanded="false"', cabecera)
+			self.assertIn(sin_script, cabecera)
+			self.assertLess(cabecera.index(sin_script), cabecera.index('<nav class="lp-header__nav"'))
+
+	def test_f_p6_2_contraste_de_la_etiqueta_de_version_del_pie(self):
+		"""The version label takes the credit colour at full opacity: --lp-muted (ink 72 % over the page background)
+		on the footer's --lp-soft (background 90 % over the ink) is 5.06:1 on the ENFA palette; the old opacity .7
+		blended it down to 2.81:1 (Lighthouse, P6)."""
+		css = self.css()
+		regla = re.search(r"\.lp-footer__version \{([^}]*)\}", css)
+		self.assertIsNotNone(regla)
+		self.assertNotIn("opacity", regla.group(1))
+		pie_css = css.split("/* 11 footer */", 1)[1].split("/* 12 floating WhatsApp */", 1)[0]
+		self.assertNotIn("opacity", re.sub(r"/\*.*?\*/", "", pie_css, flags=re.S))  # no opacity declaration in the footer block
+		apagado = mezclar(colores.ENFA["texto"], colores.ENFA["fondo"], 72)
+		suave = mezclar(colores.ENFA["fondo"], colores.ENFA["texto"], 90)
+		self.assertEqual((apagado, suave), ("#5F6265", "#E9E9EA"))
+		self.assertGreaterEqual(colores.contraste(apagado, suave), colores.MIN_CONTRASTE)
+		self.assertLess(colores.contraste(mezclar(apagado, suave, 70), suave), colores.MIN_CONTRASTE)
+		self.publicar(version=3)
+		pie = re.search(r"<footer.*?</footer>", self.html(f"/transportista/{SLUG}/landing"), re.S).group(0)
+		self.assertIn('<span class="lp-footer__version" data-version="3">v3</span>', pie)
