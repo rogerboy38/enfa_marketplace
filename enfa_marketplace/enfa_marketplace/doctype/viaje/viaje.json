@@ -39,6 +39,7 @@
   "column_break_asignacion",
   "transportista",
   "vehiculo",
+  "conductor",
   "precio_cliente",
   "modelo_transportista",
   "section_evaluacion",
@@ -308,6 +309,13 @@
    "read_only": 1
   },
   {
+   "description": "Conductor del transportista adjudicado: activo, con licencia y apto médico vigentes al asignarlo (P7). Opcional; los viajes anteriores siguen sin conductor.",
+   "fieldname": "conductor",
+   "fieldtype": "Link",
+   "label": "Conductor",
+   "options": "Driver"
+  },
+  {
    "fetch_from": "cotizacion_aceptada.precio_cliente",
    "fieldname": "precio_cliente",
    "fieldtype": "Currency",
@@ -482,7 +490,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-19 13:00:00.000000",
+ "modified": "2026-12-27 01:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

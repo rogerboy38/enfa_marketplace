@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_to_date, cint, get_datetime, now, now_datetime, today
 
-from enfa_marketplace import comisiones
+from enfa_marketplace import comisiones, conductores
 from enfa_marketplace.portal import require_party
 
 
@@ -34,6 +34,7 @@ class Viaje(Document):
 		self.validate_rating()
 		self.validate_asignacion()
 		self.validate_cierre()
+		conductores.validar_conductor_viaje(self)  # P7: own, Active, dated and current driver on a new assignment
 		if self.status == "Entregado" and not self.fecha_entrega:
 			self.fecha_entrega = today()
 

@@ -19,6 +19,9 @@ class ENFASettings(Document):
 			if numero and not E164.match(numero):
 				frappe.throw(_("{0}: use formato E.164 con +, por ejemplo +5215512345678.").format(etiqueta))
 			self.set(campo, numero)
+		from enfa_marketplace import conductores
+
+		conductores.estampar_exigencia(self)  # P7: exigir_conductor_desde follows the checkbox
 
 	def on_update(self):
 		"""instructions-26122203/16: a new text for the invitation links applies the hybrid rule to the Invitacion WhatsApp

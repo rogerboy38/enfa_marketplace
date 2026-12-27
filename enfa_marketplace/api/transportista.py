@@ -12,6 +12,7 @@ instructions-26122004), which only differs in how the carrier is identified (pho
 import frappe
 from frappe.utils import cstr, getdate
 
+from enfa_marketplace import conductores
 from enfa_marketplace.portal import require_party
 
 
@@ -60,6 +61,10 @@ def avanzar_estado_operativo(doc, estado, nota=None, origen=None):
 	if doc.status == "Cancelado" or estados.index(estado) < estados.index(actual):
 		raise ErrorEstado("transicion_invalida", estado_actual=actual, estado_solicitado=estado)
 	if estado != doc.estado_operativo:
+		# P7 (spec 16.4): with ENFA Settings.exigir_conductor on, a trip awarded after the switch-on needs a driver for
+		# every move past Adjudicado (moves may skip steps); the same code answers the portal and the WhatsApp wrapper
+		if estados.index(estado) > estados.index(conductores.ESTADO_ADJUDICADO) and conductores.conductor_requerido(doc):
+			raise ErrorEstado(conductores.ERROR_CONDUCTOR_REQUERIDO, viaje=doc.name, estado_solicitado=estado)
 		doc.estado_operativo = estado
 		doc.flags.nota_estado_operativo = cstr(nota).strip() or None
 		doc.flags.origen_estado_operativo = origen
@@ -90,7 +95,7 @@ def viajes_adjudicados(transportista):
 	viajes = frappe.get_all(
 		"Viaje",
 		filters={"transportista": transportista, "cotizacion_aceptada": ["is", "set"], "status": ["!=", "Cancelado"]},
-		fields=["name", "origen", "destino", "fecha", "status", "estado_operativo"],
+		fields=["name", "origen", "destino", "fecha", "status", "estado_operativo", "conductor"],
 		order_by="fecha desc, creation desc",
 		limit=50,
 	)
@@ -101,4 +106,5 @@ def viajes_adjudicados(transportista):
 		v.estado_operativo = actual
 		v.fecha_txt = getdate(v.fecha).strftime("%d/%m/%Y") if v.fecha else ""
 		v.siguientes = estados[estados.index(actual) + 1 :] if actual in estados else []
+		v.conductor_nombre = conductores.nombre_conductor(v.conductor) if v.conductor else None  # P7
 	return viajes

@@ -60,7 +60,10 @@
   "column_break_bloqueo",
   "bloqueo_meta_habilitado",
   "intentos_solo_numeros_desconocidos",
-  "minutos_agrupacion_intentos"
+  "minutos_agrupacion_intentos",
+  "seccion_conductores",
+  "exigir_conductor",
+  "exigir_conductor_desde"
  ],
  "fields": [
   {
@@ -407,12 +410,31 @@
    "fieldname": "minutos_agrupacion_intentos",
    "fieldtype": "Int",
    "label": "Minutos de agrupación de intentos"
+  },
+  {
+   "fieldname": "seccion_conductores",
+   "fieldtype": "Section Break",
+   "label": "Conductores"
+  },
+  {
+   "default": "0",
+   "description": "Con la casilla activa, un viaje adjudicado después de activarla no puede avanzar más allá de Adjudicado sin conductor (portal y WhatsApp: error conductor_requerido). Apagada, la falta de conductor solo avisa.",
+   "fieldname": "exigir_conductor",
+   "fieldtype": "Check",
+   "label": "Exigir conductor para avanzar un viaje"
+  },
+  {
+   "description": "Se fija al activar la casilla y se borra al desactivarla: solo los viajes adjudicados desde entonces exigen conductor.",
+   "fieldname": "exigir_conductor_desde",
+   "fieldtype": "Datetime",
+   "label": "Exigir conductor desde",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-23 01:30:00.000000",
+ "modified": "2026-12-27 01:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",
