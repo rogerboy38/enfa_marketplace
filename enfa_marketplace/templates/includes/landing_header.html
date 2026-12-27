@@ -1,6 +1,8 @@
 {% from "templates/includes/landing_icons.html" import icono %}
 {#- Section 1 (spec 5.1): logo, carrier name, platform menu (Landing Plataforma.menu for Transportista/Ambas) and the
-    "Cotizar" button. The menu toggle is wired by public/js/landing.js; without JS the list is always visible. -#}
+    "Cotizar" button. The menu toggle is wired by public/js/landing.bundle.js. F-P6-1 (instructions-26122615): below
+    768 px the stylesheet keeps the list closed from the first paint (no layout shift); the <noscript> style below, parsed
+    before the list, shows it and hides the toggle when scripts are off, so the menu stays usable. -#}
 <header class="lp lp-header" id="top">
 	<div class="lp-container lp-header__bar">
 		<a class="lp-header__brand" href="#inicio">
@@ -14,6 +16,7 @@
 		<button class="lp-header__toggle" type="button" aria-expanded="false" aria-controls="lp-nav" aria-label="{{ _('Abrir menú') }}">
 			{{ icono("menu", "lp-ico lp-ico--menu") }}{{ icono("cerrar", "lp-ico lp-ico--cerrar") }}
 		</button>
+		<noscript><style>.lp-header__nav { display: block; } .lp-header__toggle { display: none; }</style></noscript>
 		<nav class="lp-header__nav" id="lp-nav" aria-label="{{ _('Secciones') }}">
 			<ul class="lp-header__lista">
 				{% for m in menu %}
