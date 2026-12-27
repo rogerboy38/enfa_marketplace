@@ -350,3 +350,75 @@ Accounting dimension: unchanged design, `label = "Viaje Flete"`, `document_type 
 4. ~~Align `estado` / `status`?~~ No; keep both.
 5. Phase 3: reconcile `Viaje.company` (make it reqd), `precio_cliente` vs `precio_cotizado`, and `custom_viaje` vs the future `viaje_flete` dimension (Section 6.1). The full review follows the merge.
 6. Open: P1-4 (Viaje vs VSD Fleet MS as trip of record), D6 (profiles for the other 10 unit types).
+
+---
+
+## 9. Landing pages: field-contract deltas (2026-12-24 → 2026-12-26)
+
+Branch `feat/v5-marketplace`, PRs #3 … #14 (tech_spec_v6 section 16). Two mechanisms put a custom field on a site: **fixture** = a record of `enfa_marketplace/fixtures/custom_field.json` (listed by name in the `fixtures` filter of `hooks.py`), imported by `bench migrate` after the patches and by `install_app`; **patch** = created in code with `create_custom_fields(update=False)`, which runs before the fixtures on a migrate. Where both apply, the patch creates the field only when it is missing (a fresh migrate needs it before its backfill) and the fixture is the definition of record. No Property Setter is shipped.
+
+### 9.1 Lead
+
+| Fieldname | Type | Options / default | Origin | Mechanism | Written by |
+|---|---|---|---|---|---|
+| `custom_origen_widget` | Select | `Widget` / `WhatsApp` / `Portal` / **`Landing`** (default `Widget`) | option added by P1 (`60385d0`) | fixture (the option list of the existing field; a migrate updates it) | `registrar_contacto` writes `Landing` on a new Lead and overwrites it on an existing one (repeat rules below) |
+| `custom_perfil_landing` | Select | `` / `Necesito transporte` / `Soy transportista` | P1 | fixture | `registrar_contacto`; overwritten on a repeat submission |
+| `custom_cargas_4_semanas` | Select | `` / `1` / `2-10` / `11-30` / `Más de 30` | P1 | fixture | `registrar_contacto`; overwritten when the repeat submission carries one (carrier submissions carry none) |
+| `custom_aviso_aceptado` | Link `Aviso Privacidad` | | P1 | fixture | `registrar_contacto`: the published notice accepted; overwritten on a repeat submission |
+| `custom_aviso_aceptado_en` | Datetime | | P1 | fixture | `registrar_contacto`; overwritten with the newest timestamp on a repeat submission |
+| `custom_utm_original` | Small Text, read-only | raw UTM JSON: `utm_source` / `utm_medium` / `utm_campaign` / `ref` 80 characters each, `utm_content` 140 (500 in all) | P1 | fixture | `registrar_contacto`: first touch kept, later visits merge key by key (stored keys win) |
+
+Unchanged definitions (12.5 / 12.7) the form also feeds: `custom_transportista_slug` receives the carrier page's slug through `public.registrar_lead` (empty when the form is sent from the platform home) and is overwritten on a repeat submission, so a repeat from the home blanks it; `custom_folio_cotizacion` is not written by the landing form and is never blanked.
+
+**Repeat submission on an existing Lead (current behaviour, `api/public.py` `registrar_lead`; owner decision pending from Comet's P6 review):** the visitor is matched by WhatsApp (`mobile_no`), else by e-mail. The standard `utm_source` / `utm_medium` / `utm_campaign` / `utm_content` fields are first-touch (written only while empty; `utm_source`, `utm_medium` and `utm_campaign` only when the master record exists, no matching source → UTM Source `Landing ENFA`), and `custom_utm_original` merges key by key with the stored keys winning. Everything else the form sends overwrites the stored value: `custom_origen_widget`, `custom_transportista_slug`, `custom_perfil_landing`, `custom_cargas_4_semanas` (when sent), `custom_aviso_aceptado`, `custom_aviso_aceptado_en`. The name and e-mail of an existing Lead are not changed; a known e-mail arriving with another WhatsApp keeps its stored numbers and records the new one in a timestamped Comment.
+
+### 9.2 Supplier
+
+| Fieldname | Type | Options / default | Origin | Mechanism | Notes |
+|---|---|---|---|---|---|
+| `custom_destacado` | Check | "Destacado en portada" | P1 | fixture + patch `v1_3.pagina_transportista_inicial` | P5 featured carriers (at most `Landing Plataforma.max_destacados`); staff only |
+| `custom_constancia_fiscal` | Attach | | P1 | fixture + patch v1_3 | a **private** File written by `subir_documento_verificacion`; never rendered |
+| `custom_permiso_sict_numero` | Data | | P1 | fixture + patch v1_3 | never rendered |
+| `custom_permiso_sict_documento` | Attach | | P1 | fixture + patch v1_3 | private File, never rendered |
+| `custom_verificacion_estado` | Select, read-only | `Sin verificar` / `En revisión` / `Verificado` / `Rechazado`, default `Sin verificar` | P1 | fixture + patch v1_3 (+ backfill to `Sin verificar`) | changed only by the P4b endpoints; the `validate` hook refuses state changes by non-staff and resets the state when the reviewed data changes; source of the public badge |
+| `custom_verificacion_motivo` | Small Text | | P1 | fixture + patch v1_3 | rejection / revocation reason |
+| `custom_verificado_por` | Link User, read-only | | P1 | fixture + patch v1_3 | stamped by `verificar`, cleared by a reset or a revocation |
+| `custom_verificado_en` | Datetime, read-only | | P1 | fixture + patch v1_3 | same |
+
+Pre-existing public-page and operation fields the landing reads (fixtures of 12.3 / 12.4, unchanged): `custom_slug`, `custom_plan` (`Gratis` / `Pro` / `Premium`), `custom_public_enabled`, `custom_descripcion_publica`, `custom_logo`, `custom_color`, `custom_whatsapp_publico`, `custom_widget_grace_until`, `custom_operacion_cargada`, `custom_plantilla_version`, `custom_horario` (Table `Horario Transportista`), `custom_cobertura` (Table `Cobertura Transportista`). Private and never public: `custom_whatsapp`, `custom_clabe`, `custom_curp`, `tax_id` (validated for the verification, never shown), the two documents, `Ruta Transportista.tarifa_base` / `notas`, `Vehicle.license_plate`.
+
+### 9.3 User
+
+| Fieldname | Type | Origin | Mechanism | Notes |
+|---|---|---|---|---|
+| `custom_transportista` | Link Supplier | patch `v1_2.transportista_admin` (not a fixture) | patch; PR #5 (`v1_4.usuario_transportista_permlevel`) moves it to **permlevel 1** and adds the System Manager permlevel-1 write rule when a site lacks it, with an audit row in Error Log | the landing and the operation page resolve the carrier from the Supplier's Portal Users (PR #6), never from this field |
+
+### 9.4 Standard Singles touched by the landing patches (values, not fields)
+
+| Single.field | Value | Set by | Rule |
+|---|---|---|---|
+| `Website Settings.home_page` | `inicio` | patch `v1_5.plataforma_inicio` (P5) | only when empty or `login`; guests only (signed-in users keep `me`) |
+| `Website Settings.app_name` | `ENFA` | patch v1_5 | only when empty or `Frappe`; `app_logo` is the owner's (Q6) |
+| `System Settings.language` | `es` | by hand on TEST (P2-fix) | production gate: no patch sets it |
+| `System Settings.only_allow_system_managers_to_upload_public_files` | `0` | Frappe default | N12: the editor's image uploads are public files by a portal user |
+
+### 9.5 App DocTypes added (JSON in `enfa_marketplace/doctype/`, module ENFA Marketplace, P1)
+
+| DocType | Kind | Purpose |
+|---|---|---|
+| `Pagina Transportista` | document, one per Supplier | draft, state machine, published snapshot (fields in tech_spec_v6 16.3) |
+| `Foto / Cliente / Testimonio / Pregunta Pagina Transportista` | child tables | gallery, client logos (with `consentimiento`), testimonials (with `consentimiento`), FAQ |
+| `Landing Plataforma` | Single | the platform home's content and rules |
+| `Menu Landing`, `Paso Landing`, `Servicio Landing`, `Mencion Medio`, `Red Social Landing` | child tables | menu rows (label, destination, visible_en, tipo), steps, services (two audiences), media mentions, social links |
+
+Patches (all `post_model_sync`, idempotent): `v1_3.pagina_transportista_inicial` (P1; also run by `install.after_install`), `v1_4.usuario_transportista_permlevel` (#5), `v1_4.contacto_permiso_rol_all` (#7), `v1_4.logo_pagina_transportista_legado` (P4), `v1_5.plataforma_inicio` (P5; also run by `after_install`).
+
+### 9.6 Plan caps read by the controller and the renderers
+
+| Plan | `galeria` | `clientes` | `testimonios` | FAQ | routes section |
+|---|---|---|---|---|---|
+| Gratis | 3 | 0 | 0 | no | no |
+| Pro | 12 | 8 | 6 | no | yes |
+| Premium | 24 | 16 | 12 | yes | yes |
+
+Row text limits checked in Spanish before Frappe's own length errors: photo description 120, client name 80, testimonial author 60 / company 80 / text 400, question 140 / answer 600; `titulo_hero` 80, `subtitulo_hero` 200, `quienes_somos` 1500. Downgrade rule OD-2: existing rows beyond a smaller plan's cap are kept and only new rows are refused; the public page renders at most the current cap.
