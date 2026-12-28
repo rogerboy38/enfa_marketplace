@@ -179,7 +179,10 @@ def _procesar(d):
 	# first-touch attribution for the four UTM fields (Comet's final review, instructions-26122509): an existing Lead
 	# keeps every non-empty utm_source / utm_medium / utm_campaign / utm_content (each is written only while empty, so
 	# a later visit fills gaps but never replaces); custom_utm_original follows the same rule key by key (the raw
-	# value of the first visit that carried each key stays, keys of later visits are added)
+	# value of the first visit that carried each key stays, keys of later visits are added). Since owner decision
+	# 1 = (b) (instructions-26122618) registrar_lead applies the same first touch to the origin, the carrier slug and
+	# the profile (public.PRIMER_TOQUE): a repeat from the home never erases the carrier; the consent evidence and
+	# the cargas answer keep taking the latest value
 	lead = public.registrar_lead(
 		None, d.slug, nombre, telefono, correo, origen=ORIGEN, extras=extras,
 		solo_si_vacio=UTM_PRIMER_TOQUE, fusionar_json=("custom_utm_original",),

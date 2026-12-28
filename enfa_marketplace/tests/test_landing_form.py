@@ -22,7 +22,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qsl, urlsplit
 
 import frappe
-from frappe.utils import now_datetime, set_request
+from frappe.utils import get_datetime, now_datetime, set_request
 from frappe.utils.response import build_response
 from frappe.website.serve import get_response
 
@@ -234,7 +234,7 @@ class TestRegistrarContacto(BaseFormulario):
 		lead = frappe.get_doc("Lead", previo)
 		self.assertEqual(
 			(lead.custom_folio_cotizacion, lead.custom_origen_widget, lead.custom_perfil_landing, lead.custom_cargas_4_semanas, lead.utm_source),
-			("KOR-ZZ11", "Landing", CLIENTE, "11-30", "Landing ENFA"),  # the folio stays (fix 2)
+			("KOR-ZZ11", "Portal", CLIENTE, "11-30", "Landing ENFA"),  # the folio stays (fix 2); the origin is first-touch (decision 1 = (b))
 		)
 		public.registrar_lead("KOR-ZZ13", None, None, TEL_FORM, None)
 		self.assertEqual(frappe.db.get_value("Lead", previo, "custom_folio_cotizacion"), "KOR-ZZ13")
@@ -698,3 +698,145 @@ class TestCacheSnapshot(BaseFormulario):
 		self.assertIsNone(frappe.cache.hget(api_landing.CACHE, self.t1))
 		# the read seam keeps its contract
 		self.assertEqual(consultas.snapshot_publico(self.t1)["titulo_hero"], "NUEVO ZZ")
+
+
+SLUG2 = "test-enfa-v5-t2"
+
+
+class TestPrimerToqueReenvios(BaseFormulario):
+	"""Owner decision 1 = (b) (instructions-26122618): on a repeat submission the attribution fields (origin, carrier
+	slug, profile) are first-touch like the UTMs; the consent evidence and the cargas answer update to the latest; a
+	submission from the platform home never erases the carrier; a newly provided e-mail is taken unless another Lead
+	holds it; the P4 phone rule stays (a comment; a Lead without any number takes the one received)."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Supplier", self.t2, {"custom_slug": SLUG2, "custom_public_enabled": 1, "custom_plan": "Gratis"})
+
+	def lead(self):
+		return frappe.get_doc("Lead", {"mobile_no": TEL_FORM})
+
+	def test_primer_envio_igual_y_reenvio_conserva_origen_perfil_y_slug(self):
+		# first submission: every field written, as before
+		status, r = self.enviar(cargas="1")
+		self.assertEqual((status, r["ok"]), (200, True))
+		lead = self.lead()
+		self.assertEqual(
+			(lead.custom_origen_widget, lead.custom_transportista_slug, lead.custom_perfil_landing,
+			 lead.custom_cargas_4_semanas, lead.custom_aviso_aceptado, lead.utm_source),
+			("Landing", SLUG, CLIENTE, "1", self.aviso, "Landing ENFA"),
+		)
+		self.assertTrue(lead.custom_aviso_aceptado_en)
+		frappe.db.set_value("Lead", lead.name, "custom_aviso_aceptado_en", "2026-01-01 00:00:00", update_modified=False)
+		leads = frappe.db.count("Lead")
+		# a repeat from another carrier's page with another cargas answer: the carrier stays, the need updates, the
+		# consent evidence is refreshed, and there is still one Lead
+		status, r = self.enviar(slug=SLUG2, cargas="11-30")
+		self.assertEqual((status, r["ok"], frappe.db.count("Lead")), (200, True, leads))
+		lead.reload()
+		self.assertEqual(
+			(lead.custom_origen_widget, lead.custom_transportista_slug, lead.custom_perfil_landing, lead.custom_cargas_4_semanas),
+			("Landing", SLUG, CLIENTE, "11-30"),
+		)
+		self.assertGreater(get_datetime(lead.custom_aviso_aceptado_en), get_datetime("2026-01-01 00:00:00"))
+		self.assertEqual(lead.custom_aviso_aceptado, self.aviso)
+		# a later "Soy transportista" from the platform home keeps the first profile and the carrier slug
+		status, r = self.enviar(perfil=TRANSPORTISTA, slug="")
+		self.assertEqual((status, r["ok"], frappe.db.count("Lead")), (200, True, leads))
+		lead.reload()
+		self.assertEqual(
+			(lead.custom_perfil_landing, lead.custom_transportista_slug, lead.custom_origen_widget, lead.custom_cargas_4_semanas),
+			(CLIENTE, SLUG, "Landing", "11-30"),
+		)
+
+	def test_envio_desde_el_inicio_no_borra_el_slug(self):
+		self.enviar()  # from the carrier's page
+		self.enviar(slug="")  # from the platform home
+		lead = self.lead()
+		self.assertEqual((lead.custom_transportista_slug, lead.custom_origen_widget, frappe.db.count("Lead", {"mobile_no": TEL_FORM})), (SLUG, "Landing", 1))
+
+	def test_lead_del_widget_conserva_origen_y_slug_y_toma_el_perfil_vacio(self):
+		previo = public.registrar_lead("KOR-ZZ51", SLUG, "Widget ZZ", TEL_FORM, None)
+		origen, slug, perfil = frappe.db.get_value("Lead", previo, ["custom_origen_widget", "custom_transportista_slug", "custom_perfil_landing"])
+		self.assertEqual((origen, slug, perfil or None), ("Widget", SLUG, None))  # an empty Select reads back as ""
+		self.enviar(slug="")  # the home form: the profile was empty and is taken; origin and carrier stay the widget's
+		self.assertEqual(
+			frappe.db.get_value("Lead", previo, ["custom_origen_widget", "custom_transportista_slug", "custom_perfil_landing", "custom_folio_cotizacion"]),
+			("Widget", SLUG, CLIENTE, "KOR-ZZ51"),
+		)
+		self.enviar(perfil=TRANSPORTISTA, slug=SLUG2)  # another profile and carrier later: first touch wins
+		self.assertEqual(frappe.db.get_value("Lead", previo, ["custom_origen_widget", "custom_transportista_slug", "custom_perfil_landing"]), ("Widget", SLUG, CLIENTE))
+		# the quote forms share the rule: the folio moves on, the attribution does not
+		public.registrar_lead("KOR-ZZ52", None, None, TEL_FORM, None)
+		self.assertEqual(frappe.db.get_value("Lead", previo, ["custom_origen_widget", "custom_transportista_slug", "custom_folio_cotizacion"]), ("Widget", SLUG, "KOR-ZZ52"))
+
+	def test_correo_nuevo_se_toma_salvo_que_sea_de_otro_lead(self):
+		self.enviar()
+		lead = self.lead()
+		self.assertFalse(lead.email_id)
+		self.enviar(correo="nuevo.zz@example.com")
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, "email_id"), "nuevo.zz@example.com")
+		self.enviar(correo="otro.zz@example.com")  # the latest address wins
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, "email_id"), "otro.zz@example.com")
+		ajeno = frappe.get_doc({"doctype": "Lead", "first_name": "Ajeno ZZ", "email_id": "ajeno.zz@example.com"}).insert(ignore_permissions=True)
+		leads = frappe.db.count("Lead")
+		status, r = self.enviar(correo="ajeno.zz@example.com")  # held by another Lead: kept as it was
+		self.assertEqual((status, r["ok"], frappe.db.count("Lead")), (200, True, leads))
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, "email_id"), "otro.zz@example.com")
+		self.assertFalse(frappe.db.get_value("Lead", ajeno.name, "mobile_no"))
+		# a known e-mail arriving with another WhatsApp: the stored number stays, the new one is a Comment (P4)
+		status, r = self.enviar(whatsapp="55 9999 0101", correo="otro.zz@example.com")
+		self.assertEqual((status, r["ok"], frappe.db.count("Lead")), (200, True, leads))
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, ["mobile_no", "whatsapp_no", "email_id"]), (TEL_FORM, TEL_FORM, "otro.zz@example.com"))
+		notas = self.comentarios(lead.name)
+		self.assertEqual(len(notas), 2)  # the replaced e-mail (owner option (a), instructions-26122619), then the new WhatsApp
+		self.assertIn("nuevo.zz@example.com", notas[0])
+		self.assertIn("+525599990101", notas[1])
+		# a Lead without any number takes the one received
+		sin_numero = frappe.get_doc({"doctype": "Lead", "first_name": "Sin numero ZZ", "email_id": "sin.zz@example.com"}).insert(ignore_permissions=True)
+		self.enviar(whatsapp="55 9999 0102", correo="sin.zz@example.com")
+		self.assertEqual(frappe.db.get_value("Lead", sin_numero.name, ["mobile_no", "whatsapp_no"]), ("+525599990102", "+525599990102"))
+
+	def test_correo_reemplazado_queda_en_comentario_con_fecha(self):
+		# owner option (a) (instructions-26122619): when a repeat submission replaces the Lead's e-mail, the previous
+		# address stays on the timeline as a timestamped Comment; the first address on a Lead without one leaves none
+		self.enviar(correo="primero.zz@example.com")
+		lead = self.lead()
+		self.assertEqual((lead.email_id, self.comentarios(lead.name)), ("primero.zz@example.com", []))
+		antes = now_datetime()
+		status, r = self.enviar(correo="segundo.zz@example.com", slug="")
+		self.assertEqual((status, r["ok"]), (200, True))
+		lead.reload()
+		self.assertEqual((lead.email_id, lead.custom_transportista_slug, lead.mobile_no), ("segundo.zz@example.com", SLUG, TEL_FORM))
+		notas = frappe.get_all(
+			"Comment", filters={"reference_doctype": "Lead", "reference_name": lead.name, "comment_type": "Comment"},
+			fields=["content", "creation"],
+		)
+		self.assertEqual(len(notas), 1)
+		self.assertIn("primero.zz@example.com", notas[0].content)  # the previous address
+		self.assertIn("segundo.zz@example.com", notas[0].content)  # and the new one
+		self.assertIn("desde Landing", notas[0].content)
+		self.assertRegex(notas[0].content, r"\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}\b")  # timestamped in the text
+		self.assertGreaterEqual(get_datetime(notas[0].creation), antes - timedelta(seconds=5))  # and by its creation
+		# the same address again, or one held by another Lead, changes nothing and adds no Comment
+		self.enviar(correo="segundo.zz@example.com")
+		ajeno = frappe.get_doc({"doctype": "Lead", "first_name": "Ajeno ZZ2", "email_id": "ajeno2.zz@example.com"}).insert(ignore_permissions=True)
+		self.enviar(correo="ajeno2.zz@example.com")
+		self.assertEqual((frappe.db.get_value("Lead", lead.name, "email_id"), len(self.comentarios(lead.name))), ("segundo.zz@example.com", 1))
+		self.assertFalse(frappe.db.get_value("Lead", ajeno.name, "mobile_no"))
+		# a third address: one more Comment, recording the second
+		self.enviar(correo="tercero.zz@example.com")
+		notas = self.comentarios(lead.name)
+		self.assertEqual((frappe.db.get_value("Lead", lead.name, "email_id"), len(notas)), ("tercero.zz@example.com", 2))
+		self.assertIn("segundo.zz@example.com", notas[1])
+
+	def test_utm_primer_toque_sigue_igual(self):
+		for nombre in ("zz-primero", "zz-segundo"):
+			frappe.get_doc({"doctype": "UTM Source", "name": nombre}).insert(ignore_permissions=True)
+		self.enviar(utm_source="zz-primero", utm_content="a")
+		self.enviar(utm_source="zz-segundo", utm_content="b", cargas="11-30", slug="")
+		lead = self.lead()
+		self.assertEqual(
+			(lead.utm_source, lead.utm_content, lead.custom_cargas_4_semanas, lead.custom_transportista_slug, json.loads(lead.custom_utm_original)),
+			("zz-primero", "a", "11-30", SLUG, {"utm_source": "zz-primero", "utm_content": "a"}),
+		)
