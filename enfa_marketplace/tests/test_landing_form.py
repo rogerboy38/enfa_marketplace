@@ -789,12 +789,46 @@ class TestPrimerToqueReenvios(BaseFormulario):
 		self.assertEqual((status, r["ok"], frappe.db.count("Lead")), (200, True, leads))
 		self.assertEqual(frappe.db.get_value("Lead", lead.name, ["mobile_no", "whatsapp_no", "email_id"]), (TEL_FORM, TEL_FORM, "otro.zz@example.com"))
 		notas = self.comentarios(lead.name)
-		self.assertEqual(len(notas), 1)
-		self.assertIn("+525599990101", notas[0])
+		self.assertEqual(len(notas), 2)  # the replaced e-mail (owner option (a), instructions-26122619), then the new WhatsApp
+		self.assertIn("nuevo.zz@example.com", notas[0])
+		self.assertIn("+525599990101", notas[1])
 		# a Lead without any number takes the one received
 		sin_numero = frappe.get_doc({"doctype": "Lead", "first_name": "Sin numero ZZ", "email_id": "sin.zz@example.com"}).insert(ignore_permissions=True)
 		self.enviar(whatsapp="55 9999 0102", correo="sin.zz@example.com")
 		self.assertEqual(frappe.db.get_value("Lead", sin_numero.name, ["mobile_no", "whatsapp_no"]), ("+525599990102", "+525599990102"))
+
+	def test_correo_reemplazado_queda_en_comentario_con_fecha(self):
+		# owner option (a) (instructions-26122619): when a repeat submission replaces the Lead's e-mail, the previous
+		# address stays on the timeline as a timestamped Comment; the first address on a Lead without one leaves none
+		self.enviar(correo="primero.zz@example.com")
+		lead = self.lead()
+		self.assertEqual((lead.email_id, self.comentarios(lead.name)), ("primero.zz@example.com", []))
+		antes = now_datetime()
+		status, r = self.enviar(correo="segundo.zz@example.com", slug="")
+		self.assertEqual((status, r["ok"]), (200, True))
+		lead.reload()
+		self.assertEqual((lead.email_id, lead.custom_transportista_slug, lead.mobile_no), ("segundo.zz@example.com", SLUG, TEL_FORM))
+		notas = frappe.get_all(
+			"Comment", filters={"reference_doctype": "Lead", "reference_name": lead.name, "comment_type": "Comment"},
+			fields=["content", "creation"],
+		)
+		self.assertEqual(len(notas), 1)
+		self.assertIn("primero.zz@example.com", notas[0].content)  # the previous address
+		self.assertIn("segundo.zz@example.com", notas[0].content)  # and the new one
+		self.assertIn("desde Landing", notas[0].content)
+		self.assertRegex(notas[0].content, r"\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}\b")  # timestamped in the text
+		self.assertGreaterEqual(get_datetime(notas[0].creation), antes - timedelta(seconds=5))  # and by its creation
+		# the same address again, or one held by another Lead, changes nothing and adds no Comment
+		self.enviar(correo="segundo.zz@example.com")
+		ajeno = frappe.get_doc({"doctype": "Lead", "first_name": "Ajeno ZZ2", "email_id": "ajeno2.zz@example.com"}).insert(ignore_permissions=True)
+		self.enviar(correo="ajeno2.zz@example.com")
+		self.assertEqual((frappe.db.get_value("Lead", lead.name, "email_id"), len(self.comentarios(lead.name))), ("segundo.zz@example.com", 1))
+		self.assertFalse(frappe.db.get_value("Lead", ajeno.name, "mobile_no"))
+		# a third address: one more Comment, recording the second
+		self.enviar(correo="tercero.zz@example.com")
+		notas = self.comentarios(lead.name)
+		self.assertEqual((frappe.db.get_value("Lead", lead.name, "email_id"), len(notas)), ("tercero.zz@example.com", 2))
+		self.assertIn("segundo.zz@example.com", notas[1])
 
 	def test_utm_primer_toque_sigue_igual(self):
 		for nombre in ("zz-primero", "zz-segundo"):

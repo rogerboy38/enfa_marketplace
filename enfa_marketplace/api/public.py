@@ -414,9 +414,11 @@ def registrar_lead(folio, slug, nombre, telefono, email, origen=None, extras=Non
 	the carrier slug; the JSON-object fields named in `fusionar_json` merge key by key into the stored value, stored
 	keys winning (custom_utm_original: first touch per key). Everything else given updates to the latest: the consent
 	evidence and the current need from the landing (extras), the newest folio, and email_id when a new address comes
-	and no other Lead holds it (ERPNext keeps it unique); custom_folio_cotizacion is never blanked. A known email
-	arriving with another WhatsApp keeps its stored numbers and gets the new one as a timestamped Comment, and a Lead
-	without any number takes the one received (anotar_whatsapp_nuevo; owner decision, instructions-26122503)."""
+	and no other Lead holds it (ERPNext keeps it unique), the replaced address staying on the timeline as a timestamped
+	Comment (anotar_correo_reemplazado; owner option (a), instructions-26122619); custom_folio_cotizacion is never
+	blanked. A known email arriving with another WhatsApp keeps its stored numbers and gets the new one as a
+	timestamped Comment, and a Lead without any number takes the one received (anotar_whatsapp_nuevo; owner
+	decision, instructions-26122503)."""
 	origen = origen or ("Widget" if slug else "Portal")
 	extras = {campo: valor for campo, valor in (extras or {}).items() if valor is not None}
 	existente = None
@@ -434,10 +436,13 @@ def registrar_lead(folio, slug, nombre, telefono, email, origen=None, extras=Non
 		primer_toque = tuple(dict.fromkeys((*PRIMER_TOQUE, *solo_si_vacio)))
 		campos = [campo for campo in (*primer_toque, *fusionar_json) if campo in valores]
 		actuales = frappe.db.get_value("Lead", existente, [*campos, "email_id"], as_dict=True) or {}
-		if email and email != (actuales.get("email_id") or "") and not frappe.db.exists(
+		anterior = actuales.get("email_id") or ""
+		if email and email != anterior and not frappe.db.exists(
 			"Lead", {"email_id": email, "name": ["!=", existente]}
 		):
 			valores["email_id"] = email  # a newly provided address, unless another Lead already holds it
+			if anterior:  # replaced, not first set: the previous address stays on the timeline (owner option (a))
+				anotar_correo_reemplazado(existente, anterior, email, origen)
 		if campos:
 			for campo in primer_toque:
 				if actuales.get(campo):
@@ -510,6 +515,23 @@ def anotar_whatsapp_nuevo(lead, telefono, origen):
 		}
 	).insert(ignore_permissions=True)
 	return {}
+
+
+def anotar_correo_reemplazado(lead, anterior, nuevo, origen):
+	"""A repeat submission that replaces the Lead's email_id (registrar_lead): the previous address is kept on the Lead's
+	timeline as a Comment with the time, the origin and the new address, so the change stays traceable without any
+	other field or version (owner option (a), instructions-26122619). Same pattern as anotar_whatsapp_nuevo."""
+	frappe.get_doc(
+		{
+			"doctype": "Comment",
+			"reference_doctype": "Lead",
+			"reference_name": lead,
+			"comment_type": "Comment",
+			"content": _("Correo reemplazado el {0} desde {1}: antes {2}, ahora {3}.").format(
+				now_datetime().strftime("%Y-%m-%d %H:%M"), origen, anterior, nuevo
+			),
+		}
+	).insert(ignore_permissions=True)
 
 
 # Embeddable widget (/widget/cotizar and the loader script, instructions-26121713/14): Victoria's approved widget,

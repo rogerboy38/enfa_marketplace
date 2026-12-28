@@ -869,7 +869,7 @@ Decisions confirmed by the owner (26121705):
   - `custom_transportista_slug`
   - `vigencia_hasta` = today + 7, which the daily job expires
   - `cliente` empty: it is mandatory only without a public folio (`mandatory_depends_on`), and `crear_viaje` refuses until a customer is assigned
-- With any contact data it creates or updates a Lead (`custom_folio_cotizacion`, `custom_origen_widget`, `custom_transportista_slug`). A returning WhatsApp or email number keeps one Lead, which takes the newest folio.
+- With any contact data it creates or updates a Lead (`custom_folio_cotizacion`, `custom_origen_widget`, `custom_transportista_slug`). A returning WhatsApp or email number keeps one Lead, which takes the newest folio (origin and carrier slug are first-touch, see 16.5).
 - Returns folio, price, distance, duration, validity and `whatsapp_url`.
 
 **"Quiero que me atiendan por WhatsApp":**
@@ -942,7 +942,7 @@ Next: Kapso's "Coticé la ruta / folio" intent calling `buscar_folio_publico`.
   - The hero iframe reports its height to the loader; the popup's close button closes the bubble.
 - **`cotizar_widget`** (guest POST, 10 per 10 minutes per IP, honeypot `sitio_web`):
   - Arguments: `nombre`, `email` (both required), `origen`, `destino`, `tipo_de_unidad` (active), optional `transportista`, `fecha` (not past), `notas`, `peso_kg` (0–80,000).
-  - The Lead (one per email; it takes the newest folio and slug) is saved with a new folio before the estimate.
+  - The Lead (one per email; it takes the newest folio; origin and carrier slug are first-touch, see 16.5) is saved with a new folio before the estimate.
   - Priced: a submitted Cotizacion Flete with that folio (origin Widget/Portal, valid for 7 days).
   - Unpriced (no route, or no cost data for the unit): no Cotizacion Flete; the Lead keeps the folio plus a comment "Solicitud sin tarifa …", and the response has `priced: false`.
   - Returns `{ok, priced, folio, cotizacion, viaje: null, precio_sugerido, moneda, distancia_km, incluye_casetas, origen, destino, tipo_de_unidad, fecha, fecha_larga, vigencia_hasta, whatsapp_url}`. No cost, commission or carrier prices.
