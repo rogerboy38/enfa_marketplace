@@ -379,7 +379,7 @@ Unchanged definitions (12.5 / 12.7) the form also feeds: `custom_transportista_s
 | `custom_utm_original` | merged key by key, stored keys winning |
 | `custom_aviso_aceptado`, `custom_aviso_aceptado_en` | updated to the latest (consent evidence) |
 | `custom_cargas_4_semanas` | updated to the latest when the submission carries one (current need) |
-| `email_id` | takes a newly provided address unless another Lead already holds it |
+| `email_id` | takes a newly provided address unless another Lead already holds it; a timestamped Comment records the replaced address |
 | `mobile_no`, `whatsapp_no` | kept (dedup by mobile finds the stored number); a known e-mail with another WhatsApp gets a timestamped Comment, and a Lead without any number takes the one received |
 | `custom_folio_cotizacion` | never blanked by the landing; the quote forms move it to the newest folio |
 | `first_name` | not changed |
