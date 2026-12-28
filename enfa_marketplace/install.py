@@ -84,6 +84,10 @@ def after_install():
 	# Landing P5 (instructions-26122607): the two service blocks of the platform home and home_page = inicio (OD-1 (a));
 	# idempotent, same reason as above
 	plataforma_inicio.execute()
+	# P7 drivers (instructions-26122617): Driver custom fields + staff access, patch-only (no fixture)
+	from enfa_marketplace.patches.v1_6 import conductores as conductores_p7
+
+	conductores_p7.execute()
 	ensure_datos_maestros()
 
 

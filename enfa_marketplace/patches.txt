@@ -43,3 +43,4 @@ enfa_marketplace.patches.v1_4.usuario_transportista_permlevel
 enfa_marketplace.patches.v1_4.contacto_permiso_rol_all
 enfa_marketplace.patches.v1_4.logo_pagina_transportista_legado
 enfa_marketplace.patches.v1_5.plataforma_inicio
+enfa_marketplace.patches.v1_6.conductores

@@ -11,6 +11,7 @@
   "column_break_viaje",
   "transportista",
   "vehiculo",
+  "conductor",
   "section_carga",
   "carga_cliente",
   "carga_domicilio",
@@ -77,6 +78,13 @@
    "label": "Vehículo",
    "options": "Vehicle",
    "read_only": 1
+  },
+  {
+   "description": "Toma el conductor del viaje; si se indica, debe ser el mismo (P7).",
+   "fieldname": "conductor",
+   "fieldtype": "Link",
+   "label": "Conductor",
+   "options": "Driver"
   },
   {
    "fieldname": "section_carga",
@@ -213,7 +221,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-13 12:00:00.000000",
+ "modified": "2026-12-27 01:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Carta Porte",
