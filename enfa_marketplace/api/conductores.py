@@ -72,6 +72,7 @@ def fila(doc):
 		for r in (doc.get("driving_license_category") or [])
 	]
 	d.alertas = conductores.alertas(doc)
+	d.estado_etiqueta = conductores.etiqueta_estado(d.status)  # review note: Activo / Suspendido / Baja
 	d.bloqueado = any(a["nivel"] == "bloquea" for a in d.alertas)
 	return d
 
@@ -86,7 +87,7 @@ def resumen(supplier):
 		"conductores": lista(supplier),
 		"categorias": conductores.catalogo_categorias(),
 		"dias_aviso": conductores.DIAS_AVISO,
-		"estados": list(conductores.ESTADOS_DRIVER),
+		"estados": [{"valor": e, "etiqueta": conductores.etiqueta_estado(e)} for e in conductores.ESTADOS_DRIVER],
 	}
 
 
@@ -134,6 +135,9 @@ def guardar_conductor(slug=None, datos=None):
 		frappe.throw(_("RFC no válido (12 o 13 caracteres)."), DatosInvalidos)
 	doc.custom_rfc = rfc or None
 	if "categorias" in d:
+		# review F5: a class sent without its date keys keeps the stored dates (the old form sent only the class); a sent
+		# value, even empty, replaces them, and an empty expiry is recomputed from the issuing date + validity
+		previas = {r.get("class"): r for r in (doc.get("driving_license_category") or [])}
 		doc.set("driving_license_category", [])
 		for c in d.get("categorias") or []:
 			c = c if isinstance(c, dict) else {"clase": c}
@@ -141,8 +145,9 @@ def guardar_conductor(slug=None, datos=None):
 			if clase not in conductores.CATEGORIAS:
 				frappe.throw(_("Categoría de licencia no válida: {0}. Use B, C o E.").format(clase or "?"), DatosInvalidos)
 			descripcion, anos = conductores.CATEGORIAS[clase]
-			emision = _fecha(c.get("emision"), _("Expedición de la categoría {0}").format(clase))
-			vence = _fecha(c.get("vence"), _("Vencimiento de la categoría {0}").format(clase))
+			previa = previas.get(clase)
+			emision = _fecha(c.get("emision"), _("Expedición de la categoría {0}").format(clase)) if "emision" in c else (previa.issuing_date if previa else None)
+			vence = _fecha(c.get("vence"), _("Vencimiento de la categoría {0}").format(clase)) if "vence" in c else (previa.expiry_date if previa else None)
 			if emision and not vence:
 				vence = add_years(emision, anos)
 			doc.append(
@@ -164,7 +169,13 @@ def asignar_conductor(slug=None, viaje=None, conductor=None):
 		doc = viaje_del_transportista(cstr(viaje).strip(), supplier)
 	except ErrorEstado:
 		frappe.throw(_("Viaje no encontrado o de otro transportista."), frappe.PermissionError)
-	doc.conductor = cstr(conductor).strip() or None
+	if doc.status == "Cancelado":
+		frappe.throw(_("El viaje está cancelado: no admite conductor."))  # review note
+	conductor = cstr(conductor).strip() or None
+	if conductor and frappe.db.get_value("Driver", conductor, "transporter") != supplier:
+		# review F3: one text for "not yours" and "does not exist", before the link check could name the id
+		frappe.throw(conductores.mensaje_conductor_no_valido())
+	doc.conductor = conductor
 	doc.flags.ignore_permissions = True
 	doc.save()
 	return {

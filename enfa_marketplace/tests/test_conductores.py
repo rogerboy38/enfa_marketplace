@@ -11,7 +11,7 @@ import json
 import frappe
 from frappe.utils import add_days, add_to_date, add_years, get_datetime, today
 
-from enfa_marketplace import conductores
+from enfa_marketplace import conductores, portal
 from enfa_marketplace.api import conductores as api
 from enfa_marketplace.api.public import get_transportista_publico
 from enfa_marketplace.api.transportista import actualizar_estado_operativo
@@ -105,6 +105,14 @@ class TestConductores(BaseLanding):
 
 	def asignar(self, viaje, conductor, usuario=USUARIO_T1):
 		return self.api(usuario, "asignar_conductor", slug=SLUG, viaje=viaje, conductor=conductor)
+
+	def boton_estado(self, usuario, viaje, status):
+		"""The /viajes-abiertos buttons: portal.actualizar_estado_viaje as the carrier's portal user."""
+		frappe.set_user(usuario)
+		try:
+			return portal.actualizar_estado_viaje(viaje, status)
+		finally:
+			frappe.set_user("Administrator")
 
 	# --- tests ----------------------------------------------------------------------------------------------------------
 
@@ -357,3 +365,179 @@ class TestConductores(BaseLanding):
 		# the driver's status never touches the carrier's badge (D6): still Sin verificar, no badge
 		self.assertNotIn("lp-badge--ok", paginas["landing"])
 		self.assertEqual(frappe.db.get_value("Supplier", self.t1, "custom_verificacion_estado"), "Sin verificar")
+
+	# --- review round (instructions-26122623): F1–F5, the cheap notes inside them ---------------------------------------
+
+	def test_f1_botones_de_viajes_abiertos_exigen_conductor(self):
+		"""Review F1: the older En Transito / Entregado buttons (/viajes-abiertos → portal.actualizar_estado_viaje) apply the
+		same driver rule as the operational seam: refused without the required driver on both portal paths, allowed with
+		one; a trip awarded before the switch-on keeps moving."""
+		viaje, _, _ = self.viaje_aceptado()
+		self.assertEqual(viaje.status, "Asignado")
+		self.exigir(1)
+		desde = get_datetime(frappe.db.get_single_value("ENFA Settings", "exigir_conductor_desde"))
+		self.adjudicado_en(viaje.name, add_to_date(desde, minutes=1))
+		with self.assertRaises(conductores.ConductorRequerido) as e:
+			self.boton_estado(USUARIO_T1, viaje.name, "En Transito")
+		self.assertIn("Asigna un conductor", str(e.exception))
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, ["status", "estado_operativo"]), ("Asignado", "Adjudicado"))
+		# the operational seam refuses too: both portal paths, one rule
+		status, r = self.mover_portal(USUARIO_T1, viaje.name, "En camino a recolección")
+		self.assertEqual((status, r["error"]), (200, "conductor_requerido"))
+		# with a driver the first button moves the trip; without one again, the second button is refused as well
+		c = self.conductor()
+		self.asignar(viaje.name, c.name)
+		self.assertEqual(self.boton_estado(USUARIO_T1, viaje.name, "En Transito"), "En Transito")
+		self.asignar(viaje.name, "")
+		with self.assertRaises(conductores.ConductorRequerido):
+			self.boton_estado(USUARIO_T1, viaje.name, "Entregado")
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "En Transito")
+		self.asignar(viaje.name, c.name)
+		self.assertEqual(self.boton_estado(USUARIO_T1, viaje.name, "Entregado"), "Entregado")
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, ["status", "estado_operativo"]), ("Entregado", "Entregado"))
+		# awarded before the switch-on: the buttons work without a driver
+		antes, _, _ = self.viaje_aceptado()
+		self.adjudicado_en(antes.name, add_to_date(desde, days=-1))
+		self.assertEqual(self.boton_estado(USUARIO_T1, antes.name, "En Transito"), "En Transito")
+
+	def test_f2_carta_porte_valida_su_conductor_y_sigue_al_del_viaje(self):
+		"""Review F2: with no trip driver, the carta's own driver passes the assignment rules against the trip's carrier
+		(another carrier's, Suspended, expired or undated are refused); when the trip's driver is assigned or changed later,
+		the trip's cartas follow; clearing the trip's driver leaves them."""
+		sin, _, _ = self.viaje_aceptado()
+		hoy = today()
+		malos = (
+			self.conductor(self.t2, full_name="Zz Ajeno Cp"),
+			self.conductor(status="Suspended", full_name="Zz Susp Cp"),
+			self.conductor(full_name="Zz Vencido Cp", expiry_date=add_days(hoy, -1)),
+			self.conductor(full_name="Zz Sin Apto Cp", custom_apto_medico_vence=None),
+		)
+		for malo in malos:
+			with self.assertRaises(frappe.ValidationError):
+				frappe.get_doc({"doctype": "Carta Porte", "naming_series": "CP-.YYYY.-.#####", "viaje": sin.name, "conductor": malo.name}).insert()
+		self.assertEqual(frappe.db.count("Carta Porte", {"viaje": sin.name}), 0)
+		propio = self.conductor(full_name="Zz Propio Cp")
+		carta = frappe.get_doc({"doctype": "Carta Porte", "naming_series": "CP-.YYYY.-.#####", "viaje": sin.name, "conductor": propio.name}).insert()
+		self.assertEqual(carta.conductor, propio.name)
+		# the trip gets another driver later: the carta follows, and follows again on a change
+		otro = self.conductor(full_name="Zz Otro Cp")
+		self.asignar(sin.name, otro.name)
+		self.assertEqual(frappe.db.get_value("Carta Porte", carta.name, "conductor"), otro.name)
+		tercero = self.conductor(full_name="Zz Tercero Cp")
+		self.asignar(sin.name, tercero.name)
+		self.assertEqual(frappe.db.get_value("Carta Porte", carta.name, "conductor"), tercero.name)
+		carta.reload()
+		carta.conductor = otro.name
+		with self.assertRaises(frappe.ValidationError):
+			carta.save()
+		# clearing the trip's driver leaves the carta's
+		self.asignar(sin.name, "")
+		self.assertEqual(frappe.db.get_value("Carta Porte", carta.name, "conductor"), tercero.name)
+
+	def test_f3_mensaje_generico_sin_nombre_para_conductor_ajeno_o_inexistente(self):
+		"""Review F3: assigning another carrier's driver id or a non-existent id answers one generic text without the
+		driver's name (ids are sequential, so a name would let a carrier list other carriers' drivers); the Desk path too.
+		Review note: a cancelled trip takes no driver through the endpoint."""
+		viaje, _, _ = self.viaje_aceptado()
+		ajeno = self.conductor(self.t2, full_name="Zz Nombre Secreto Ajeno")
+		mensajes = []
+		for malo in (ajeno.name, "HR-DRI-2026-99999"):
+			with self.assertRaises(frappe.ValidationError) as e:
+				self.asignar(viaje.name, malo)
+			mensajes.append(str(e.exception))
+		self.assertEqual(mensajes[0], mensajes[1])
+		self.assertIn("Conductor no válido", mensajes[0])
+		self.assertNotIn("Secreto", mensajes[0])
+		self.assertNotIn(ajeno.name, mensajes[0])
+		self.assertFalse(frappe.db.get_value("Viaje", viaje.name, "conductor"))
+		doc = frappe.get_doc("Viaje", viaje.name)
+		doc.conductor = ajeno.name
+		with self.assertRaises(frappe.ValidationError) as e:
+			doc.save()
+		self.assertNotIn("Secreto", str(e.exception))
+		# a cancelled trip: no driver through the endpoint
+		propio = self.conductor()
+		cancelado, _, _ = self.viaje_aceptado()
+		frappe.db.set_value("Viaje", cancelado.name, "status", "Cancelado")
+		with self.assertRaises(frappe.ValidationError) as e:
+			self.asignar(cancelado.name, propio.name)
+		self.assertIn("cancelado", str(e.exception))
+		self.assertFalse(frappe.db.get_value("Viaje", cancelado.name, "conductor"))
+
+	def test_f4_aviso_visible_sin_conductor_con_la_exigencia_apagada(self):
+		"""Review F4: with exigir_conductor off, a trip without a driver shows "Sin conductor asignado" in its /operacion
+		row and a move past Adjudicado comes back with an aviso on the portal; with a driver, or on a no-op, none. The
+		WhatsApp answer keeps its contract shape (test_whatsapp_api). Review notes: the conductor_requerido message points at
+		the selector of section 8; driver statuses read in Spanish, values unchanged."""
+		v1, _, _ = self.viaje_aceptado()
+		v2, _, _ = self.viaje_aceptado()
+		con, _, _ = self.viaje_aceptado()
+		c = self.conductor()
+		self.conductor(status="Suspended", full_name="Zz Susp Etiqueta")
+		self.asignar(con.name, c.name)
+		self.assertEqual(frappe.db.get_single_value("ENFA Settings", "exigir_conductor"), 0)
+		html = self.html(f"/transportista/{SLUG}/operacion", USUARIO_T1)
+		fila = html.split(f'data-viaje="{v1.name}"', 1)[1].split("</tr>", 1)[0]
+		self.assertIn('<span class="cd-aviso" data-aviso-conductor>Sin conductor asignado</span>', fila)
+		fila_con = html.split(f'data-viaje="{con.name}"', 1)[1].split("</tr>", 1)[0]
+		self.assertNotIn("Sin conductor asignado", fila_con)
+		self.assertIn("selector «Conductor» de esta tabla, sección 8", html)
+		self.assertNotIn("(sección 11)", html)
+		self.assertIn("<td>Activo</td>", html)
+		self.assertIn("<td>Suspendido</td>", html)
+		self.assertNotIn("<td>Active</td>", html)
+		self.assertIn('<option value="Suspended">Suspendido</option>', html)
+		self.assertIn('<option value="Left">Baja</option>', html)
+		self.assertIn("Zz Susp Etiqueta (Suspendido)", html)
+		# the portal move answers with the aviso without a driver, none with one, none on a no-op
+		status, r = self.mover_portal(USUARIO_T1, v1.name, "En camino a recolección")
+		self.assertEqual((status, r["ok"], [a["codigo"] for a in r["avisos"]]), (200, True, ["sin_conductor"]))
+		self.assertIn("sin conductor", r["avisos"][0]["mensaje"])
+		status, r = self.mover_portal(USUARIO_T1, con.name, "Cargado")
+		self.assertEqual((status, r["ok"], r["avisos"]), (200, True, []))
+		status, r = self.mover_portal(USUARIO_T1, v1.name, "En camino a recolección")
+		self.assertEqual((r["ok"], r["avisos"]), (True, []))
+		# the WhatsApp wrapper moves and keeps its answer shape (the Kapso reply is out of scope)
+		status, r = self.mover_bot(v2.name, "Cargado")
+		self.assertEqual((status, r["ok"], r["estado"], "avisos" in r), (200, True, "Cargado", False))
+
+	def test_f5_editar_conductor_conserva_fechas_de_categoria_y_la_vencida_bloquea(self):
+		"""Review F5: an edit that sends a category class without its dates keeps the stored dates; sent dates replace them
+		and an empty expiry is recomputed from the issuing date (B / C 4 years, E 2); the form carries date inputs per
+		category. Review note: an expired category blocks the assignment although the licence's own date is valid."""
+		hoy = today()
+		r = self.api(USUARIO_T1, "guardar_conductor", slug=SLUG, datos=json.dumps({
+			"full_name": NOMBRE, "expiry_date": str(add_days(hoy, 365)), "custom_apto_medico_vence": str(add_days(hoy, 200)),
+			"categorias": [{"clase": "B", "emision": str(add_days(hoy, -100))}, {"clase": "E", "emision": str(add_days(hoy, -30)), "vence": str(add_days(hoy, 500))}],
+		}))
+		esperado = {"B": (str(add_days(hoy, -100)), str(add_years(add_days(hoy, -100), 4))), "E": (str(add_days(hoy, -30)), str(add_days(hoy, 500)))}
+		self.assertEqual({k["clase"]: (k["emision"], k["vence"]) for k in r.categorias}, esperado)
+		# an edit is a full-form save (the licence and medical dates travel every time); the old form sent only the
+		# category classes: their dates are not lost
+		r2 = self.api(USUARIO_T1, "guardar_conductor", slug=SLUG, datos=json.dumps({"name": r.name, "full_name": NOMBRE, "expiry_date": str(add_days(hoy, 365)), "custom_apto_medico_vence": str(add_days(hoy, 200)), "categorias": [{"clase": "B"}, {"clase": "E"}]}))
+		self.assertEqual({k["clase"]: (k["emision"], k["vence"]) for k in r2.categorias}, esperado)
+		# a new issuing date with an empty expiry is recomputed; a sent expiry wins; an absent key keeps the stored value
+		r3 = self.api(USUARIO_T1, "guardar_conductor", slug=SLUG, datos=json.dumps({"name": r.name, "full_name": NOMBRE, "expiry_date": str(add_days(hoy, 365)), "custom_apto_medico_vence": str(add_days(hoy, 200)), "categorias": [
+			{"clase": "B", "emision": str(add_days(hoy, -10)), "vence": ""}, {"clase": "E", "vence": str(add_days(hoy, 20))}]}))
+		self.assertEqual(
+			{k["clase"]: (k["emision"], k["vence"]) for k in r3.categorias},
+			{"B": (str(add_days(hoy, -10)), str(add_years(add_days(hoy, -10), 4))), "E": (str(add_days(hoy, -30)), str(add_days(hoy, 20)))},
+		)
+		self.assertEqual([(a["campo"], a["nivel"]) for a in r3.alertas], [("categoria_E", "aviso")])  # within 30 days: a warning
+		viaje, _, _ = self.viaje_aceptado()
+		rv = self.asignar(viaje.name, r.name)
+		self.assertEqual([a["campo"] for a in rv["avisos"]], ["categoria_E"])
+		self.asignar(viaje.name, "")
+		# an expired category blocks although the licence itself is valid for a year
+		r4 = self.api(USUARIO_T1, "guardar_conductor", slug=SLUG, datos=json.dumps({"name": r.name, "full_name": NOMBRE, "expiry_date": str(add_days(hoy, 365)), "custom_apto_medico_vence": str(add_days(hoy, 200)), "categorias": [{"clase": "B"}, {"clase": "E", "vence": str(add_days(hoy, -1))}]}))
+		self.assertEqual((r4.bloqueado, [a["campo"] for a in r4.alertas if a["nivel"] == "bloquea"]), (True, ["categoria_E"]))
+		with self.assertRaises(frappe.ValidationError) as e:
+			self.asignar(viaje.name, r.name)
+		self.assertIn("Categoría E: venció", str(e.exception))
+		self.assertFalse(frappe.db.get_value("Viaje", viaje.name, "conductor"))
+		# the form offers the dates per category
+		html = self.html(f"/transportista/{SLUG}/operacion", USUARIO_T1)
+		for clase in ("B", "C", "E"):
+			self.assertIn(f'name="categoria_emision_{clase}"', html)
+			self.assertIn(f'name="categoria_vence_{clase}"', html)
+		self.assertIn("Una categoría vencida bloquea la asignación.", html)

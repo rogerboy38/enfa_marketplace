@@ -90,6 +90,9 @@
 .cd-categorias { grid-column: 1 / -1; }
 .cd-alerta { color: #b42318; font-weight: 600; }
 .cd-aviso { color: #b54708; font-weight: 600; }
+.cd-cat { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 4px 0; }
+.cd-cat-fecha { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.cd-cat-fecha input { width: auto; }
 </style>
 
 <div class="op" id="op">
@@ -204,7 +207,7 @@
         <td style="padding-top:10px">{{ v.origen | e }} → {{ v.destino | e }}</td>
         <td style="padding-top:10px">{{ v.fecha_txt }}</td>
         <td style="padding-top:10px"><span class="op-pill{% if not v.siguientes %} ok{% endif %}" data-estado>{{ v.estado_operativo | e }}</span></td>
-        <td>{% if v.siguientes %}<select data-conductor><option value=""{% if not v.conductor %} selected{% endif %}>— Sin conductor —</option>{% for c in conductores.conductores %}<option value="{{ c.name | e }}"{% if c.name == v.conductor %} selected{% endif %}{% if c.name != v.conductor and (c.bloqueado or c.status != 'Active') %} disabled{% endif %}>{{ c.full_name | e }}{% if c.bloqueado %} (bloqueado){% elif c.status != 'Active' %} ({{ c.status | e }}){% endif %}</option>{% endfor %}</select> <button type="button" class="op-btn small" data-asignar>Asignar</button>{% else %}<span class="op-muted">{{ v.conductor_nombre | e if v.conductor_nombre else '—' }}</span>{% endif %}</td>
+        <td>{% if v.siguientes %}<select data-conductor><option value=""{% if not v.conductor %} selected{% endif %}>— Sin conductor —</option>{% for c in conductores.conductores %}<option value="{{ c.name | e }}"{% if c.name == v.conductor %} selected{% endif %}{% if c.name != v.conductor and (c.bloqueado or c.status != 'Active') %} disabled{% endif %}>{{ c.full_name | e }}{% if c.bloqueado %} (bloqueado){% elif c.status != 'Active' %} ({{ c.estado_etiqueta | e }}){% endif %}</option>{% endfor %}</select> <button type="button" class="op-btn small" data-asignar>Asignar</button>{% if v.aviso_conductor %} <span class="cd-aviso" data-aviso-conductor>{{ v.aviso_conductor | e }}</span>{% endif %}{% else %}<span class="op-muted">{{ v.conductor_nombre | e if v.conductor_nombre else '—' }}</span>{% endif %}</td>
         {% if v.siguientes %}
         <td><select data-siguiente>{% for e in v.siguientes %}<option value="{{ e | e }}">{{ e | e }}</option>{% endfor %}</select></td>
         <td><input type="text" data-nota maxlength="140" placeholder="Opcional" class="wide"></td>
@@ -279,7 +282,7 @@
       {% for c in conductores.conductores %}
       <tr data-conductor="{{ c.name | e }}">
         <td class="n" style="text-align:left">{{ c.full_name | e }}</td>
-        <td>{{ c.status | e }}</td>
+        <td>{{ c.estado_etiqueta | e }}</td>
         <td>{{ c.license_number | e if c.license_number else '—' }}</td>
         <td>{{ c.expiry_date or '—' }}</td>
         <td>{{ c.custom_apto_medico_vence or '—' }}</td>
@@ -295,7 +298,7 @@
     <form id="cd-form" class="cd-grid" autocomplete="off">
       <input type="hidden" name="name">
       <label class="pg-campo"><span>Nombre completo *</span><input type="text" name="full_name" maxlength="140" required></label>
-      <label class="pg-campo"><span>Estado</span><select name="status">{% for e in conductores.estados %}<option value="{{ e }}">{{ e }}</option>{% endfor %}</select></label>
+      <label class="pg-campo"><span>Estado</span><select name="status">{% for e in conductores.estados %}<option value="{{ e.valor }}">{{ e.etiqueta }}</option>{% endfor %}</select></label>
       <label class="pg-campo"><span>Teléfono (WhatsApp)</span><input type="text" name="cell_number" maxlength="20" placeholder="+5215512345678"></label>
       <label class="pg-campo"><span>RFC</span><input type="text" name="custom_rfc" maxlength="13"></label>
       <label class="pg-campo"><span>Número de licencia</span><input type="text" name="license_number" maxlength="40"></label>
@@ -303,7 +306,8 @@
       <label class="pg-campo"><span>Licencia: vencimiento *</span><input type="date" name="expiry_date"></label>
       <label class="pg-campo"><span>Apto médico: vencimiento *</span><input type="date" name="custom_apto_medico_vence"></label>
       <fieldset class="pg-campo cd-categorias"><legend>Categorías de licencia federal</legend>
-        {% for k in conductores.categorias %}<label class="pg-check"><input type="checkbox" name="categoria" value="{{ k.clase }}"> <b>{{ k.clase }}</b> · {{ k.descripcion | e }} ({{ k.anos }} años)</label>{% endfor %}
+        {% for k in conductores.categorias %}<div class="cd-cat"><label class="pg-check"><input type="checkbox" name="categoria" value="{{ k.clase }}"> <b>{{ k.clase }}</b> · {{ k.descripcion | e }} ({{ k.anos }} años)</label> <label class="cd-cat-fecha"><span>Expedición</span><input type="date" name="categoria_emision_{{ k.clase }}"></label> <label class="cd-cat-fecha"><span>Vence</span><input type="date" name="categoria_vence_{{ k.clase }}"></label></div>{% endfor %}
+        <p class="op-muted" style="margin:6px 0 0">Si dejas «Vence» vacío, se calcula desde la expedición con la vigencia de la categoría (B y C: 4 años; E: 2 años). Una categoría vencida bloquea la asignación.</p>
       </fieldset>
       <div class="op-actions">
         <button type="submit" class="op-btn primary" id="cd-guardar">Guardar conductor</button>
@@ -521,10 +525,14 @@ document.querySelectorAll("[data-avanzar]").forEach((btn) => {
       method: "enfa_marketplace.api.transportista.actualizar_estado_operativo", type: "POST",
       args: { viaje: fila.dataset.viaje, estado: fila.querySelector("[data-siguiente]").value, nota: fila.querySelector("[data-nota]").value },
     }).then(({ message: r }) => {
-      if (r && r.ok) { msg.textContent = `${r.viaje}: ${r.estado_operativo}.`; window.location.reload(); return; }
+      if (r && r.ok) {
+        const avisos = (r.avisos || []).map((a) => a.mensaje).join(" · ");  // review F4
+        msg.textContent = `${r.viaje}: ${r.estado_operativo}.` + (avisos ? ` Aviso: ${avisos}` : "");
+        setTimeout(() => window.location.reload(), avisos ? 1800 : 0); return;
+      }
       msg.textContent = r && r.error === "transicion_invalida"
         ? `No se puede pasar de «${r.estado_actual}» a «${r.estado_solicitado}».`
-        : (r && r.error === "conductor_requerido" ? "Asigna un conductor al viaje antes de avanzar (sección 11)." : "No se pudo actualizar el viaje.");
+        : (r && r.error === "conductor_requerido" ? "Asigna un conductor al viaje antes de avanzar (selector «Conductor» de esta tabla, sección 8)." : "No se pudo actualizar el viaje.");
     }).catch(() => { msg.textContent = "No se pudo actualizar el viaje."; }).always(() => { btn.disabled = false; });
   });
 });
@@ -823,8 +831,12 @@ document.querySelectorAll("[data-avanzar]").forEach((btn) => {
     form.name.value = c ? c.name : "";
     campos.forEach((k) => { form[k].value = c && c[k] ? c[k] : ""; });
     form.status.value = c ? c.status : "Active";
-    const clases = new Set((c ? c.categorias : []).map((k) => k.clase));
-    form.querySelectorAll('input[name="categoria"]').forEach((i) => { i.checked = clases.has(i.value); });
+    const cats = new Map((c ? c.categorias : []).map((k) => [k.clase, k]));  // review F5: dates per category
+    form.querySelectorAll('input[name="categoria"]').forEach((i) => {
+      const k = cats.get(i.value); i.checked = !!k;
+      form[`categoria_emision_${i.value}`].value = k && k.emision ? k.emision : "";
+      form[`categoria_vence_${i.value}`].value = k && k.vence ? k.vence : "";
+    });
     titulo.textContent = c ? `Editar: ${c.full_name}` : "Nuevo conductor";
     cancelar.hidden = !c;
   };
@@ -836,7 +848,7 @@ document.querySelectorAll("[data-avanzar]").forEach((btn) => {
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const datos = { name: form.name.value, status: form.status.value,
-      categorias: Array.from(form.querySelectorAll('input[name="categoria"]:checked')).map((i) => ({ clase: i.value })) };
+      categorias: Array.from(form.querySelectorAll('input[name="categoria"]:checked')).map((i) => ({ clase: i.value, emision: form[`categoria_emision_${i.value}`].value, vence: form[`categoria_vence_${i.value}`].value })) };
     campos.forEach((k) => { datos[k] = form[k].value; });
     const btn = document.getElementById("cd-guardar"); btn.disabled = true; msg.textContent = "Guardando…"; caja("", "");
     frappe.call({ method: "enfa_marketplace.api.conductores.guardar_conductor", type: "POST", args: { slug, datos: JSON.stringify(datos) } })

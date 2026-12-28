@@ -54,6 +54,7 @@ class Viaje(Document):
 			self.sincronizar_seguimiento()
 		if before:
 			comisiones.al_cambiar_estado(self, before.status)
+		conductores.sincronizar_conductor_cartas(self)  # P7 (review F2): the trip's cartas porte follow a new or changed driver
 
 	def sincronizar_seguimiento(self):
 		"""Shared tracking: the trip's Sales Order (all of them when Consolidado) shows the trip status."""

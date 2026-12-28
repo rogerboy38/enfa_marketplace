@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_datetime, now_datetime
 
-from enfa_marketplace import comisiones
+from enfa_marketplace import comisiones, conductores
 
 
 def get_party(party_type, user=None):
@@ -106,6 +106,9 @@ def actualizar_estado_viaje(viaje, status):
 		frappe.throw(_("Este viaje no está asignado a usted."), frappe.PermissionError)
 	if TRANSICIONES_TRANSPORTISTA.get(doc.status) != status:
 		frappe.throw(_("No se puede pasar el viaje de {0} a {1}.").format(_(doc.status), _(status)))
+	if conductores.conductor_requerido(doc):
+		# P7 (spec 16.4; review F1): the driver rule of api.transportista.avanzar_estado_operativo on the older buttons too
+		frappe.throw(conductores.mensaje_conductor_requerido(), conductores.ConductorRequerido)
 	doc.status = status
 	doc.flags.ignore_permissions = True
 	doc.save()

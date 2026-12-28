@@ -1055,6 +1055,8 @@ Carried from v5: `v1_1.rol_operaciones`, `v1_1.default_umbral_aviso_precio` and 
 
 Landing pages (2026-12-24 → 2026-12-26, section 16): `v1_3.pagina_transportista_inicial` (P1: creates the missing Supplier custom fields before the fixtures sync, backfills `custom_verificacion_estado`, seeds a Pagina Transportista for every published carrier and the Landing Plataforma structure; also run by `after_install`), `v1_4.usuario_transportista_permlevel` (PR #5), `v1_4.contacto_permiso_rol_all` (PR #7), `v1_4.logo_pagina_transportista_legado` (P4), `v1_5.plataforma_inicio` (P5: services seed, `home_page = inicio` when empty or `login`, `app_name = ENFA` when empty or `Frappe`, the two contact menu rows retargeted to the profile anchors, the step-2 copy; also run by `after_install`). All idempotent; a deploy that touches the bundles also needs `bench build --production --app enfa_marketplace`.
 
+P7 drivers (2026-12-27, section 17): `v1_6.conductores` creates the two Driver Custom Fields `custom_rfc` and `custom_apto_medico_vence` with `create_custom_fields(update=False)` (patch + `install.after_install`, like `User.custom_transportista`; not fixtures) and the Custom DocPerm rows that give System Manager (all) and Operaciones (read / write / create) Desk access to Driver, which ERPNext ships with Fleet / Delivery roles only. Idempotent. `Viaje.conductor`, `Carta Porte.conductor` and the ENFA Settings fields are DocType JSON (model sync).
+
 ### 14.2 Tests (F8)
 
 Run on a clean Frappe/ERPNext **v16** bench (Python 3.14), `bench --site test.local run-tests --app enfa_marketplace`, 2026-12-14: **36 tests, all pass** (4 in `test_cotizacion_flete.py`, 32 in `tests/`).
@@ -1067,6 +1069,8 @@ Run on a clean Frappe/ERPNext **v16** bench (Python 3.14), `bench --site test.lo
 | `tests/test_modelo_negocio_v6.py` | field and default; tier follows the Company and is fixed at acceptance; Reseller PO + SO net with the right rates; Reseller price without estimate uses the unit margin; margin alert only on the timeline; portal never shows `tarifa` in either model; carrier sees no fee on Reseller; matrix validations; resolver specificity, priority and model filter; Reseller SI and PI take the matrix; no rule → `custom_revision_fiscal = 1`; Marketplace commission uses its rule and `comision_enfa`; fallback to the Configuracion Plataforma template; only System Manager changes `comision_enfa` |
 
 Landing pages (section 16.8), run on enfa-fresh (Frappe 16.17.5, Python 3.14) at every phase and at the merged head `562e63b` on 2026-12-26: **353 tests, all pass** for the whole app; `test_landing` 25, `test_landing_form` 18, `test_landing_editor` 23, `test_public_api` 14, `test_verificacion` 21, `test_inicio` 18, `test_operacion` 14, `test_install_seed` 1, plus `test_colores` (8) in plain Python.
+
+P7 drivers (section 17.7): `tests/test_conductores.py` (14 cases) on enfa-fresh, migrated with the branch; the whole app suite is run at every P7 head (counts in PR #17).
 
 Still PROPOSED from v5 14: Carta Porte tests (11 is not built), patch idempotence tests, CI workflow on PRs to `main`.
 
@@ -1171,11 +1175,50 @@ Fields: `perfil` (`Necesito transporte` / `Soy transportista`), `pais` + `whatsa
 - [ ] Deploy order for any commit that touches the bundles: backup → checkout → `bench build --production --app enfa_marketplace` (minified bundles; TEST was built without `--production` and serves unminified files) → `bench migrate` (patches `v1_3` … `v1_5`, idempotent) → `clear-cache` → restart → confirm that nginx serves the assets compressed (gzip / brotli) → verify.
 - [ ] Kapso: `ENFA Settings.aviso_alta_manual_por_whatsapp` is off on TEST; decide for production. `bloqueo_meta_habilitado` stays 0.
 - [ ] Performance and visual stability on the production host: the P6 lab run on VM3 (TEST dev server: unminified bundles, no compression, ~3.8 MB per page by VM3's own measurement) scores accessibility 96–100, best practices 100, SEO 100, and mobile performance 23 / 40 with the menu as shipped. Comet's lab, mobile medians (home / landing): 67 / 63 minified without compression, menu as shipped; 83 / 81 minified and compressed, menu as shipped; 98 / 96 minified and compressed, menu closed by default. Comet's builds weigh ~2.4 MB minified and ~0.58 MB compressed; Comet never scored an unminified build. Compression alone does not reach 85 (83 / 81): the menu fix (F-P6-1 in the QA report) is what passes it. Production therefore needs `bench build --production`, compression on, and the menu fix; the Frappe bundle weight itself is a separate follow-up.
-- [ ] P7 drivers (not built); branch cleanup after the merges; the Supplier-rename page-orphan ticket; the TEST orphan purge; the disposable `enfa-f1` site.
+- [ ] P7 drivers: built on `feat/conductores` (PR #17, section 17; its deploy needs `bench migrate`); branch cleanup after the merges; the Supplier-rename page-orphan ticket; the TEST orphan purge; the disposable `enfa-f1` site.
 
 ### 16.8 Tests
 
 Landing modules (`enfa_marketplace/tests/`): `test_landing` 25, `test_landing_form` 18, `test_landing_editor` 23, `test_public_api` 14, `test_verificacion` 21, `test_inicio` 18, `test_operacion` 14, `test_install_seed` 1 (134 Frappe tests) plus `test_colores` (8, plain Python: `python3 enfa_marketplace/tests/test_colores.py`): 142 in all. The whole app suite on enfa-fresh at the merged head `562e63b`: 353 tests, all pass (the suite header and exit of each run are in the PR comments).
+
+## 17. Drivers (P7) **[BUILT 2026-12-27 on `feat/conductores`, PR #17; landing spec 16; decision D8]**
+
+ERPNext's standard `Driver` is the record: a carrier owns its drivers through `Driver.transporter` (Supplier), and an owner-operator (hombre-camión) registers himself as a driver of his own Supplier. No driver login in this version: the carrier manages its drivers from `/transportista/<slug>/operacion` ("11. Conductores") and assigns one per awarded trip ("8. Viajes adjudicados"). Review round (instructions-26122623, F1–F5 and notes) folded in below.
+
+### 17.1 Data model
+
+- **Driver** (ERPNext): `full_name`, `status` Active / Suspended / Left (shown in Spanish as Activo / Suspendido / Baja), `transporter`, `cell_number`, `license_number`, `issuing_date`, `expiry_date`, child `Driving License Category` (`class`, `description`, `issuing_date`, `expiry_date`). Two Custom Fields by patch `v1_6.conductores` (also `install.after_install`; not fixtures): `custom_rfc` (Data 13, after `cell_number`) and `custom_apto_medico_vence` (Date, after `expiry_date`): the EXPIRY DATE of the medical fitness only; the medical document is health data and is never stored. Custom DocPerm: System Manager all, Operaciones read / write / create; a carrier never holds a DocType permission (the portal endpoints check the owner and write with `ignore_permissions`).
+- **`Viaje.conductor`** and **`Carta Porte.conductor`**: Link Driver, optional (DocType JSON, after `vehiculo`).
+- **ENFA Settings**: `exigir_conductor` (Check, default 0) and `exigir_conductor_desde` (Datetime, read-only; stamped by the controller when the check is switched on, cleared when it is switched off, so a later switch-on opens a new window).
+
+### 17.2 Rules (landing spec 16.4)
+
+- **Assignment** (`conductores.validar_asignacion`; run when `Viaje.conductor` changes, from the portal endpoint and from a Desk save): the driver must belong to the trip's awarded carrier and be Active; the licence and the medical fitness must be dated and current; an expired licence category blocks too, even when the licence's own date is valid (review note); a date within 30 days only warns (`avisos` in the endpoint's answer). "Not yours" and "does not exist" share one generic text without the driver's name, because Driver ids are sequential (review F3). A cancelled trip takes no driver through the endpoint (review note). Older trips keep saving without a driver, and a driver whose dates expired after the assignment does not stop the trip from saving: only a change of driver is checked.
+- **Carta Porte**: takes the trip's driver; when both name one they must match; a trip without a driver accepts the carta's own driver only after the same assignment rules against the trip's awarded carrier (review F2); when the trip's driver is assigned or changed later, the trip's cartas follow (`Viaje.on_update`); clearing the trip's driver leaves them as they are.
+- **`exigir_conductor = 1`**: a trip awarded at or after `exigir_conductor_desde` (the bitácora row that set Adjudicado) cannot move past Adjudicado without a driver. `api.transportista.avanzar_estado_operativo`, the one implementation behind the portal method and the WhatsApp wrapper, answers `{"error": "conductor_requerido"}` for every later state (moves may skip steps), and the older `/viajes-abiertos` buttons (`portal.actualizar_estado_viaje`, En Transito / Entregado) refuse with the same rule (review F1). **`= 0`**: the move goes on, with a visible "Sin conductor asignado" in the trip's /operacion row and an `avisos` entry `sin_conductor` in the answer of both channels (review F4).
+- **Privacy**: nothing about a driver (name, phone, RFC, licence, id) on the public landing, the home, the public API or the customer's trip page; the driver's status never touches the carrier's Verificado badge (D6).
+
+### 17.3 Licence categories (landing spec 16.3)
+
+`conductores.CATEGORIAS`: **B** federal cargo except double-articulated and hazardous materials, 4 years; **C** two- and three-axle trucks (rabón, tortón), no hazardous materials, 4 years; **E** double-articulated or hazardous materials, 2 years. ERPNext keeps `Driving License Category.class` as free text; the app accepts only B / C / E, writes the description and fills a missing expiry from the issuing date plus the validity. The portal form carries issuing and expiry dates per category, and an edit that sends a class without its dates keeps the stored ones (review F5).
+
+### 17.4 Endpoints and portal
+
+`api.conductores.listar_conductores(slug)`, `guardar_conductor(slug, datos)` (JSON: name, status, phone in E.164, RFC, licence number and dates, medical expiry date, `categorias` [{clase, emision, vence}]), `asignar_conductor(slug, viaje, conductor)` (empty `conductor` clears it; returns `{ok, viaje, conductor, nombre, avisos}`). Owner = `api.portal.supplier_del_usuario` (guest or another carrier → 403). Section 11 of /operacion: the carrier's drivers with Spanish statuses, categories and alerts, the create / edit form with the dates per category, the owner-operator note and the privacy note. Section 8: a driver selector per awarded trip (blocked drivers disabled) with the "Sin conductor asignado" warning; the `conductor_requerido` message points at that selector.
+
+### 17.5 Gates
+
+- The published Aviso Privacidad must cover driver data before any real driver is entered; until then invented test drivers only (TEST has none).
+- The Kapso workflow reply for `conductor_requerido` (and for the `sin_conductor` aviso) must exist before `exigir_conductor` is switched on; the reply text lives outside this repo.
+- Deploy: `bench migrate` (DocType JSON sync + patch `v1_6.conductores`), no build, `clear-cache`, restart.
+
+### 17.6 Out of scope
+
+Driver job board, driver app, GPS tracking, a customer-facing driver name, the public count of drivers with a current federal licence (it needs a staff-review mark on the licence), a Desk link filter on `Viaje.conductor` (the rule is enforced server-side).
+
+### 17.7 Tests
+
+`tests/test_conductores.py` (14): own drivers only (list / create / edit; other carrier and guest → 403; category, RFC, phone and date validation) · another carrier's or a non-Active driver cannot be assigned (portal and Desk) · expired or missing dates block, 30 days ahead warns, 31 days is silent · older trips save without a driver · `exigir_conductor` off and on across the portal and the WhatsApp channel · Carta Porte follows the trip's driver · the /operacion page · nothing about a driver in public or for the customer · review F1 (the /viajes-abiertos buttons) · F2 (carta's own driver validated; cartas follow the trip's driver) · F3 (one generic text; cancelled trip) · F4 (warning and aviso with the setting off; message pointer; Spanish statuses) · F5 (category dates kept and recomputed; an expired category blocks; dates in the form).
 
 ## Appendix: sources consulted (2026-12-13/14)
 
