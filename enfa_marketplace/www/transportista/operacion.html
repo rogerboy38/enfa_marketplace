@@ -307,7 +307,7 @@
       <label class="pg-campo"><span>Apto médico: vencimiento *</span><input type="date" name="custom_apto_medico_vence"></label>
       <fieldset class="pg-campo cd-categorias"><legend>Categorías de licencia federal</legend>
         {% for k in conductores.categorias %}<div class="cd-cat"><label class="pg-check"><input type="checkbox" name="categoria" value="{{ k.clase }}"> <b>{{ k.clase }}</b> · {{ k.descripcion | e }} ({{ k.anos }} años)</label> <label class="cd-cat-fecha"><span>Expedición</span><input type="date" name="categoria_emision_{{ k.clase }}"></label> <label class="cd-cat-fecha"><span>Vence</span><input type="date" name="categoria_vence_{{ k.clase }}"></label></div>{% endfor %}
-        <p class="op-muted" style="margin:6px 0 0">Si dejas «Vence» vacío, se calcula desde la expedición con la vigencia de la categoría (B y C: 4 años; E: 2 años). Una categoría vencida bloquea la asignación.</p>
+        <p class="op-muted" style="margin:6px 0 0">Si dejas «Vence» vacío, se calcula desde la expedición con la vigencia de la categoría (B y C: 4 años; E: 2 años). Una categoría vencida bloquea la asignación. Al desmarcar una categoría, al guardar se elimina junto con sus fechas.</p>
       </fieldset>
       <div class="op-actions">
         <button type="submit" class="op-btn primary" id="cd-guardar">Guardar conductor</button>

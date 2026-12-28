@@ -541,3 +541,58 @@ class TestConductores(BaseLanding):
 			self.assertIn(f'name="categoria_emision_{clase}"', html)
 			self.assertIn(f'name="categoria_vence_{clase}"', html)
 		self.assertIn("Una categoría vencida bloquea la asignación.", html)
+
+	def test_n1_carta_guardada_sigue_guardando_si_su_conductor_vence_o_se_da_de_baja(self):
+		"""Review N1: a saved carta porte of a trip without a driver is re-checked only when its driver or its trip changes
+		(like Viaje): an expired licence, an expired medical fitness, a driver on Baja (Left) and a trip driver cleared
+		before the expiry all leave the carta editable; a change of driver or of trip runs the rules again."""
+		hoy = today()
+
+		def carta_con(conductor):
+			sin, _, _ = self.viaje_aceptado()
+			return frappe.get_doc({"doctype": "Carta Porte", "naming_series": "CP-.YYYY.-.#####", "viaje": sin.name, "conductor": conductor.name}).insert()
+
+		def editar(carta, texto):
+			carta.reload()
+			carta.descripcion_mercancia = texto
+			carta.save()
+			return frappe.db.get_value("Carta Porte", carta.name, ["descripcion_mercancia", "conductor"])
+
+		casos = {
+			"licencia": {"expiry_date": add_days(hoy, -1)},
+			"apto": {"custom_apto_medico_vence": add_days(hoy, -1)},
+			"baja": {"status": "Left"},
+		}
+		for caso, cambios in casos.items():
+			c = self.conductor(full_name=f"Zz N1 {caso}")
+			carta = carta_con(c)
+			frappe.db.set_value("Driver", c.name, cambios)
+			self.assertTrue(conductores.bloqueos(frappe.get_doc("Driver", c.name)) or caso == "baja")
+			self.assertEqual(editar(carta, f"Editada {caso}"), (f"Editada {caso}", c.name))
+		# the trip's driver cleared, then expired: the carta keeps him and still saves
+		viaje, _, _ = self.viaje_aceptado()
+		c = self.conductor(full_name="Zz N1 Quitado")
+		self.asignar(viaje.name, c.name)
+		carta = frappe.get_doc({"doctype": "Carta Porte", "naming_series": "CP-.YYYY.-.#####", "viaje": viaje.name}).insert()
+		self.assertEqual(carta.conductor, c.name)
+		self.asignar(viaje.name, "")
+		frappe.db.set_value("Driver", c.name, "expiry_date", add_days(hoy, -1))
+		self.assertEqual(editar(carta, "Editada sin conductor en el viaje"), ("Editada sin conductor en el viaje", c.name))
+		# a change of driver runs the rules again: a valid one is taken, the expired one is refused as a new choice
+		otro = self.conductor(full_name="Zz N1 Otro")
+		carta.reload()
+		carta.conductor = otro.name
+		carta.save()
+		self.assertEqual(frappe.db.get_value("Carta Porte", carta.name, "conductor"), otro.name)
+		carta.reload()
+		carta.conductor = c.name
+		with self.assertRaises(frappe.ValidationError):
+			carta.save()
+		# a change of trip runs them again too
+		otro_viaje, _, _ = self.viaje_aceptado()
+		frappe.db.set_value("Driver", otro.name, "expiry_date", add_days(hoy, -1))
+		carta.reload()
+		carta.viaje = otro_viaje.name
+		with self.assertRaises(frappe.ValidationError):
+			carta.save()
+		self.assertEqual(frappe.db.get_value("Carta Porte", carta.name, ["viaje", "conductor"]), (viaje.name, otro.name))

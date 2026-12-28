@@ -169,7 +169,8 @@ def validar_conductor_viaje(doc):
 def validar_conductor_carta_porte(doc):
 	"""Carta Porte.validate: defaults to the trip's driver; when both name one they must match. A trip without a driver
 	(older trips) accepts the carta's own driver only after the assignment rules against the trip's awarded carrier
-	(review F2: own, Active, dated and current)."""
+	(review F2: own, Active, dated and current), checked only when the carta's driver or its trip changes (review N1):
+	a saved carta keeps saving when its driver's dates expire or he leaves later, as a trip does."""
 	viaje = frappe.db.get_value("Viaje", doc.viaje, ["conductor", "transportista"], as_dict=True) if doc.viaje else None
 	del_viaje = viaje.conductor if viaje else None
 	if not doc.conductor:
@@ -182,6 +183,12 @@ def validar_conductor_carta_porte(doc):
 					nombre_conductor(doc.conductor), nombre_conductor(del_viaje)
 				)
 			)
+		return
+	# review N1: like validar_conductor_viaje, the carta's own driver is checked only when it is new or changed, or when
+	# the carta moves to another trip; spec 16.4 blocks new assignments only, so a saved carta whose driver's licence or
+	# medical fitness expired, or who left, since then still saves (staff can correct its other fields)
+	antes = doc.get_doc_before_save()
+	if antes and antes.conductor == doc.conductor and antes.viaje == doc.viaje:
 		return
 	validar_asignacion(viaje.transportista if viaje else None, doc.conductor)
 

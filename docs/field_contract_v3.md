@@ -456,13 +456,13 @@ Standard Driver fields the app relies on: `full_name` (required), `status` (Acti
 | DocType | Field | Type | Notes |
 |---|---|---|---|
 | Viaje | `conductor` | Link Driver, optional (JSON, after `vehiculo`) | Validated only when it changes: the trip's awarded carrier's driver, Active, licence / medical / categories dated and current (`conductores.validar_asignacion`). Clearing is always allowed. Older trips save without one. |
-| Carta Porte | `conductor` | Link Driver, optional (JSON, after `vehiculo`) | Defaults to the trip's driver; must match it when both are set; a trip without a driver accepts the carta's own after the same assignment rules (review F2); follows the trip's driver when it is assigned or changed later (`Viaje.on_update`). |
+| Carta Porte | `conductor` | Link Driver, optional (JSON, after `vehiculo`) | Defaults to the trip's driver; must match it when both are set; a trip without a driver accepts the carta's own after the same assignment rules, checked only when the carta's driver or its trip changes, so a saved carta keeps saving when its driver expires or leaves later (review F2 / N1); follows the trip's driver when it is assigned or changed later (`Viaje.on_update`). |
 
 ### 10.3 ENFA Settings
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `exigir_conductor` | Check | 0 | At 1, a trip awarded at or after `exigir_conductor_desde` cannot move past Adjudicado without a driver: `{"error": "conductor_requerido"}` from `api.transportista.avanzar_estado_operativo` (portal and WhatsApp) and the same refusal on the `/viajes-abiertos` buttons (review F1). At 0 the move goes on with an `avisos` entry `sin_conductor` and a visible warning in the /operacion row (review F4). Stays 0 until the Kapso reply exists. |
+| `exigir_conductor` | Check | 0 | At 1, a trip awarded at or after `exigir_conductor_desde` cannot move past Adjudicado without a driver: `{"error": "conductor_requerido"}` from `api.transportista.avanzar_estado_operativo` (portal and WhatsApp) and the same refusal on the `/viajes-abiertos` buttons (review F1). At 0 the move goes on; the portal answer carries an `avisos` entry `sin_conductor` and the /operacion row shows a visible warning (review F4); portal only: the WhatsApp answer is unchanged and the `/viajes-abiertos` buttons move with no warning. Stays 0 until the Kapso reply exists. |
 | `exigir_conductor_desde` | Datetime, read-only | empty | Stamped by the controller when `exigir_conductor` is switched on; cleared when switched off. An empty Single Datetime reads back as `0001-01-01` through `get_single_value`: read the Single document and treat a year before 2000 as unset. |
 
 ### 10.4 Licence categories (`conductores.CATEGORIAS`, landing spec 16.3)
@@ -473,7 +473,7 @@ Standard Driver fields the app relies on: `full_name` (required), `status` (Acti
 | C | Camiones de dos y tres ejes (rabón, tortón), sin materiales peligrosos | 4 years |
 | E | Doble articulado o materiales peligrosos | 2 years |
 
-Stored in ERPNext's `Driving License Category` rows (`class` is free text; the app accepts only B / C / E and writes the description). A category sent with an issuing date and no expiry gets issuing date + validity; a class sent without dates keeps the stored dates (review F5); an expired category blocks the assignment and one within 30 days warns (review note).
+Stored in ERPNext's `Driving License Category` rows (`class` is free text; the app accepts only B / C / E and writes the description). A category sent with an issuing date and no expiry gets issuing date + validity; a class sent without dates keeps the stored dates (review F5); an expired category blocks the assignment and one within 30 days warns (review note). Unticking a category in the form removes its row and its dates on save (the form says so).
 
 ### 10.5 Gates and out of scope
 
