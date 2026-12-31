@@ -3,10 +3,12 @@
 
 """Carrier admin workspace, Phase 2B-1 (instructions-26123009): schema, multi-carrier L3 rule, two-level costs and
 profitability, closing-flow model and endpoints, carry-overs of Comet's PR #20 review; the fixes of Comet's PR #21
-review and the owner's rulings (instructions-26123010: D1–D4, Rulings 2–5). Every test rolls back."""
+review and the owner's rulings (instructions-26123010: D1–D4, Rulings 2–5) and the N1–N3 fixes with the Ruling 4
+extension (instructions-26123011). Every test rolls back."""
 
 import base64
 import json
+from datetime import datetime
 
 import frappe
 from frappe.utils import add_days, flt, getdate, today
@@ -573,6 +575,50 @@ class TestGastos(BaseDatos):
 		self.assertEqual(modelo.fijos_mensuales(self.t1), 32500.0)
 
 
+	def test_n2_km_por_dia_negativo_400(self):
+		"""N2: below 0 → 400 (so do decimals, booleans, text and values above 5000); 0 or empty inherit; 1–5000 set."""
+		for malo in (-5, "-5", -1, 5001, "5001", 2.5, "2.5", True, "abc", "9" * 50):
+			self.assert400(self.como, USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, km_por_dia=malo)
+		self.assertIn("negativos", str(self.assert400(self.como, USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, km_por_dia=-5)))
+		self.assertEqual(frappe.db.get_value("Supplier", self.t1, modelo.CAMPO_KM), 0)  # nothing saved
+		self.assertEqual((modelo.km_por_dia_valido(0), modelo.km_por_dia_valido("0"), modelo.km_por_dia_valido("")), (None, None, None))
+		self.assertEqual((modelo.km_por_dia_valido(1), modelo.km_por_dia_valido("5000")), (1, 5000))
+		self.assertRaises(DatosInvalidos, modelo.km_por_dia_valido, -1)
+
+	def test_n3_entrada_malformada_400_y_nada_guardado(self):
+		"""N3: crafted input answers 400, never 500: numbers or objects in text fields, huge integers, date-times with a
+		timezone, non-text ids."""
+		viaje = self.viaje_t1()
+
+		def guardar(filas, **kw):
+			return self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, viaje.name, filas, **kw)
+
+		for fila in ({"concepto": 5}, {"concepto": "Casetas", "notas": 7}, {"concepto": "Casetas", "modo": 1}, {"concepto": ["Casetas"]},
+		             {"concepto": "Casetas", "notas": {"a": 1}}, {"concepto": True}):
+			self.assertIn("debe ser texto", str(self.assert400(guardar, json.dumps([fila]))), fila)
+		self.assertIn("debe ser texto", str(self.assert400(guardar, None, caja=123)))
+		self.assert400(self.como, USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, json.dumps([{"concepto": "Seguro", "descripcion": 9}]))
+		# huge integers: too large for a float, and beyond Python's own int-parsing limit (a JSON error)
+		self.assertIn("no es un número válido", str(self.assert400(guardar, '[{"concepto": "Casetas", "importe": 1' + "0" * 400 + "}]")))
+		self.assertIn("JSON", str(self.assert400(guardar, '[{"concepto": "Casetas", "importe": 1' + "0" * 5000 + "}]")))
+		self.assert400(guardar, json.dumps([{"concepto": "Casetas", "importe": "1" + "0" * 60}]))
+		# a date-time with a timezone (what JS toISOString() sends) is refused; the naive local form is taken, T or space
+		for con_zona in ("2026-12-20T10:00:00Z", "2026-12-20T10:00:00+05:00", "2026-12-20 10:00:00-06:00"):
+			self.assertIn("sin zona horaria", str(self.assert400(guardar, None, fecha_carga_hora=con_zona)), con_zona)
+		self.assert400(guardar, None, fecha_descarga_hora=20261220)
+		self.assert400(guardar, None, fecha_descarga_hora="2026-12-20 10:00:00." + "0" * 40)  # over 40 characters
+		guardar(None, fecha_descarga_hora="  2026-12-20 10:00:00  ")  # surrounding spaces are harmless
+		self.assertEqual(frappe.get_doc("Viaje", viaje.name).gastos, [])
+		self.assertFalse(frappe.db.get_value("Viaje", viaje.name, "fecha_carga_hora"))
+		guardar(None, fecha_carga_hora="2026-12-20T10:00:00", fecha_descarga_hora="2026-12-21 08:30:00")
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, ["fecha_carga_hora", "fecha_descarga_hora"]),
+		                 (datetime(2026, 12, 20, 10, 0), datetime(2026, 12, 21, 8, 30)))
+		# a non-text slug or trip id is a wrong id (403 / 404), never a 500
+		self.assertRaises(frappe.PermissionError, self.como, USUARIO_T1, api_gastos.gastos_fijos, 12345)
+		self.assertRaises(frappe.DoesNotExistError, self.como, "Administrator", api_gastos.gastos_fijos, 12345)
+		self.assertRaises(frappe.DoesNotExistError, self.como, USUARIO_T1, api_gastos.gastos_viaje, 12345)
+
+
 # ---------------------------------------------------------------- D. closing flow and documents
 class TestCierre(BaseDatos):
 	def test_subir_y_descargar_documentos(self):
@@ -789,6 +835,91 @@ class TestCierre(BaseDatos):
 		doc.save()
 		doc = frappe.get_doc("Viaje", d.name)
 		self.assertEqual((doc.cerrado_por, doc.cerrado_por_transportista_en, doc.fecha_cierre), (None, None, None))
+
+
+	def test_n1_cerrado_por_solo_en_la_transicion(self):
+		"""N1: cerrado_por is written on the closing transition only; a later save of a closed trip never fills it."""
+		sm = self.usuario_sistema("zz.datos.sm5@test.enfa", ["System Manager"])
+		v = self.entregar(self.viaje_t1())
+		self.subir(USUARIO_T1, v.name)
+		self.como(USUARIO_T1, api_cierre.cerrar_viaje, v.name, "No")
+		self.assertEqual(frappe.db.get_value("Viaje", v.name, "cerrado_por"), USUARIO_T1)
+		# a trip closed before the field existed: empty; a staff correction and a Desk save must leave it empty
+		frappe.db.set_value("Viaje", v.name, {"cerrado_por": None, "cerrado_por_transportista_en": None})
+		self.como(sm, api_gastos.guardar_gastos_viaje, v.name, json.dumps([{"concepto": "Casetas", "importe": 10}]), slug=SLUG)
+		self.assertFalse(frappe.db.get_value("Viaje", v.name, "cerrado_por"))
+		doc = frappe.get_doc("Viaje", v.name)
+		doc.comentario = "nota del Desk"
+		doc.save()
+		self.assertEqual(frappe.db.get_value("Viaje", v.name, ["status", "cerrado_por", "cerrado_por_transportista_en"]), ("Cerrado", None, None))
+		# a later save keeps the original closer; a new close still records its closer
+		otro = self.entregar(self.viaje_t1())
+		self.subir(USUARIO_T1, otro.name)
+		self.como(USUARIO_T1, api_cierre.cerrar_viaje, otro.name, "No")
+		self.como(sm, api_gastos.guardar_gastos_viaje, otro.name, json.dumps([{"concepto": "Casetas", "importe": 10}]), slug=SLUG)
+		self.assertEqual(frappe.db.get_value("Viaje", otro.name, "cerrado_por"), USUARIO_T1)
+		d = self.entregar(self.viaje_t1())
+		doc = frappe.get_doc("Viaje", d.name)
+		doc.status = "Cerrado"
+		doc.save()
+		self.assertEqual(frappe.db.get_value("Viaje", d.name, "cerrado_por"), "Administrator")
+
+	def test_n3_cierre_entrada_malformada_400_y_nombres_largos_por_bytes(self):
+		viaje = self.entregar(self.viaje_t1())
+		# non-text parameters never reach the File layer or the tree
+		self.assertIn("debe ser texto", str(self.assert400(self.subir, USUARIO_T1, viaje.name, tipo=5)))
+		self.assertIn("debe ser texto", str(self.assert400(self.subir, USUARIO_T1, viaje.name, nota=5)))
+		self.assertIn("debe ser texto", str(self.assert400(self.subir, USUARIO_T1, viaje.name, nombre=12345)))
+		self.assert400(self.como, USUARIO_T1, api_cierre.subir_documento_viaje, viaje.name, "Evidencia", "e.pdf", 12345)
+		self.assertEqual(frappe.get_doc("Viaje", viaje.name).documentos, [])
+		# long accented and emoji names: cut by bytes (200) and characters (140), stored, downloadable, no 500 from the disk
+		for largo in ("ñ" * 140 + ".pdf", "🚚" * 100 + ".PDF", "é" * 300 + ".pdf"):
+			r = self.subir(USUARIO_T1, viaje.name, nombre=largo)
+			nombre = r["documento"]["nombre_archivo"]
+			self.assertTrue(len(nombre) <= 140 and len(nombre.encode("utf-8")) <= 200 and nombre.endswith(".pdf"), nombre)
+			self.assertEqual(self.descargar(USUARIO_T1, viaje.name, r["documento"]["name"]), (nombre, PDF))
+		self.assertEqual(len(frappe.get_doc("Viaje", viaje.name).documentos), 3)
+		# the closing tree refuses non-text values too, and the trip stays Entregado
+		self.assertIn("debe ser texto", str(self.assert400(self.como, USUARIO_T1, api_cierre.cerrar_viaje, viaje.name, 1)))
+		self.assert400(self.como, USUARIO_T1, api_cierre.cerrar_viaje, viaje.name, "Sí", 2)
+		self.assert400(self.como, USUARIO_T1, api_cierre.cerrar_viaje, viaje.name, "No", None, None, None, ["x"])
+		self.assertEqual(frappe.db.get_value("Viaje", viaje.name, "status"), "Entregado")
+
+	def test_regla4_ext_cambio_de_conductor_bloqueado_en_cerrado_y_cancelado(self):
+		from enfa_marketplace.api import conductores as api_conductores
+
+		conductor = frappe.get_doc(
+			{"doctype": "Driver", "naming_series": "HR-DRI-.YYYY.-", "full_name": "Zz Conductor Datos", "status": "Active",
+			 "transporter": self.t1, "cell_number": "+5215511223344", "license_number": "LIC-ZZ-DATOS",
+			 "issuing_date": add_days(today(), -400), "expiry_date": add_days(today(), 365), "custom_rfc": "ZZCD900101AB1",
+			 "custom_apto_medico_vence": add_days(today(), 200)}
+		).insert(ignore_permissions=True)
+
+		def asignar(viaje, quien):
+			return self.como(USUARIO_T1, api_conductores.asignar_conductor, slug=SLUG, viaje=viaje, conductor=quien)
+
+		def bloqueado(viaje, quien):
+			# the drivers API raises its own DatosInvalidos (api/conductores.py), also an HTTP 400
+			with self.assertRaises(api_conductores.DatosInvalidos) as cm:
+				asignar(viaje, quien)
+			self.assertEqual(cm.exception.http_status_code, 400)
+			return str(cm.exception)
+
+		# an open awarded trip: allowed
+		v = self.viaje_t1()
+		r = asignar(v.name, conductor.name)
+		self.assertEqual((r["ok"], r["conductor"]), (True, conductor.name))
+		# a closed trip: blocked, the driver stays (Ruling 4 extension)
+		v = self.entregar(v)
+		self.subir(USUARIO_T1, v.name)
+		self.como(USUARIO_T1, api_cierre.cerrar_viaje, v.name, "No")
+		self.assertIn("cerrado", bloqueado(v.name, ""))
+		self.assertEqual(frappe.db.get_value("Viaje", v.name, "conductor"), conductor.name)
+		# a cancelled trip: blocked as before
+		c = self.viaje_t1()
+		frappe.db.set_value("Viaje", c.name, "status", "Cancelado")
+		self.assertIn("cancelado", bloqueado(c.name, conductor.name))
+		self.assertFalse(frappe.db.get_value("Viaje", c.name, "conductor"))
 
 
 # ---------------------------------------------------------------- E. carry-overs of Comet's PR #20 review

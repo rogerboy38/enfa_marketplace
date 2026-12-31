@@ -169,8 +169,10 @@ def asignar_conductor(slug=None, viaje=None, conductor=None):
 		doc = viaje_del_transportista(cstr(viaje).strip(), supplier)
 	except ErrorEstado:
 		frappe.throw(_("Viaje no encontrado o de otro transportista."), frappe.PermissionError)
-	if doc.status == "Cancelado":
-		frappe.throw(_("El viaje está cancelado: no admite conductor."))  # review note
+	if doc.status in ("Cerrado", "Cancelado"):
+		# review note (Cancelado) and Ruling 4 extension (Cerrado, instructions-26123011): the carrier is read-only on a
+		# closed or cancelled trip, the driver included; staff changes a driver there only in the Desk
+		frappe.throw(_("El viaje está {0}: no admite cambios de conductor.").format(_(doc.status).lower()), DatosInvalidos)
 	conductor = cstr(conductor).strip() or None
 	if conductor and frappe.db.get_value("Driver", conductor, "transporter") != supplier:
 		# review F3: one text for "not yours" and "does not exist", before the link check could name the id

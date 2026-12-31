@@ -58,6 +58,7 @@ DIAS_MES = 30
 KM_POR_DIA_DEFAULT = 500  # what ENFA Settings.km_por_dia_default means while empty (Ruling 2)
 KM_POR_DIA_MAX = 5000
 MAX_IMPORTE = 100_000_000  # D3: above this an amount is a typing error, not a cost
+MAX_DIGITOS = 40  # N3: longer numeric or date-time text is refused before it is parsed
 CAMPO_FIJOS = "custom_gastos_fijos"
 CAMPO_KM = "custom_km_por_dia"  # on Supplier and on the Portal User row (Ruling 2)
 DOCTYPE_NOMINA = "Gasto Nomina Transportista"
@@ -74,18 +75,32 @@ def _numero_invalido(etiqueta, valor):
 	frappe.throw(_("El {0} no es un número válido: {1}.").format(_(etiqueta), cstr(valor)[:40] or "—"), DatosInvalidos)
 
 
+def texto(valor, maximo, etiqueta="texto"):
+	"""A text parameter as typed: None or empty → None; a string, trimmed and cut at `maximo` characters; anything else
+	(numbers, booleans, lists, objects) → 400 (N3, instructions-26123011) instead of an AttributeError further down."""
+	if valor is None:
+		return None
+	if isinstance(valor, bool) or not isinstance(valor, str):
+		frappe.throw(_("El campo {0} debe ser texto.").format(_(etiqueta)), DatosInvalidos)
+	return valor.strip()[:maximo] or None
+
+
 def importe_valido(valor, etiqueta="importe"):
 	"""None for a blank amount; the amount for a well-formed, finite, non-negative number up to MAX_IMPORTE; a 400
-	(DatosInvalidos) for anything else: text, booleans, NaN, infinity, exponents, negatives, oversized values."""
+	(DatosInvalidos) for anything else: text, booleans, NaN, infinity, exponents, negatives, oversized values and
+	integers too large for a float (N3: an OverflowError is a 400 here, not a 500)."""
 	if valor is None or (isinstance(valor, str) and not valor.strip()):
 		return None
 	if isinstance(valor, bool):
 		_numero_invalido(etiqueta, valor)
-	if isinstance(valor, (int, float)):
-		numero = float(valor)
-	elif isinstance(valor, str) and _NUMERO.match(valor.strip()):
-		numero = float(valor.strip())
-	else:
+	try:
+		if isinstance(valor, (int, float)):
+			numero = float(valor)
+		elif isinstance(valor, str) and len(valor.strip()) <= MAX_DIGITOS and _NUMERO.match(valor.strip()):
+			numero = float(valor.strip())
+		else:
+			_numero_invalido(etiqueta, valor)
+	except (OverflowError, ValueError):
 		_numero_invalido(etiqueta, valor)
 	if math.isnan(numero) or math.isinf(numero):
 		_numero_invalido(etiqueta, valor)
@@ -97,57 +112,71 @@ def importe_valido(valor, etiqueta="importe"):
 
 
 def fecha_valida(valor, etiqueta="fecha"):
-	"""None for an empty value; a datetime for a date-time string or object; a 400 for anything else."""
+	"""None for an empty value; a naive datetime for a local date-time string (`AAAA-MM-DD HH:MM:SS`, `T` accepted) or
+	object; a 400 for anything else, including a date-time that carries a timezone (N3: the API takes local naive
+	date-times; a client must not send `toISOString()`'s `Z`)."""
 	if valor is None or (isinstance(valor, str) and not valor.strip()):
 		return None
 	if isinstance(valor, datetime):
-		return valor
-	if not isinstance(valor, str):
+		fecha = valor
+	elif not isinstance(valor, str) or len(valor.strip()) > MAX_DIGITOS:
 		frappe.throw(_("La {0} no es válida: {1}.").format(_(etiqueta), cstr(valor)[:40]), DatosInvalidos)
-	try:
-		return get_datetime(valor.strip())
-	except Exception:
-		frappe.throw(_("La {0} no es válida: {1}.").format(_(etiqueta), valor.strip()[:40]), DatosInvalidos)
+	else:
+		try:
+			fecha = get_datetime(valor.strip())
+		except Exception:
+			frappe.throw(_("La {0} no es válida: {1}.").format(_(etiqueta), valor.strip()[:40]), DatosInvalidos)
+	if fecha.tzinfo is not None:
+		frappe.throw(
+			_("La {0} debe enviarse sin zona horaria, como fecha y hora locales (AAAA-MM-DD HH:MM:SS).").format(_(etiqueta)),
+			DatosInvalidos,
+		)
+	return fecha
 
 
 def km_por_dia_valido(valor):
-	"""None to inherit (empty or 0); an integer 1..KM_POR_DIA_MAX to set; a 400 otherwise (Ruling 2)."""
+	"""None to inherit (empty or 0); an integer 1..KM_POR_DIA_MAX to set; a 400 for text, decimals, booleans, negative
+	values (N2, instructions-26123011) and values above the maximum (Ruling 2)."""
 	if valor is None or (isinstance(valor, str) and not valor.strip()):
 		return None
-	if isinstance(valor, bool) or not (isinstance(valor, int) or (isinstance(valor, str) and valor.strip().isdigit())):
+	es_entero = isinstance(valor, int) and not isinstance(valor, bool)
+	es_texto_entero = isinstance(valor, str) and len(valor.strip()) <= MAX_DIGITOS and re.fullmatch(r"-?\d+", valor.strip())
+	if not (es_entero or es_texto_entero):
 		frappe.throw(_("Los km por día deben ser un número entero: {0}.").format(cstr(valor)[:40]), DatosInvalidos)
-	km = cint(valor)
+	km = valor if es_entero else int(valor.strip())
 	if km == 0:
 		return None
+	if km < 0:
+		frappe.throw(_("Los km por día no pueden ser negativos."), DatosInvalidos)
 	if km > KM_POR_DIA_MAX:
 		frappe.throw(_("Los km por día superan el máximo permitido ({0}).").format(KM_POR_DIA_MAX), DatosInvalidos)
 	return km
 
 
 def validar_fila_fija(fila):
-	concepto = (fila.get("concepto") or "").strip()
+	concepto = texto(fila.get("concepto"), 60, "concepto") or ""
 	if concepto not in CONCEPTOS_FIJOS:
 		frappe.throw(_("Concepto de gasto fijo no válido: {0}.").format(concepto or "—"), DatosInvalidos)
 	return {
 		"concepto": concepto,
-		"descripcion": (fila.get("descripcion") or "").strip()[:140] or None,
+		"descripcion": texto(fila.get("descripcion"), 140, "descripción"),
 		"importe_mensual": importe_valido(fila.get("importe_mensual"), "importe mensual"),
-		"notas": (fila.get("notas") or "").strip()[:500] or None,
+		"notas": texto(fila.get("notas"), 500, "notas"),
 	}
 
 
 def validar_fila_viaje(fila):
-	concepto = (fila.get("concepto") or "").strip()
+	concepto = texto(fila.get("concepto"), 60, "concepto") or ""
 	if concepto not in CONCEPTOS_VIAJE:
 		frappe.throw(_("Concepto de gasto del viaje no válido: {0}.").format(concepto or "—"), DatosInvalidos)
-	modo = (fila.get("modo") or MODO_DEFAULT).strip()
+	modo = texto(fila.get("modo"), 60, "modo") or MODO_DEFAULT
 	if modo not in MODOS:
 		frappe.throw(_("Modo de captura no válido: {0}.").format(modo), DatosInvalidos)
 	return {
 		"concepto": concepto,
 		"modo": modo,
 		"importe": importe_valido(fila.get("importe"), "importe"),
-		"notas": (fila.get("notas") or "").strip()[:500] or None,
+		"notas": texto(fila.get("notas"), 500, "notas"),
 	}
 
 

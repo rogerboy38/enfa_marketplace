@@ -29,11 +29,12 @@ from xml.etree import ElementTree
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import now
+from frappe.utils import cstr, now
 
 from enfa_marketplace import verificacion
 from enfa_marketplace.api.gastos import anotar_correccion, es_staff, verificar_editable, viaje_propio
 from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_transportista import DatosInvalidos
+from enfa_marketplace.gastos import texto
 
 TIPOS = ("Evidencia", "Factura", "Otro")
 EXTENSIONES = {
@@ -42,7 +43,8 @@ EXTENSIONES = {
 	"Otro": (".pdf", ".jpg", ".jpeg", ".png", ".xml"),
 }
 MAX_BYTES = 5 * 1024 * 1024
-MAX_NOMBRE = 140
+MAX_NOMBRE = 140  # characters: File.file_name and Documento Viaje.nombre_archivo are varchar(140)
+MAX_NOMBRE_BYTES = 200  # bytes: the disk allows 255 and Frappe appends a 6-character hash on a name collision (N3)
 INCIDENCIA_SI, INCIDENCIA_NO = "Sí", "No"
 TIPOS_INCIDENCIA = ("Faltante de origen", "Devolución", "Rechazo", "Otro")
 TIPOS_RECHAZO = ("Daño", "Código cambiado", "Sobrante", "Otro")
@@ -60,9 +62,10 @@ def _fila(d):
 def nombre_seguro(nombre):
 	"""D4: a file name the row, the disk and a page can carry. Backslashes become slashes and only the last path
 	segment stays; HTML tags, HTML-significant and control characters are removed; URL-breaking characters become
-	`_`; spaces collapse; the extension is lower-cased and kept within MAX_NOMBRE; an empty stem becomes
-	"documento". Returns "" when nothing usable remains (no extension)."""
-	nombre = _ETIQUETAS_HTML.sub("", (nombre or "").replace("\\", "/").strip())
+	`_`; spaces collapse; the extension is lower-cased and the stem is cut so the name fits MAX_NOMBRE characters and
+	MAX_NOMBRE_BYTES bytes (N3: long accented or emoji names are truncated by bytes, never a 500 from the disk); an
+	empty stem becomes "documento". Returns "" when nothing usable remains (no extension)."""
+	nombre = _ETIQUETAS_HTML.sub("", cstr(nombre or "").replace("\\", "/").strip())
 	nombre = os.path.basename(nombre)
 	nombre = _SEPARADORES.sub("_", _PROHIBIDOS.sub("", nombre))
 	nombre = re.sub(r"\s+", " ", nombre).strip()
@@ -70,8 +73,10 @@ def nombre_seguro(nombre):
 	ext = ext.strip().lower()
 	if not punto or not re.fullmatch(r"[a-z0-9]{1,10}", ext):
 		return ""
-	raiz = raiz.strip(" ._") or "documento"
-	return raiz[: MAX_NOMBRE - len(ext) - 1] + "." + ext
+	raiz = (raiz.strip(" ._") or "documento")[: MAX_NOMBRE - len(ext) - 1]
+	while len(raiz.encode("utf-8")) > MAX_NOMBRE_BYTES - len(ext) - 1:
+		raiz = raiz[:-1]
+	return (raiz.strip(" ._") or "documento") + "." + ext
 
 
 def validar_contenido(contenido, ext):
@@ -115,13 +120,16 @@ def subir_documento_viaje(viaje, tipo, nombre_archivo, contenido_base64, nota=No
 	changes no financial state. Cerrado / Cancelado: carrier 400, staff with a note (Ruling 4)."""
 	doc, _t = viaje_propio(viaje, slug)
 	correccion = verificar_editable(doc, "agregar documentos")
-	tipo = (tipo or "").strip()
+	tipo = texto(tipo, 20, "tipo") or ""
 	if tipo not in TIPOS:
 		frappe.throw(_("Tipo de documento no válido."), DatosInvalidos)
-	nombre = nombre_seguro(nombre_archivo)
+	nota = texto(nota, 500, "nota")
+	nombre = nombre_seguro(texto(nombre_archivo, 1000, "nombre del archivo"))
 	ext = os.path.splitext(nombre)[1].lower()
 	if not nombre or ext not in EXTENSIONES[tipo]:
 		frappe.throw(_("Archivo no permitido para {0}: use {1}.").format(tipo, ", ".join(EXTENSIONES[tipo])), DatosInvalidos)
+	if contenido_base64 is not None and not isinstance(contenido_base64, str):
+		frappe.throw(_("El contenido del archivo no es válido."), DatosInvalidos)
 	try:
 		contenido = base64.b64decode(contenido_base64 or "", validate=True)
 	except Exception:
@@ -148,7 +156,7 @@ def subir_documento_viaje(viaje, tipo, nombre_archivo, contenido_base64, nota=No
 			"archivo": archivo.file_url,
 			CAMPO_FILE: archivo.name,
 			"nombre_archivo": nombre,
-			"nota": (nota or "").strip()[:500] or None,
+			"nota": nota,
 			"subido_por": frappe.session.user,
 			"subido_en": now(),
 		},
@@ -196,8 +204,8 @@ def descargar_documento_viaje(viaje, fila, slug=None):
 def validar_incidencias(hubo, tipo, rechazo, detalle, comentario=None):
 	"""The incidencias answer: No, or Sí with its tree completed; the detail is required only for Otro (top level or
 	under Rechazo); the comment is optional and kept either way (Ruling 3). Returns the clean values."""
-	hubo = (hubo or "").strip()
-	comentario = (comentario or "").strip()[:1000] or None
+	hubo = texto(hubo, 10, "incidencias") or ""
+	comentario = texto(comentario, 1000, "comentario")
 	if hubo not in (INCIDENCIA_SI, INCIDENCIA_NO):
 		frappe.throw(_("Indique si hubo incidencias (Sí / No)."), DatosInvalidos)
 	if hubo == INCIDENCIA_NO:
@@ -208,16 +216,16 @@ def validar_incidencias(hubo, tipo, rechazo, detalle, comentario=None):
 			"incidencia_detalle": None,
 			"incidencia_comentario": comentario,
 		}
-	tipo = (tipo or "").strip()
+	tipo = texto(tipo, 60, "tipo de incidencia") or ""
 	if tipo not in TIPOS_INCIDENCIA:
 		frappe.throw(_("Indique el tipo de incidencia."), DatosInvalidos)
-	rechazo = (rechazo or "").strip() or None
+	rechazo = texto(rechazo, 60, "tipo de rechazo")
 	if tipo == "Rechazo":
 		if rechazo not in TIPOS_RECHAZO:
 			frappe.throw(_("Indique el tipo de rechazo."), DatosInvalidos)
 	else:
 		rechazo = None
-	detalle = (detalle or "").strip()[:1000] or None
+	detalle = texto(detalle, 1000, "detalle")
 	if (tipo == "Otro" or rechazo == "Otro") and not detalle:
 		frappe.throw(_("Describa la incidencia (el detalle es obligatorio para «Otro»)."), DatosInvalidos)
 	return {

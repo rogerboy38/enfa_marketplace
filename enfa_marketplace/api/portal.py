@@ -15,7 +15,7 @@ from datetime import date, datetime, time
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import cint, flt, get_time
+from frappe.utils import cint, cstr, flt, get_time
 
 from enfa_marketplace.portal import lanzar_ambiguedad, multi_permitido, partes_del_usuario
 
@@ -75,7 +75,7 @@ def supplier_del_usuario(slug=None):
 	(instructions-26123009). Guest → PermissionError."""
 	if frappe.session.user == "Guest":
 		frappe.throw(_("Inicie sesión como transportista."), frappe.PermissionError)
-	slug = (slug or "").strip().lower() or None
+	slug = cstr(slug or "").strip().lower() or None  # N3: a non-text slug is a wrong slug, not a 500
 	if ROL_ADMIN in frappe.get_roles() and slug:
 		supplier = frappe.db.get_value("Supplier", {"custom_slug": slug}, "name")
 		if not supplier:

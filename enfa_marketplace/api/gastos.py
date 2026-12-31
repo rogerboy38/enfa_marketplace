@@ -25,7 +25,7 @@ import json
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import get_datetime, now
+from frappe.utils import cstr, get_datetime, now
 
 from enfa_marketplace import gastos as modelo
 from enfa_marketplace.api.portal import ROL_ADMIN, supplier_del_usuario
@@ -58,7 +58,7 @@ def viaje_propio(viaje, slug=None):
 	403 for another carrier's trip or an unawarded one, 404 for an unknown trip."""
 	transportista = supplier_del_usuario(slug)
 	try:
-		doc = viaje_del_transportista((viaje or "").strip(), transportista)
+		doc = viaje_del_transportista(cstr(viaje or "").strip(), transportista)
 	except ErrorEstado as e:
 		if e.datos["error"] == "viaje_no_encontrado":
 			frappe.throw(_("Viaje no encontrado."), frappe.DoesNotExistError)
@@ -175,7 +175,7 @@ def guardar_gastos_viaje(viaje, filas=None, slug=None, caja=None, fecha_carga_ho
 			fila.update({"capturado_por": frappe.session.user, "capturado_en": ahora})
 		doc.set("gastos", limpias)
 	if caja is not None:
-		doc.caja = (caja or "").strip()[:60] or None
+		doc.caja = modelo.texto(caja, 60, "caja")
 	if fecha_carga_hora is not None:
 		doc.fecha_carga_hora = carga
 	if fecha_descarga_hora is not None:
