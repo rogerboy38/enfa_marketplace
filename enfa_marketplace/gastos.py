@@ -359,7 +359,9 @@ def rentabilidad(viaje, supplier=None, user=None):
 	supplier = supplier or doc.get("transportista")
 	fijos = fijos_mensuales(supplier)
 	variable = variable_viaje(doc)
-	capturado = capturado_viaje(doc) or fijos > 0
+	# a capture is a per-trip row above zero (D3); fixed costs alone are not one (review F2 of PR #22, instructions-26123103):
+	# Costo and Rentabilidad keep their empty state until the carrier captures something on the trip itself
+	capturado = capturado_viaje(doc)
 	ingreso, detalle = ingreso_transportista(doc)
 	km = km_por_dia(supplier, user)
 	fijo_prorrateado, base, dias, nota = prorrateo_fijos(doc, fijos, km["valor"])

@@ -164,7 +164,7 @@
       <h3>{{ _("Gastos del viaje") }}</h3>
       <div class="fd-scroll"><table class="fd-table" id="fd-gastos"></table></div>
       {% if d.editable %}
-      <div class="fd-actions"><button type="button" class="fd-btn small" id="fd-gasto-add">+ {{ _("Agregar gasto") }}</button><button type="button" class="fd-btn primary" id="fd-guardar-gastos">{{ _("Guardar gastos") }}</button><span class="fd-muted" id="fd-gastos-msg"></span></div>
+      <div class="fd-actions"><button type="button" class="fd-btn small" id="fd-gasto-add">+ {{ _("Agregar gasto") }}</button><button type="button" class="fd-btn primary" id="fd-guardar-gastos">{{ _("Guardar gastos") }}</button><span class="fd-muted" id="fd-gastos-msg"></span><span class="fd-warn" id="fd-gastos-sucios" hidden>{{ _("Gastos sin guardar.") }}</span></div>
       <p class="fd-muted" style="margin:8px 0 0">{{ _("Modo: Realista es el recomendado; Exacto cuando tienes el número exacto. Un importe vacío no cuenta como gasto.") }}</p>
       {% else %}<p class="fd-muted" style="margin:8px 0 0">{{ _("Gastos en solo lectura: el viaje está {0}.").format(_(d.status) | lower) }}</p>{% endif %}
       <div id="fd-costo-msg"></div>
@@ -227,7 +227,9 @@
 // Flete detail (Phase 2B-2, instructions-26123102). The server owns every rule: this script only sends what the
 // carrier typed to the 2B-1 endpoints and repaints from the detail payload. Dates travel as local naive date-times
 // ("AAAA-MM-DD HH:MM:SS", taken from the datetime-local input as typed, never a UTC ISO string with its Z); an empty
-// date is sent as "" (never 0000-00-00).
+// date is sent as "" (never 0000-00-00). Cost rows typed but not yet saved survive "Guardar datos" (the refresh keeps
+// them, marked "Gastos sin guardar") and are never dropped silently: Asignar, Avanzar and Cerrar reload the page, so
+// they ask first (review F3 of PR #22, instructions-26123103).
 (() => {
   const D = {{ datos | tojson }};
   const SLUG = {{ slug | tojson }};
@@ -259,7 +261,15 @@
     texto("fd-ingreso-nota", i.mostrar_comision && i.tarifa != null ? `Tarifa ${dinero(i.tarifa)} − comisión ${dinero(i.comision_monto)}` : "Lo que recibes por este viaje.");
     texto("fd-rentabilidad", D.rentabilidad == null ? "—" : dinero(D.rentabilidad));
   }
-  let gastos = (D.gastos || []).map((g) => ({ concepto: g.concepto, modo: g.modo || D.catalogo.modo_default, importe: g.importe == null || Number(g.importe) === 0 ? "" : g.importe, notas: g.notas || "" }));
+  const filasDe = (lista) => (lista || []).map((g) => ({ concepto: g.concepto, modo: g.modo || D.catalogo.modo_default, importe: g.importe == null || Number(g.importe) === 0 ? "" : g.importe, notas: g.notas || "" }));
+  let gastos = filasDe(D.gastos);
+  // unsaved rows (F3): a typed, added or removed row marks the table dirty until "Guardar gastos" succeeds; a refresh
+  // keeps the typed rows, and the actions that reload the page ask before losing them
+  let gastosSucios = false;
+  function marcarSucio(v) { gastosSucios = !!v; const el = $("fd-gastos-sucios"); if (el) el.hidden = !gastosSucios; }
+  const AVISO_SIN_GUARDAR = "Hay gastos sin guardar en la tabla: al continuar la página se actualiza y se pierden. ¿Continuar sin guardarlos?";
+  const PISTA_SIN_GUARDAR = "Pulsa «Guardar gastos» (o quita las filas nuevas) y vuelve a intentarlo.";
+  const confirmarSinGuardar = () => !gastosSucios || window.confirm(AVISO_SIN_GUARDAR);
   function pintaGastos() {
     const ed = !!D.editable, cat = D.catalogo;
     const head = `<tr><th>Concepto</th><th>Modo</th><th>Importe</th><th>Notas</th>${ed ? "<th></th>" : ""}</tr>`;
@@ -274,16 +284,16 @@
       : `<tr><td colspan="${ed ? 5 : 4}" class="fd-muted">Sin gastos capturados.</td></tr>`;
     $("fd-gastos").innerHTML = head + body;
   }
-  $("fd-gastos").addEventListener("input", (e) => { const el = e.target; if (el.dataset.g != null) gastos[+el.dataset.g][el.dataset.c] = el.value; });
-  $("fd-gastos").addEventListener("click", (e) => { const b = e.target.closest("button[data-del]"); if (b) { gastos.splice(+b.dataset.del, 1); pintaGastos(); } });
+  $("fd-gastos").addEventListener("input", (e) => { const el = e.target; if (el.dataset.g != null) { gastos[+el.dataset.g][el.dataset.c] = el.value; marcarSucio(true); } });
+  $("fd-gastos").addEventListener("click", (e) => { const b = e.target.closest("button[data-del]"); if (b) { gastos.splice(+b.dataset.del, 1); marcarSucio(true); pintaGastos(); } });
   const addBtn = $("fd-gasto-add");
-  if (addBtn) addBtn.addEventListener("click", () => { gastos.push({ concepto: D.catalogo.conceptos_viaje[0], modo: D.catalogo.modo_default, importe: "", notas: "" }); pintaGastos(); });
+  if (addBtn) addBtn.addEventListener("click", () => { gastos.push({ concepto: D.catalogo.conceptos_viaje[0], modo: D.catalogo.modo_default, importe: "", notas: "" }); marcarSucio(true); pintaGastos(); });
   const saveGastos = $("fd-guardar-gastos");
   if (saveGastos) saveGastos.addEventListener("click", () => {
     saveGastos.disabled = true; texto("fd-gastos-msg", "Guardando…"); caja("fd-costo-msg", "", "");
     const filas = gastos.map((g) => ({ concepto: g.concepto, modo: g.modo, importe: g.importe === "" ? "" : String(g.importe), notas: g.notas }));
     llamar("enfa_marketplace.api.gastos.guardar_gastos_viaje", { viaje: D.viaje, filas: JSON.stringify(filas) })
-      .then(() => refrescar().then(() => { texto("fd-gastos-msg", ""); caja("fd-costo-msg", "ok", "Gastos guardados."); }))
+      .then(() => { marcarSucio(false); return refrescar().then(() => { texto("fd-gastos-msg", ""); caja("fd-costo-msg", "ok", "Gastos guardados."); }); })
       .fail((err) => { texto("fd-gastos-msg", ""); caja("fd-costo-msg", "bad", esc(errorDe(err))); })
       .always(() => { saveGastos.disabled = false; });
   });
@@ -293,7 +303,7 @@
   if (saveDatos) saveDatos.addEventListener("click", () => {
     saveDatos.disabled = true; texto("fd-datos-msg", "Guardando…");
     llamar("enfa_marketplace.api.gastos.guardar_gastos_viaje", { viaje: D.viaje, caja: $("fd-caja").value, fecha_carga_hora: deLocal($("fd-carga").value), fecha_descarga_hora: deLocal($("fd-descarga").value) })
-      .then(() => refrescar().then(() => texto("fd-datos-msg", "Datos guardados.")))
+      .then(() => refrescar().then(() => texto("fd-datos-msg", gastosSucios ? "Datos guardados. Los gastos de la tabla siguen sin guardar." : "Datos guardados.")))
       .fail((err) => texto("fd-datos-msg", errorDe(err)))
       .always(() => { saveDatos.disabled = false; });
   });
@@ -301,6 +311,7 @@
   // --- operador -------------------------------------------------------------------------------------------------------
   const asignar = $("fd-asignar");
   if (asignar) asignar.addEventListener("click", () => {
+    if (!confirmarSinGuardar()) { texto("fd-operador-msg", PISTA_SIN_GUARDAR); return; }
     asignar.disabled = true; texto("fd-operador-msg", "Asignando…");
     llamar("enfa_marketplace.api.conductores.asignar_conductor", { viaje: D.viaje, conductor: $("fd-conductor").value })
       .then(({ message: r }) => { texto("fd-operador-msg", r.conductor ? `Conductor: ${r.nombre}.` + (r.avisos && r.avisos.length ? " Aviso: " + r.avisos.map((a) => a.mensaje).join("; ") : "") : "Sin conductor."); recargar(1200); })
@@ -310,6 +321,7 @@
   // --- estado operativo (forward only; the server decides) ---------------------------------------------------------------
   const avanzar = $("fd-avanzar");
   if (avanzar) avanzar.addEventListener("click", () => {
+    if (!confirmarSinGuardar()) { caja("fd-estado-msg", "bad", PISTA_SIN_GUARDAR); return; }
     avanzar.disabled = true; caja("fd-estado-msg", "", "Actualizando…");
     llamar("enfa_marketplace.api.fletes.mover_flete", { viaje: D.viaje, destino: $("fd-siguiente").value, nota: $("fd-nota").value })
       .then(({ message: r }) => {
@@ -371,6 +383,7 @@
     pintaArbol();
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
+      if (!confirmarSinGuardar()) { caja("fd-cierre-result", "bad", PISTA_SIN_GUARDAR); return; }
       const btn = $("fd-cerrar"); btn.disabled = true; texto("fd-cierre-msg", "Cerrando…"); caja("fd-cierre-result", "", "");
       const si = hubo() === D.arbol.si;
       llamar("enfa_marketplace.api.cierre.cerrar_viaje", {
@@ -388,7 +401,7 @@
     return frappe.call({ method: "enfa_marketplace.api.fletes.flete", type: "GET", args: { viaje: D.viaje, slug: SLUG } })
       .then(({ message: r }) => {
         Object.assign(D, r);
-        gastos = (D.gastos || []).map((g) => ({ concepto: g.concepto, modo: g.modo || D.catalogo.modo_default, importe: g.importe == null || Number(g.importe) === 0 ? "" : g.importe, notas: g.notas || "" }));
+        if (!gastosSucios) gastos = filasDe(D.gastos);  // F3: rows typed but not saved stay as typed
         pintaKpis(); pintaGastos(); pintaDocs();
       });
   }

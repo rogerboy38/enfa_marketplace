@@ -67,6 +67,7 @@
   .kb { display: flex; gap: 10px; overflow-x: auto; padding: 4px 0 10px; align-items: flex-start; margin-top: 10px; }
   .kb-col { flex: 0 0 220px; background: var(--soft); border: 1px solid var(--line); border-radius: 12px; min-height: 120px; padding: 8px; }
   .kb-col--sobre { outline: 2px dashed var(--accent); outline-offset: -2px; }
+  .kb-col--foco { outline: 2px solid var(--accent); outline-offset: -2px; }
   .kb-col--fija { background: #f1f5f9; }
   .kb-col-head { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; padding: 2px 4px 8px; }
   .kb-col-head h3 { font-size: 13px; font-weight: 700; margin: 0; flex: 1 1 100%; }
@@ -206,7 +207,9 @@
 <script>
 // Fletes Kanban (Phase 2B-2, instructions-26123102): one column per estado_operativo plus Cerrado (cards only). A drop
 // calls api.fletes.mover_flete; the server moves forward only (an earlier state → transicion_invalida, the required
-// driver → conductor_requerido, Cerrado → cierre_requerido); the client refuses the obvious cases before calling.
+// driver → conductor_requerido, Cerrado → cierre_requerido); the client refuses the obvious cases before calling. The
+// menu's En espera / En curso / Terminado anchors point at the list sections, hidden in the Kanban view: there the board
+// scrolls to the bucket's first column instead (review note, instructions-26123103).
 (() => {
   const F = {{ fletes | tojson }};
   const SLUG = {{ slug | tojson }};
@@ -228,7 +231,7 @@
   function pinta() {
     board.innerHTML = F.columnas.map((col) => {
       const filas = F.filas.filter((f) => columnaDe(f) === col.estado);
-      return `<section class="kb-col${col.destino ? "" : " kb-col--fija"}" data-estado="${esc(col.estado)}" data-destino="${col.destino ? 1 : 0}">
+      return `<section class="kb-col${col.destino ? "" : " kb-col--fija"}" data-estado="${esc(col.estado)}" data-destino="${col.destino ? 1 : 0}" data-bucket="${esc(col.bucket)}">
           <header class="kb-col-head"><span class="kb-bucket">${esc(F.etiquetas[col.bucket] || "")}</span><span class="kb-n">${filas.length}</span><h3>${esc(col.titulo)}</h3></header>
           <div class="kb-cards">${filas.map(card).join("") || '<p class="kb-vacio">—</p>'}</div>
         </section>`;
@@ -243,9 +246,23 @@
     listas.forEach((s) => { s.hidden = enKanban; });
     vista.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.vista === v));
     try { localStorage.setItem("enfa_fletes_vista", v); } catch (e) { /* private mode */ }
-    if (enKanban) pinta();
+    if (enKanban) { pinta(); irAAncla(); }
   }
   vista.addEventListener("click", (e) => { const b = e.target.closest("button[data-vista]"); if (b) verVista(b.dataset.vista); });
+  // #fletes-<bucket> in the Kanban view: the browser finds nothing to scroll to (the list sections are hidden), so the
+  // board scrolls to the bucket's first column and marks it for a moment; in the lists view the browser does its job
+  function irAAncla() {
+    const m = (window.location.hash || "").match(/^#fletes-(espera|curso|terminado)$/);
+    if (!m || kanban.hidden) return;
+    const col = board.querySelector(`.kb-col[data-bucket="${m[1]}"]`);
+    if (!col) return;
+    col.scrollIntoView({ behavior: "smooth", block: "start", inline: "start" });
+    board.querySelectorAll(".kb-col--foco").forEach((c) => c.classList.remove("kb-col--foco"));
+    col.classList.add("kb-col--foco");
+    setTimeout(() => col.classList.remove("kb-col--foco"), 1600);
+  }
+  window.addEventListener("hashchange", irAAncla);
+  document.querySelectorAll('#ws-menu a[href^="#fletes-"]').forEach((a) => a.addEventListener("click", () => setTimeout(irAAncla, 0)));
   let inicial = "listas";
   try { inicial = localStorage.getItem("enfa_fletes_vista") || "listas"; } catch (e) { /* private mode */ }
   verVista(inicial);

@@ -35,7 +35,30 @@ class DatosInvalidos(frappe.ValidationError):
 
 
 def _texto(valor, maximo):
+	if isinstance(valor, str):
+		_codificable(valor)
 	return " ".join(cstr(valor).split())[:maximo]
+
+
+def _codificable(valor, etiqueta="datos"):
+	"""R2 (instructions-26123103): a lone surrogate (a broken JSON escape) in an id or a text is a 400 here, not a 500 in
+	MariaDB or in the JSON encoder of an error message that would echo it."""
+	from enfa_marketplace.gastos import codificable
+
+	return codificable(valor, etiqueta)
+
+
+def _sin_texto_roto(d):
+	"""Every text of the driver form (ids, names, dates, the categories) is checked before any of it reaches a query or an
+	error message (R2, instructions-26123103)."""
+	for valor in d.values():
+		for texto in ([valor] if isinstance(valor, str) else valor if isinstance(valor, list) else []):
+			if isinstance(texto, str):
+				_codificable(texto)
+			elif isinstance(texto, dict):
+				for anidado in texto.values():
+					if isinstance(anidado, str):
+						_codificable(anidado)
 
 
 def _fecha(valor, etiqueta):
@@ -107,6 +130,7 @@ def guardar_conductor(slug=None, datos=None):
 	d = _json(datos)
 	if not isinstance(d, dict):
 		frappe.throw(_("Datos no válidos."), DatosInvalidos)
+	_sin_texto_roto(d)
 	nombre = cstr(d.get("name")).strip()
 	if nombre:
 		if frappe.db.get_value("Driver", nombre, "transporter") != supplier:
@@ -165,6 +189,9 @@ def asignar_conductor(slug=None, viaje=None, conductor=None):
 	run in Viaje.validate (own driver, Active, dated and current licence and medical fitness); the warnings of the
 	next 30 days come back in `avisos`."""
 	supplier = supplier_del_usuario(slug)
+	for valor, etiqueta in ((viaje, "viaje"), (conductor, "conductor")):
+		if isinstance(valor, str):
+			_codificable(valor, etiqueta)
 	try:
 		doc = viaje_del_transportista(cstr(viaje).strip(), supplier)
 	except ErrorEstado:

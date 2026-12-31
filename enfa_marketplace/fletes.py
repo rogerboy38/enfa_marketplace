@@ -150,12 +150,14 @@ def _nombres_conductor(ids):
 	return {d.name: d.full_name for d in frappe.get_all("Driver", filters={"name": ["in", list(ids)]}, fields=["name", "full_name"])}
 
 
-def clasificar(v, estados, evidencias=0, adjudicado_en=None, nombres_conductor=None, desde=None):
-	"""One list row from a Viaje dict (CAMPOS_LISTA) or document: bucket, sub-state, badges and the forward states."""
+def clasificar(v, estados, evidencias=0, adjudicado_en=None, nombres_conductor=None, desde=None, sin_bucket=False):
+	"""One list row from a Viaje dict (CAMPOS_LISTA) or document: bucket, sub-state, badges and the forward states.
+	None for a trip outside every bucket (Borrador, Cancelado, unawarded) unless `sin_bucket`: the detail of a cancelled
+	trip still needs Origen, Destino and Fecha (review F1 of PR #22, instructions-26123103); its row has bucket None."""
 	b = bucket(v.status, v.estado_operativo, bool(v.cotizacion_aceptada), estados)
-	if not b:
+	if not b and not sin_bucket:
 		return None
-	sub = sub_estado(v.status, b)
+	sub = sub_estado(v.status, b) if b else None
 	nombres_conductor = nombres_conductor if nombres_conductor is not None else _nombres_conductor({v.conductor} if v.conductor else set())
 	final = v.status in FINALES
 	return frappe._dict(
@@ -167,7 +169,7 @@ def clasificar(v, estados, evidencias=0, adjudicado_en=None, nombres_conductor=N
 		status=v.status,
 		estado_operativo=estado_mostrado(v.status, v.estado_operativo, estados),
 		bucket=b,
-		bucket_etiqueta=_(ETIQUETAS_BUCKET[b]),
+		bucket_etiqueta=_(ETIQUETAS_BUCKET[b]) if b else None,
 		sub_estado=sub,
 		sub_estado_etiqueta=_(ETIQUETAS_SUB[sub]) if sub else None,
 		siguientes=siguientes(v.status, v.estado_operativo, estados),
@@ -188,11 +190,11 @@ def clasificar(v, estados, evidencias=0, adjudicado_en=None, nombres_conductor=N
 	)
 
 
-def fila_de(doc):
-	"""The list row of one Viaje document (after a move or a close)."""
+def fila_de(doc, sin_bucket=False):
+	"""The list row of one Viaje document (after a move or a close); `sin_bucket` for the detail, a cancelled trip too."""
 	estados = doc.estados_operativos()
 	evidencias = sum(1 for d in (doc.get("documentos") or []) if d.tipo == "Evidencia")
-	return clasificar(doc, estados, evidencias, conductores.fecha_adjudicacion(doc), None, conductores.exigencia_desde())
+	return clasificar(doc, estados, evidencias, conductores.fecha_adjudicacion(doc), None, conductores.exigencia_desde(), sin_bucket=sin_bucket)
 
 
 def filas(supplier):
@@ -302,7 +304,8 @@ def mensaje_error(datos):
 
 def costo(rent):
 	"""Costo of the flete = the trip's variable costs plus the prorated fixed costs; None (the "sin gastos" state) until
-	something is captured (D3), never a platform baseline."""
+	a per-trip row above zero is captured (D3). Fixed costs alone are not a capture (review F2 of PR #22, instructions-
+	26123103: with nothing to prorate they showed $0.00, a fake number); never a platform baseline."""
 	if not rent.get("capturado"):
 		return {"total": None, "sin_gastos": True, "variable": flt(rent.get("variable")), "fijo_prorrateado": rent.get("fijo_prorrateado"),
 		        "base_prorrateo": rent.get("base_prorrateo"), "nota_prorrateo": rent.get("nota_prorrateo"), "dias": rent.get("dias")}
@@ -342,19 +345,19 @@ def detalle(doc, supplier, user=None):
 	(Carta Porte fallback), Costo, Ingreso por viaje, Rentabilidad, the closing block and the move rules. Documents,
 	cost rows, the drivers and the catalogues are added by api.fletes (they live in their own modules)."""
 	estados = doc.estados_operativos()
-	fila = fila_de(doc)
+	fila = fila_de(doc, sin_bucket=True)  # a cancelled trip has no bucket but still its Origen, Destino and Fecha (F1)
 	rent = gastos.rentabilidad(doc, supplier, user)
 	fechas = gastos.fechas_operativas(doc)
 	evidencias = sum(1 for d in (doc.get("documentos") or []) if d.tipo == "Evidencia")
 	final = doc.status in FINALES
 	return {
-		**(fila or {}),
+		**fila,
 		"viaje": doc.name,
 		"status": doc.status,
 		"estado_operativo": estado_mostrado(doc.status, doc.estado_operativo, estados),
 		"estados": estados,
 		"siguientes": siguientes(doc.status, doc.estado_operativo, estados),
-		"bucket": fila.bucket if fila else None,
+		"bucket": fila.bucket,
 		"final": final,
 		"editable": not final,
 		"cerrable": doc.status == ESTADO_ENTREGADO and evidencias > 0,

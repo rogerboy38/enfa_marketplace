@@ -3,14 +3,21 @@
 
 """Carrier admin workspace, Phase 2B-2 (instructions-26123102): the Fletes buckets (Option C), the Kanban moves, the
 flete detail and its page, the closing UI wiring, and the carries (dates without timezone, R1 / R2, the document cap,
-the slug for users with several carriers). Every test rolls back."""
+the slug for users with several carriers); the review fixes of instructions-26123103 (F1 the cancelled page, F2 fixed costs
+alone are no capture, F3 unsaved cost rows, Option A prices, R2 on ids, the Kanban anchors). Every test rolls back."""
 
 import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
 from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, flt, today
 
+from enfa_marketplace import comisiones, gastos
 from enfa_marketplace import fletes as modelo
 from enfa_marketplace import panel_transportista as panel
 from enfa_marketplace import portal
@@ -57,6 +64,13 @@ class BaseFletes(BaseDatos):
 			del frappe.local.request
 			frappe.local.form_dict = frappe._dict()
 			frappe.set_user("Administrator")
+
+	def html(self, usuario, ruta, status=200):
+		"""BaseDatos.html plus the guard of review F1: no template placeholder ever renders (Frappe's Jinja prints
+		"{{ no such element: ... }}" for a missing key instead of failing)."""
+		html = super().html(usuario, ruta, status)
+		self.assertNotIn("no such element", html, ruta)
+		return html
 
 	def listas(self, usuario=USUARIO_T1, slug=SLUG):
 		return self.como(usuario, api_fletes.fletes, slug)
@@ -381,8 +395,15 @@ class TestDetalle(BaseFletes):
 			plano = json.dumps(d, default=str)
 			for oculto in ('"tarifa"', "comision_monto", "777777", "123456", "654321", "precio_cliente", "costo_cotizado", "precio_cotizado"):
 				self.assertNotIn(oculto, plano, oculto)
-			# costs captured: Costo = variable + prorated fixed (by km while undelivered)
+			# F2 (Comet, PR #22): fixed costs alone are not a capture, even when they could be prorated (km 1000 here): Costo
+			# keeps "Sin gastos capturados" and Rentabilidad stays empty until a per-trip row above zero exists
 			self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, json.dumps([{"concepto": "Seguro", "importe_mensual": 30000}]))
+			d = self.detalle(USUARIO_T1, v.name)
+			self.assertEqual((d["costo"]["sin_gastos"], d["costo"]["total"], d["costo"]["fijo_prorrateado"], d["rentabilidad"]), (True, None, 2000.0, None))
+			self.assertFalse(gastos.rentabilidad(v.name)["capturado"])
+			self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, v.name, json.dumps([{"concepto": "Combustible", "importe": 0}, {"concepto": "Casetas"}]))  # blank and zero rows: still nothing (D3)
+			self.assertTrue(self.detalle(USUARIO_T1, v.name)["costo"]["sin_gastos"])
+			# costs captured: Costo = variable + prorated fixed (by km while undelivered)
 			self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, v.name, json.dumps([{"concepto": "Combustible", "importe": 1200}, {"concepto": "Casetas", "importe": 300}]))
 			d = self.detalle(USUARIO_T1, v.name)
 			c = d["costo"]
@@ -399,9 +420,25 @@ class TestDetalle(BaseFletes):
 			self.mostrar_comision(0)
 		# a Reseller trip: the net is the plain tarifa
 		self.assertEqual(modelo.ingreso({"ingreso": 5000.0, "ingreso_etiqueta": "Ingreso por viaje", "ingreso_detalle": {"etiqueta": "Ingreso por viaje", "mostrar_comision": False, "base": "ingreso"}}), {"etiqueta": "Ingreso por viaje", "monto": 5000.0, "mostrar_comision": False, "base": "ingreso"})
-		# fixed costs alone are a capture; no proration possible → total is the variable part
+		# per-trip rows captured but the fixed costs not prorateable (no dates, no km): total is the variable part, with its note
 		self.assertEqual(modelo.costo({"capturado": True, "variable": 100.0, "fijo_prorrateado": None})["total"], 100.0)
 		self.assertEqual(modelo.costo({"capturado": False, "variable": 0.0})["total"], None)
+		# F2 on a trip without dates or km: fixed costs only → "Sin gastos capturados" on the page too; a 500 row → Costo = 500
+		w = self.viaje_t1()
+		frappe.db.set_value("Viaje", w.name, "distancia_km", 0)
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, json.dumps([{"concepto": "Seguro", "importe_mensual": 30000}]))
+		d = self.detalle(USUARIO_T1, w.name)
+		self.assertEqual((d["costo"]["sin_gastos"], d["costo"]["total"], d["costo"]["fijo_prorrateado"], d["rentabilidad"]), (True, None, None, None))
+
+		def costo_en_pagina(viaje):
+			html = self.html(USUARIO_T1, self.flete_url + viaje)
+			return html.split('id="fd-costo-total"')[1].split("</b>")[0].split(">", 1)[1].strip()
+
+		self.assertEqual(costo_en_pagina(w.name), "Sin gastos capturados")
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, w.name, json.dumps([{"concepto": "Combustible", "importe": 500}]))
+		d = self.detalle(USUARIO_T1, w.name)
+		self.assertEqual((d["costo"]["sin_gastos"], d["costo"]["total"], d["costo"]["variable"], d["costo"]["fijo_prorrateado"]), (False, 500.0, 500.0, None))
+		self.assertEqual(costo_en_pagina(w.name), frappe.format_value(500, {"fieldtype": "Currency"}))
 
 	def test_operador_tracto_caja_y_fechas_con_carta_porte(self):
 		v = self.viaje_t1()
@@ -480,6 +517,11 @@ class TestDetalle(BaseFletes):
 		d = self.detalle(USUARIO_T1, c.name)
 		self.assertEqual((d["status"], d["final"], d["editable"], d["bucket"], d["conductores"], d["siguientes"]), ("Cancelado", True, False, None, [], []))
 		self.assertIsNone(self.bucket_de(self.listas(), c.name))
+		# F1 (Comet, PR #22): the row of a cancelled trip exists without a bucket, so the page has its Origen, Destino and Fecha
+		self.assertEqual((d["origen"], d["destino"], d["fecha_txt"], d["bucket_etiqueta"], d["sub_estado"], d["badge"]), ("Saltillo, Coah.", "Monterrey, NL", frappe.utils.formatdate(c.fecha), None, None, None))
+		fila = modelo.clasificar(frappe._dict(name="X", status="Cancelado", estado_operativo="Adjudicado", cotizacion_aceptada="C", origen="A", destino="B", fecha="2026-12-01"), self.estados, sin_bucket=True)
+		self.assertEqual((fila["bucket"], fila["bucket_etiqueta"], fila["origen"], fila["fecha_txt"], fila["final"], fila["editable"], fila["siguientes"]), (None, None, "A", frappe.utils.formatdate("2026-12-01"), True, False, []))
+		self.assertIsNone(modelo.clasificar(frappe._dict(name="X", status="Cancelado", estado_operativo="Adjudicado", cotizacion_aceptada="C"), self.estados))
 
 
 # ---------------------------------------------------------------- D. pages
@@ -506,7 +548,8 @@ class TestPaginas(BaseFletes):
 		self.assertNotIn(entregado.name, espera_html)
 		self.assertIn(f'href="{self.flete_url}{espera.name}"', html)
 		self.assertNotIn(otro.name, html)  # another carrier's trip never renders
-		for marca in ('id="kanban"', 'id="kb-board"', 'id="kb-vista"', 'data-vista="kanban"', "enfa_marketplace.api.fletes.mover_flete", "Próximamente", 'id="gastos"', 'id="menu-fletes"'):
+		for marca in ('id="kanban"', 'id="kb-board"', 'id="kb-vista"', 'data-vista="kanban"', "enfa_marketplace.api.fletes.mover_flete", "Próximamente", 'id="gastos"', 'id="menu-fletes"',
+		              'data-bucket="${esc(col.bucket)}"', "hashchange", "kb-col--foco", 'a[href^="#fletes-"]', 'href="#fletes-curso"'):
 			self.assertIn(marca, html, marca)
 		self.assertNotIn("web-sidebar", html)
 		for ruta in RUTAS_STOCK_SUPPLIER:
@@ -592,6 +635,14 @@ class TestPaginas(BaseFletes):
 		self.assertIn("Viaje cancelado: sin cierre.", html)
 		for ausente in ('id="fd-conductor"', 'id="fd-doc-file"', 'id="fd-avanzar"'):
 			self.assertNotIn(ausente, html, ausente)
+		# F1 (Comet, PR #22): Origen, Destino and Fecha render as text on the cancelled page, not as template placeholders
+		datos_html = html.split('id="fd-datos"')[1].split('id="fd-estado-card"')[0]
+		for marca in ("Saltillo, Coah.", "Monterrey, NL", frappe.utils.formatdate(c.fecha)):
+			self.assertIn(marca, datos_html, marca)
+		for marca in ('id="fd-solo-lectura"', "fd-pill--cancelado", "Viaje cancelado: solo lectura."):
+			self.assertIn(marca, html, marca)
+		self.assertNotIn("no such element", html)
+		self.assertNotIn("{{", datos_html)
 
 	def test_menu_lleva_slug_para_varios_transportistas_y_staff(self):
 		html = self.html(USUARIO_T1, self.admin)
@@ -690,8 +741,10 @@ class TestCarries(BaseFletes):
 			self.assertRaises(portal.ParteAmbigua, portal.mis_vehiculos_options, slug=SLUG_T2)
 			self.assertEqual(portal.comision_para_tarifa(1000, abierto.name, slug=SLUG), {"mostrar": False})
 			self.assertEqual(portal.comision_para_tarifa(1000, abierto.name, vehiculo=self.v1), {"mostrar": False})
-			self.assertRaises(portal.ParteAmbigua, portal.comision_para_tarifa, 1000, abierto.name)
-			self.assertRaises(portal.ParteAmbigua, portal.comision_para_tarifa, 1000, abierto.name, vehiculo=self.v2)
+			# the fee hidden: {"mostrar": False} without resolving the carrier (Option A, instructions-26123103; flag-on cases in
+			# test_opcion_a_precios_al_transportista_en_viajes_abiertos_y_en_la_vista_previa)
+			self.assertEqual(portal.comision_para_tarifa(1000, abierto.name), {"mostrar": False})
+			self.assertEqual(portal.comision_para_tarifa(1000, abierto.name, vehiculo=self.v2), {"mostrar": False})
 			self.assertEqual(sorted(portal.transportistas_permitidos()), [self.t1])
 		finally:
 			frappe.set_user("Administrator")
@@ -741,6 +794,181 @@ class TestCarries(BaseFletes):
 			ofertar(self.v1, suelto)
 		self.assertIn("no está vinculado", str(cm.exception))
 		self.assertEqual(portal.transportista_por_vehiculo(self.v2, USUARIO_T2), self.t2)
+
+	def test_opcion_a_precios_al_transportista_en_viajes_abiertos_y_en_la_vista_previa(self):
+		"""Option A (owner, instructions-26123103): while the fee is hidden every carrier-facing price is the net "Ingreso
+		por viaje"; shown, tarifa + fee + ingreso. /viajes-abiertos used to print the gross tarifa next to the detail's net,
+		and the bid form's fee preview answered 403 to a user with several carriers."""
+		v = self.viaje_t1(tarifa=20000)  # awarded: "Mis viajes asignados"
+		abierto = self.crear_viaje(destino="Torreón, Coah.")
+		cot = self.ofertar(abierto.name, self.t1, self.v1, 12000)  # pending bid: the "Cotizado" pill and "Mis cotizaciones"
+		comision, comision_cot = flt(v.comision_monto), flt(cot.comision_estimada)
+		self.assertTrue(comision > 0 and comision_cot > 0)
+
+		def moneda(x):
+			return frappe.format_value(x, {"fieldtype": "Currency"})
+
+		try:
+			self.mostrar_comision(0)
+			html = self.html(USUARIO_T1, "/viajes-abiertos")
+			for marca in (v.name, abierto.name, "Ingreso por viaje", moneda(flt(20000 - comision, 2)), moneda(flt(12000 - comision_cot, 2)), "Cotizado"):
+				self.assertIn(marca, html, marca)
+			for oculto in (moneda(20000), moneda(12000), moneda(comision), moneda(comision_cot), ">Tarifa<", "Comisión plataforma", ">Neto<", "precio_cliente", "Su tarifa"):
+				self.assertNotIn(oculto, html, oculto)
+			self.mostrar_comision(1)
+			html = self.html(USUARIO_T1, "/viajes-abiertos")
+			for marca in (">Tarifa<", "Comisión plataforma", "Ingreso por viaje", moneda(20000), moneda(12000), moneda(comision), moneda(comision_cot), moneda(flt(20000 - comision, 2))):
+				self.assertIn(marca, html, marca)
+			self.assertNotIn("precio_cliente", html)
+		finally:
+			self.mostrar_comision(0)
+		# the bid form's fee preview for a user with several carriers: no 403 while the fee is hidden; shown, the fee of each
+		# allowed carrier when nothing says which one acts; tarifa + comision + ingreso in the answer
+		self.segunda_fila()
+		self.fijar(self.t1, politica=1)  # t1 allowed, t2 not
+		frappe.set_user(USUARIO_T1)
+		try:
+			self.assertEqual(portal.comision_para_tarifa(1000, abierto.name), {"mostrar": False})
+			self.assertEqual(portal.comision_para_tarifa(1000, abierto.name, vehiculo=self.v2), {"mostrar": False})  # off: the carrier is not even resolved
+			self.mostrar_comision(1)
+			porcentaje = comisiones.porcentaje_comision_viaje(abierto.name, self.t1)
+			esperado = comisiones.monto_comision(1000, porcentaje)
+			self.assertTrue(esperado > 0)
+			r = portal.comision_para_tarifa(1000, abierto.name, slug=SLUG)
+			self.assertEqual((r["mostrar"], r["modelo"], r["porcentaje"], r["comision"], r["tarifa"], r["ingreso"], r["neto"]), (True, "Marketplace", porcentaje, esperado, 1000.0, flt(1000 - esperado, 2), flt(1000 - esperado, 2)))
+			self.assertNotIn("por_transportista", r)
+			r = portal.comision_para_tarifa(1000, abierto.name)  # only t1 allowed: one carrier, no list
+			self.assertEqual((r["comision"], r.get("por_transportista")), (esperado, None))
+			self.assertRaises(portal.ParteAmbigua, portal.comision_para_tarifa, 1000, abierto.name, vehiculo=self.v2)  # t2 is not allowed for this user
+			self.assertRaises(portal.ParteAmbigua, portal.comision_para_tarifa, 1000, abierto.name, slug=SLUG_T2)
+			self.fijar(self.t2, politica=1)
+			r = portal.comision_para_tarifa(1000, abierto.name)  # both allowed, nothing says which: the fee of each, the largest on top
+			self.assertEqual(sorted(o["slug"] for o in r["por_transportista"]), sorted([SLUG, SLUG_T2]))
+			self.assertEqual((r["comision"], r["ingreso"]), (max(o["comision"] for o in r["por_transportista"]), flt(1000 - r["comision"], 2)))
+			self.assertEqual(r["aproximado"], len({o["porcentaje"] for o in r["por_transportista"]}) > 1)
+			self.assertEqual(portal.comision_para_tarifa(1000, abierto.name, vehiculo=self.v2)["comision"], comisiones.monto_comision(1000, comisiones.porcentaje_comision_viaje(abierto.name, self.t2)))
+		finally:
+			frappe.set_user("Administrator")
+			self.mostrar_comision(0)
+
+	def test_r2_unicode_roto_400_en_ids_slug_y_conductores(self):
+		"""R2 extended (instructions-26123103): a lone surrogate in a trip id, a state, a nota, a slug, a vehicle, a driver
+		id or the driver form is a 400 everywhere, never a 500 in MariaDB or in the JSON encoder of a message."""
+		v = self.viaje_t1()
+		conductor = self.conductor()
+		n_conductores = frappe.db.count("Driver")
+		casos = (
+			lambda: self.como(USUARIO_T1, api_transportista.actualizar_estado_operativo, ROTO, "Cargado"),
+			lambda: self.como(USUARIO_T1, api_transportista.actualizar_estado_operativo, v.name, ROTO),
+			lambda: self.como(USUARIO_T1, api_transportista.actualizar_estado_operativo, v.name, "Cargado", nota=ROTO),
+			lambda: self.como(USUARIO_T1, api_transportista.actualizar_estado_operativo, v.name, "Cargado", slug=ROTO),
+			lambda: self.como(USUARIO_T1, portal.actualizar_estado_viaje, ROTO, "En Transito"),
+			lambda: self.como(USUARIO_T1, portal.actualizar_estado_viaje, v.name, ROTO),
+			lambda: self.como(USUARIO_T1, portal.actualizar_estado_viaje, v.name, "En Transito", slug=ROTO),
+			lambda: self.como(USUARIO_T1, api_conductores.asignar_conductor, slug=SLUG, viaje=ROTO, conductor=conductor.name),
+			lambda: self.como(USUARIO_T1, api_conductores.asignar_conductor, slug=SLUG, viaje=v.name, conductor=ROTO),
+			lambda: self.como(USUARIO_T1, api_conductores.asignar_conductor, slug=ROTO, viaje=v.name, conductor=conductor.name),
+			lambda: self.como(USUARIO_T1, api_conductores.listar_conductores, ROTO),
+			lambda: self.como(USUARIO_T1, api_conductores.guardar_conductor, SLUG, json.dumps({"full_name": ROTO})),
+			lambda: self.como(USUARIO_T1, api_conductores.guardar_conductor, SLUG, json.dumps({"name": ROTO, "full_name": "Zz"})),
+			lambda: self.como(USUARIO_T1, api_conductores.guardar_conductor, SLUG, json.dumps({"full_name": "Zz Roto", "categorias": [{"clase": ROTO}]})),
+			lambda: self.como(USUARIO_T1, api_conductores.guardar_conductor, SLUG, json.dumps({"full_name": "Zz Roto", "license_number": ROTO})),
+			lambda: self.listas(USUARIO_T1, ROTO),
+			lambda: self.detalle(USUARIO_T1, ROTO),
+			lambda: self.detalle(USUARIO_T1, v.name, slug=ROTO),
+			lambda: self.mover(USUARIO_T1, ROTO, "curso"),
+			lambda: self.mover(USUARIO_T1, v.name, "curso", slug=ROTO),
+			lambda: self.como(USUARIO_T1, api_gastos.gastos_viaje, ROTO),
+			lambda: self.como(USUARIO_T1, api_gastos.gastos_fijos, ROTO),
+			lambda: self.como(USUARIO_T1, api_cierre.documentos_viaje, ROTO),
+			lambda: self.como(USUARIO_T1, api_cierre.cerrar_viaje, ROTO, "No"),
+			lambda: self.como(USUARIO_T1, portal.viajes_abiertos_options, slug=ROTO),
+			lambda: self.como(USUARIO_T1, portal.mis_vehiculos_options, slug=ROTO),
+			lambda: portal.transportista_por_vehiculo(ROTO, USUARIO_T1),
+		)
+		for i, caso in enumerate(casos):
+			e = self.assert400(caso)
+			str(e).encode("utf-8")  # the message itself is clean: it never echoes the broken text
+			self.assertIn("no válid", str(e), i)
+		self.assertEqual((frappe.db.get_value("Viaje", v.name, ["estado_operativo", "status", "conductor"]), frappe.db.count("Driver")), (("Adjudicado", "Asignado", None), n_conductores))
+		# the fee preview reads the slug only while the fee is shown (off, it answers {"mostrar": False} to everyone)
+		try:
+			self.mostrar_comision(1)
+			self.assert400(self.como, USUARIO_T1, portal.comision_para_tarifa, 1000, v.name, slug=ROTO)
+		finally:
+			self.mostrar_comision(0)
+
+
+# ---------------------------------------------------------------- F. the page scripts at runtime (node)
+class TestScripts(BaseFletes):
+	"""The inline scripts run under node: a syntax check of both pages and the F3 scenario of the detail page replayed with
+	a minimal DOM (tests/flete_arnes.js): an unsaved cost row survives "Guardar datos"; Asignar and Avanzar ask before
+	reloading. Skipped when node is not on PATH."""
+
+	def setUp(self):
+		super().setUp()
+		self.node = shutil.which("node")
+		if not self.node:
+			self.skipTest("node is not on PATH")
+
+	def script_de(self, html, marca):
+		"""The inline <script> that holds `marca` (the page's own script, not Frappe's)."""
+		inicio = html.rindex("<script>", 0, html.index(marca)) + len("<script>")
+		return html[inicio : html.index("</script>", inicio)]
+
+	def test_sintaxis_de_los_scripts(self):
+		v = self.viaje_t1()
+		for ruta, marca in ((self.admin, "// Fletes Kanban (Phase 2B-2"), (self.flete_url + v.name, "// Flete detail (Phase 2B-2")):
+			with tempfile.TemporaryDirectory() as carpeta:
+				archivo = os.path.join(carpeta, "pagina.js")
+				with open(archivo, "w") as f:
+					f.write(self.script_de(self.html(USUARIO_T1, ruta), marca))
+				r = subprocess.run([self.node, "--check", archivo], capture_output=True, text=True, timeout=60)
+			self.assertEqual(r.returncode, 0, (ruta, r.stderr))
+
+	def test_f3_gastos_sin_guardar_sobreviven_a_guardar_datos_y_las_acciones_avisan(self):
+		v = self.viaje_t1()
+		html = self.html(USUARIO_T1, self.flete_url + v.name)
+		entrada = {"ids": sorted(set(re.findall(r'\bid="([^"]+)"', html))), "ocultos": sorted(set(re.findall(r'<[^>]*\bid="([^"]+)"[^>]*\shidden[\s>]', html))),
+		           "datos": self.detalle(USUARIO_T1, v.name)}
+		arnes = os.path.join(os.path.dirname(__file__), "flete_arnes.js")
+		with tempfile.TemporaryDirectory() as carpeta:
+			script, datos = os.path.join(carpeta, "pagina.js"), os.path.join(carpeta, "entrada.json")
+			with open(script, "w") as f:
+				f.write(self.script_de(html, "// Flete detail (Phase 2B-2"))
+			with open(datos, "w") as f:
+				json.dump(entrada, f, default=str)
+			r = subprocess.run([self.node, arnes, script, datos], capture_output=True, text=True, timeout=60)
+		self.assertEqual(r.returncode, 0, r.stderr)
+		s = json.loads(r.stdout)
+		GUARDAR, FLETE = "enfa_marketplace.api.gastos.guardar_gastos_viaje", "enfa_marketplace.api.fletes.flete"
+		self.assertEqual((s["inicio"]["sucio_visible"], s["inicio"]["tabla_tiene_500"]), (False, False))
+		self.assertEqual((s["tras_teclear"]["llamadas"], s["tras_teclear"]["sucio_visible"]), ([], True), s)  # typing marks the table dirty, no call, no repaint
+		# "Guardar datos": caja and the dates travel (local, no Z; the empty date as ""), never the rows; the typed row survives
+		t = s["tras_datos"]
+		self.assertEqual(t["llamadas"], [GUARDAR, FLETE])
+		self.assertEqual((t["args_guardar"]["caja"], t["args_guardar"]["fecha_carga_hora"], t["args_guardar"]["fecha_descarga_hora"], t["args_guardar"]["slug"]), ("CAJA-1", "2026-12-20 10:00:00", "", SLUG))
+		self.assertNotIn("filas", t["args_guardar"])
+		self.assertEqual((t["tabla_tiene_500"], t["sucio_visible"], t["recargas"]), (True, True, 0), s)
+		self.assertIn("siguen sin guardar", t["msg_datos"])
+		# Avanzar and Asignar with the unsaved row: the carrier is asked; "cancel" stops the action, "ok" runs it (and reloads)
+		a = s["avanzar_cancelado"]
+		self.assertEqual((a["llamadas"], a["recargas"], a["confirmaciones"]), ([], 0, 1))
+		self.assertIn("Guardar gastos", a["msg_estado"])
+		a = s["asignar_cancelado"]
+		self.assertEqual((a["llamadas"], a["recargas"], a["confirmaciones"]), ([], 0, 2))
+		self.assertIn("Guardar gastos", a["msg_operador"])
+		a = s["asignar_aceptado"]
+		self.assertEqual((a["llamadas"], a["recargas"], a["confirmaciones"], a["tabla_tiene_500"]), (["enfa_marketplace.api.conductores.asignar_conductor"], 1, 3, True))
+		# "Guardar gastos": the row reaches the server, the mark clears and the table repaints from the server
+		g = s["tras_guardar_gastos"]
+		self.assertEqual(g["llamadas"], [GUARDAR, FLETE])
+		self.assertEqual([(f["concepto"], f["importe"]) for f in json.loads(g["filas_enviadas"])], [("Llantas", "500")])
+		self.assertEqual([(f["concepto"], f["importe"]) for f in g["servidor"]], [("Llantas", 500)])
+		self.assertEqual((g["tabla_tiene_500"], g["sucio_visible"]), (True, False))
+		# a clean table: Avanzar runs without asking
+		a = s["avanzar_limpio"]
+		self.assertEqual((a["llamadas"], a["confirmaciones"], a["recargas"]), (["enfa_marketplace.api.fletes.mover_flete"], 3, 2))
 
 
 def modelo_texto_roto():

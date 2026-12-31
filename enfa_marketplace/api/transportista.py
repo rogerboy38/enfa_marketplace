@@ -4,7 +4,8 @@ Auth is the portal session, as everywhere else on /transportista: the caller mus
 accepted Cotizacion Transportista. The carrier is resolved by api.portal.supplier_del_usuario (instructions-26123102:
 the optional `slug` lets a user with several carriers say which one acts, and System Manager act by slug; without a
 slug the single carrier of the user, as before). Business errors come back as {"error": code, ...} (HTTP 200), the
-same shape as the WhatsApp channel; no_autorizado and multi_transportista are HTTP 403.
+same shape as the WhatsApp channel; no_autorizado and multi_transportista are HTTP 403. A lone surrogate (a broken JSON
+escape) in `viaje`, `estado`, `nota` or `slug` is a 400 (R2, instructions-26123103), never a 500 further down.
 
 The trip lookup and the forward-only move (viaje_del_transportista, avanzar_estado_operativo) are the single
 implementation shared with the WhatsApp wrapper api.whatsapp.actualizar_estado_operativo_carrier (Task 4,
@@ -30,6 +31,11 @@ def actualizar_estado_operativo(viaje, estado, nota=None, slug=None):
 	"""Move the trip's estado_operativo forward (same state = no-op) and log the change with the optional nota.
 	`slug` (instructions-26123102): the carrier a user with several carriers acts for; optional otherwise.
 	Returns {ok, viaje, estado_operativo, status, actualizado, avisos}."""
+	from enfa_marketplace.gastos import codificable
+
+	for valor, etiqueta in ((viaje, "viaje"), (estado, "estado"), (nota, "nota")):
+		if isinstance(valor, str):
+			codificable(valor, etiqueta)  # R2 (instructions-26123103): a lone surrogate → 400, not a 500 (the slug: supplier_del_usuario)
 	try:
 		return _actualizar(cstr(viaje).strip(), cstr(estado).strip(), cstr(nota).strip() or None, slug)
 	except ErrorEstado as e:

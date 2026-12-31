@@ -101,6 +101,10 @@ def transportista_por_vehiculo(vehiculo, user=None):
 	for a user with several carriers, the chosen vehicle's carrier (Vehicle.custom_transportista) when it is one the
 	L3 rule allows (instructions-26123102: the web form carries no slug and a vehicle belongs to exactly one carrier);
 	otherwise ParteAmbigua, 403. A user without a carrier → the standard PermissionError."""
+	if isinstance(vehiculo, str):
+		from enfa_marketplace.gastos import codificable
+
+		codificable(vehiculo, "vehiculo")  # R2 (instructions-26123103)
 	partes = partes_del_usuario("Supplier", user)
 	if not partes:
 		require_party("Supplier")  # raises
@@ -176,27 +180,46 @@ def aceptar_cotizacion(cotizacion):
 def comision_para_tarifa(tarifa, viaje=None, slug=None, vehiculo=None):
 	"""Carrier portal: the platform fee on a bid (shown before bidding). Reseller trips carry no platform fee: the
 	carrier sells the freight to the trip's Company and invoices it the tarifa. With
-	Configuracion Plataforma.mostrar_comision_transportista off, nothing but {"mostrar": false}. A user with several
-	carriers names the carrier by `slug` or by the chosen `vehiculo` (the fee rule may depend on the carrier)."""
-	if cstr(slug).strip():
-		transportista = transportista_actuante(slug)
-	elif cstr(vehiculo).strip() and len(partes_del_usuario("Supplier")) > 1:
-		transportista = transportista_por_vehiculo(cstr(vehiculo).strip())
-	else:
-		transportista = require_party("Supplier")
+	Configuracion Plataforma.mostrar_comision_transportista off, nothing but {"mostrar": false}, whoever asks: no
+	carrier-facing surface shows the tarifa or the fee then (Option A, instructions-26123103), so the caller's carrier
+	is not even resolved (a user with several carriers used to get a 403 here). On, the carrier matters (the fee rule
+	may depend on it): `slug` or the chosen `vehiculo` names it; a user with several carriers and neither gets the fee
+	of each carrier it may act for, the largest at the top level (the bid itself is placed by the vehicle, 2B-2).
+	The answer carries tarifa, comision and ingreso (`neto`, the older name of the net, stays for the form's script)."""
 	if not comisiones.mostrar_comision_transportista():
 		return {"mostrar": False}
+	if cstr(slug).strip():
+		transportistas = [transportista_actuante(slug)]
+	elif cstr(vehiculo).strip() and len(partes_del_usuario("Supplier")) > 1:
+		transportistas = [transportista_por_vehiculo(cstr(vehiculo).strip())]
+	else:
+		transportistas = transportistas_permitidos()
+		if not transportistas:
+			require_party("Supplier")  # a user without a carrier → the standard 403; several, none allowed → ParteAmbigua
+	tarifa = flt(tarifa)
 	if viaje and frappe.db.get_value("Viaje", viaje, "tier") == comisiones.TIER_RESELLER:
-		return {"mostrar": True, "modelo": comisiones.MODELO_RESELLER, "porcentaje": 0, "comision": 0, "neto": flt(tarifa)}
-	porcentaje = comisiones.porcentaje_comision_viaje(viaje, transportista) if viaje else comisiones.porcentaje_comision_vigente()
-	comision = comisiones.monto_comision(tarifa, porcentaje)
-	return {
+		return {"mostrar": True, "modelo": comisiones.MODELO_RESELLER, "porcentaje": 0, "comision": 0, "tarifa": tarifa, "neto": tarifa, "ingreso": tarifa}
+	opciones = []
+	for transportista in transportistas:
+		porcentaje = comisiones.porcentaje_comision_viaje(viaje, transportista) if viaje else comisiones.porcentaje_comision_vigente()
+		comision = comisiones.monto_comision(tarifa, porcentaje)
+		opciones.append({"transportista": transportista, "porcentaje": porcentaje, "comision": comision, "ingreso": flt(tarifa - comision, 2)})
+	peor = max(opciones, key=lambda o: o["comision"])
+	salida = {
 		"mostrar": True,
 		"modelo": comisiones.MODELO_MARKETPLACE,
-		"porcentaje": porcentaje,
-		"comision": comision,
-		"neto": flt(tarifa) - comision,
+		"porcentaje": peor["porcentaje"],
+		"comision": peor["comision"],
+		"tarifa": tarifa,
+		"neto": peor["ingreso"],
+		"ingreso": peor["ingreso"],
 	}
+	if len(opciones) > 1:
+		# several carriers, no slug and no vehicle yet: the fee of each, so the form can say which one the estimate assumes
+		slugs = dict(frappe.get_all("Supplier", filters={"name": ["in", [o["transportista"] for o in opciones]]}, fields=["name", "custom_slug"], as_list=True))
+		salida["por_transportista"] = [{"slug": slugs.get(o["transportista"]), "porcentaje": o["porcentaje"], "comision": o["comision"], "ingreso": o["ingreso"]} for o in opciones]
+		salida["aproximado"] = len({o["porcentaje"] for o in opciones}) > 1
+	return salida
 
 
 # carrier-driven tracking steps of the older portal buttons. Cancelado stays with ENFA / the Desk; Cerrado is reached by
@@ -208,6 +231,11 @@ TRANSICIONES_TRANSPORTISTA = {"Asignado": "En Transito", "En Transito": "Entrega
 def actualizar_estado_viaje(viaje, status, slug=None):
 	"""Carrier marks its own assigned trip En Transito, then Entregado (8.1 step 8). `slug`: the carrier a user with
 	several carriers acts for (instructions-26123102)."""
+	from enfa_marketplace.gastos import codificable
+
+	for valor, etiqueta in ((viaje, "viaje"), (status, "status")):
+		if isinstance(valor, str):
+			codificable(valor, etiqueta)  # R2 (instructions-26123103): a lone surrogate → 400, not a 500 (the slug: supplier_del_usuario)
 	transportista = transportista_actuante(slug)
 	doc = frappe.get_doc("Viaje", viaje)
 	if doc.transportista != transportista:
@@ -294,6 +322,8 @@ def viajes_para_transportista(transportista):
 			fields=["name", "viaje", "tarifa", "comision_estimada", "status"],
 		)
 	}
+	for c in mias.values():
+		c.ingreso = flt(flt(c.tarifa) - flt(c.comision_estimada), 2)  # what the bid would leave the carrier (Option A, instructions-26123103)
 	for v in viajes:
 		v.mi_cotizacion = mias.get(v.name)
 		v.cerrado = cotizaciones_cerradas(v.fecha_limite_cotizacion)
@@ -307,10 +337,15 @@ def viajes_asignados(transportista):
 	viajes = frappe.get_all(
 		"Viaje",
 		filters={"transportista": transportista, "status": ["in", ["Asignado", "En Transito", "Entregado"]]},
-		fields=["name", "origen", "destino", "fecha", "status", "tarifa", "comision_monto", "moneda", "cliente"],
+		fields=["name", "origen", "destino", "fecha", "status", "tarifa", "comision_monto", "moneda", "cliente", "tier", "cotizacion_aceptada"],
 		order_by="fecha asc",
 	)
+	from enfa_marketplace.gastos import ingreso_transportista
+
 	for v in viajes:
 		v.siguiente = TRANSICIONES_TRANSPORTISTA.get(v.status)
-		v.neto = flt(v.tarifa) - flt(v.comision_monto)
+		# "Ingreso por viaje", the net the flete detail shows (tarifa − comision_monto on Marketplace, tarifa on Reseller): the
+		# only price the page prints while the fee is hidden (Option A, instructions-26123103); `neto` is the older name
+		v.ingreso, _detalle = ingreso_transportista(v, mostrar_comision=False)
+		v.neto = v.ingreso if v.ingreso is not None else flt(v.tarifa) - flt(v.comision_monto)
 	return viajes
