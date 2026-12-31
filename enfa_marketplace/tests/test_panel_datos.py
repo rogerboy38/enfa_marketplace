@@ -2,7 +2,8 @@
 # For license information, please see license.txt
 
 """Carrier admin workspace, Phase 2B-1 (instructions-26123009): schema, multi-carrier L3 rule, two-level costs and
-profitability, closing-flow model and endpoints, carry-overs of Comet's PR #20 review. Every test rolls back."""
+profitability, closing-flow model and endpoints, carry-overs of Comet's PR #20 review; the fixes of Comet's PR #21
+review and the owner's rulings (instructions-26123010: D1–D4, Rulings 2–5). Every test rolls back."""
 
 import base64
 import json
@@ -17,6 +18,7 @@ from enfa_marketplace.api import cierre as api_cierre
 from enfa_marketplace.api import gastos as api_gastos
 from enfa_marketplace.api import portal as api_portal
 from enfa_marketplace.api import transportista as api_transportista
+from enfa_marketplace.enfa_marketplace.doctype.pagina_transportista.pagina_transportista import DatosInvalidos
 from enfa_marketplace.tests.test_operacion import USUARIO_T1, USUARIO_T2, BaseOperacion
 from enfa_marketplace.tests.test_public_api import SLUG
 from enfa_marketplace.tests.test_verificacion import pdf_bytes
@@ -112,6 +114,30 @@ class BaseDatos(BaseOperacion):
 			).insert(ignore_permissions=True)
 		return email
 
+	def descargar(self, usuario, viaje, fila, **kw):
+		"""(filename, bytes) sent by descargar_documento_viaje, the response cleaned afterwards."""
+		frappe.set_user(usuario)
+		try:
+			api_cierre.descargar_documento_viaje(viaje, fila, **kw)
+			r = frappe.local.response
+			self.assertEqual(r.type, "download")
+			return r.filename, r.filecontent
+		finally:
+			frappe.set_user("Administrator")
+			for k in ("type", "filename", "filecontent", "content_type"):
+				frappe.local.response.pop(k, None)
+
+	def mostrar_comision(self, valor):
+		frappe.db.set_single_value("Configuracion Plataforma", "mostrar_comision_transportista", valor)
+		frappe.clear_document_cache("Configuracion Plataforma", "Configuracion Plataforma")
+
+	def assert400(self, fn, *args, **kw):
+		"""The call is refused with DatosInvalidos, the app's HTTP 400 (frappe.ValidationError alone answers 417)."""
+		with self.assertRaises(DatosInvalidos) as cm:
+			fn(*args, **kw)
+		self.assertEqual(cm.exception.http_status_code, 400)
+		return cm.exception
+
 
 # ---------------------------------------------------------------- A. schema
 class TestEsquema(BaseDatos):
@@ -120,7 +146,8 @@ class TestEsquema(BaseDatos):
 		for campo, tipo in (("caja", "Data"), ("fecha_carga_hora", "Datetime"), ("fecha_descarga_hora", "Datetime"),
 		                    ("gastos", "Table"), ("documentos", "Table"), ("hubo_incidencias", "Select"),
 		                    ("incidencia_tipo", "Select"), ("incidencia_rechazo_tipo", "Select"),
-		                    ("incidencia_detalle", "Small Text"), ("cerrado_por_transportista_en", "Datetime")):
+		                    ("incidencia_detalle", "Small Text"), ("incidencia_comentario", "Small Text"),
+		                    ("cerrado_por", "Link"), ("cerrado_por_transportista_en", "Datetime")):
 			f = meta.get_field(campo)
 			self.assertTrue(f, campo)
 			self.assertEqual(f.fieldtype, tipo, campo)
@@ -136,7 +163,8 @@ class TestEsquema(BaseDatos):
 		for campo in ("caja", "fecha_carga_hora", "fecha_descarga_hora", "hubo_incidencias", "cerrado_por_transportista_en"):
 			self.assertFalse(meta.get_field(campo).default, campo)
 		nuevo = self.crear_viaje()
-		for campo in ("caja", "fecha_carga_hora", "fecha_descarga_hora", "hubo_incidencias", "incidencia_tipo", "cerrado_por_transportista_en"):
+		for campo in ("caja", "fecha_carga_hora", "fecha_descarga_hora", "hubo_incidencias", "incidencia_tipo", "incidencia_comentario",
+		              "cerrado_por", "cerrado_por_transportista_en"):
 			self.assertFalse(nuevo.get(campo), campo)  # empty: None, or "" for a Select
 		self.assertEqual((nuevo.gastos, nuevo.documentos), ([], []))
 
@@ -149,11 +177,26 @@ class TestEsquema(BaseDatos):
 		self.assertEqual((tabla.fieldtype, tabla.options), ("Table", "Gasto Fijo Transportista"))
 		for dt, campos in (("Gasto Fijo Transportista", ["concepto", "descripcion", "importe_mensual", "notas"]),
 		                   ("Gasto Viaje", ["concepto", "modo", "importe", "notas", "capturado_por", "capturado_en"]),
-		                   ("Documento Viaje", ["tipo", "archivo", "nombre_archivo", "nota", "subido_por", "subido_en"])):
+		                   ("Documento Viaje", ["tipo", "archivo", "archivo_file", "nombre_archivo", "nota", "subido_por", "subido_en"])):
 			m = frappe.get_meta(dt)
 			self.assertTrue(m.istable, dt)
 			self.assertEqual([f.fieldname for f in m.fields], campos, dt)
-		self.assertEqual(frappe.get_meta("Gasto Fijo Transportista").get_field("concepto").options.split("\n"), list(modelo.CONCEPTOS_FIJOS))
+		# Ruling 5: the Supplier table holds the general concepts; Salario / IMSS base live in Gasto Nomina Transportista
+		self.assertEqual(frappe.get_meta("Gasto Fijo Transportista").get_field("concepto").options.split("\n"), list(modelo.CONCEPTOS_FIJOS_GENERALES))
+		self.assertEqual(modelo.CONCEPTOS_FIJOS_GENERALES, ("Seguro", "Pagos", "Permisos", "Depreciación", "Otro"))
+		nomina = frappe.get_meta(modelo.DOCTYPE_NOMINA)
+		self.assertFalse(nomina.istable)
+		self.assertTrue(frappe.db.table_exists(modelo.DOCTYPE_NOMINA))
+		self.assertEqual([f.fieldname for f in nomina.fields], ["transportista", "concepto", "descripcion", "importe_mensual", "notas"])
+		self.assertEqual(nomina.get_field("concepto").options.split("\n"), list(modelo.CONCEPTOS_NOMINA))
+		self.assertEqual({(p.role, bool(p.read), bool(p.write)) for p in nomina.permissions}, {("System Manager", True, True)})
+		self.assertEqual(frappe.get_meta("Documento Viaje").get_field("archivo_file").options, "File")
+		# Ruling 2: km/day fields, inherited row > Supplier > ENFA Settings (default 500)
+		self.assertEqual(frappe.get_meta("Supplier").get_field(modelo.CAMPO_KM).fieldtype, "Int")
+		self.assertEqual(frappe.get_meta("Portal User").get_field(modelo.CAMPO_KM).fieldtype, "Int")
+		km = frappe.get_meta("ENFA Settings").get_field("km_por_dia_default")
+		self.assertEqual((km.fieldtype, km.default), ("Int", "500"))
+		self.assertEqual(frappe.get_meta("Supplier").get_field("custom_gastos_nomina_nota").fieldtype, "HTML")
 		self.assertEqual(frappe.get_meta("Gasto Viaje").get_field("concepto").options.split("\n"), list(modelo.CONCEPTOS_VIAJE))
 		self.assertEqual(frappe.get_meta("Gasto Viaje").get_field("modo").options.split("\n"), list(modelo.MODOS))
 		# amounts have no default anywhere: never prefilled
@@ -285,7 +328,10 @@ class TestGastos(BaseDatos):
 		self.assertEqual((g["ok"], g["filas"], g["total_mensual"]), (True, 3, 30000.0))
 		self.assertEqual(modelo.fijos_mensuales(self.t1), 30000.0)
 		guardadas = frappe.get_doc("Supplier", self.t1).get(modelo.CAMPO_FIJOS)
-		self.assertEqual([(f.concepto, flt(f.importe_mensual)) for f in guardadas], [("Seguro", 12000.0), ("Salario", 18000.0), ("Permisos", 0.0)])
+		self.assertEqual([(f.concepto, flt(f.importe_mensual)) for f in guardadas], [("Seguro", 12000.0), ("Permisos", 0.0)])  # Ruling 5: no salary here
+		self.assertEqual([(n.concepto, flt(n.importe_mensual)) for n in frappe.get_all(modelo.DOCTYPE_NOMINA, filters={"transportista": self.t1}, fields=["concepto", "importe_mensual"])], [("Salario", 18000.0)])
+		r = self.como(USUARIO_T1, api_gastos.gastos_fijos, SLUG)
+		self.assertEqual([(f["concepto"], flt(f["importe_mensual"])) for f in r["filas"]], [("Seguro", 12000.0), ("Permisos", 0.0), ("Salario", 18000.0)])  # one list for the carrier
 		# another carrier's slug → 403; the staff by slug may read
 		self.assertRaises(frappe.PermissionError, self.como, USUARIO_T2, api_gastos.gastos_fijos, SLUG)
 		self.assertRaises(frappe.PermissionError, self.como, USUARIO_T2, api_gastos.guardar_gastos_fijos, SLUG, json.dumps(filas))
@@ -329,14 +375,16 @@ class TestGastos(BaseDatos):
 		# km fallback while the trip is not delivered: fecha_entrega is empty
 		frappe.db.set_value("Viaje", viaje.name, "distancia_km", 1000)
 		r = modelo.rentabilidad(viaje.name)
-		self.assertEqual((r["ingreso"], r["ingreso_detalle"]["base"]), (flt(20000 - comision, 2), "tarifa − comision_monto"))
+		self.assertEqual((r["ingreso"], r["ingreso_detalle"]["base"], r["ingreso_etiqueta"]), (flt(20000 - comision, 2), "ingreso", "Ingreso por viaje"))
+		self.assertNotIn("tarifa", r["ingreso_detalle"])  # D1: the fee stays hidden while mostrar_comision_transportista is off
 		self.assertEqual((r["variable"], r["fijos_mensuales"], r["base_prorrateo"], r["fijo_prorrateado"]), (1200.0, 30000.0, "km", 2000.0))
+		self.assertEqual((r["km_por_dia"], r["km_por_dia_fuente"], r["nota_prorrateo"]), (500, "plataforma", modelo.NOTA_KM))
 		self.assertEqual(r["rentabilidad"], flt(20000 - comision - 1200 - 2000, 2))
 		# by days once delivered: fecha → fecha_entrega inclusive
 		fecha = getdate(viaje.fecha)
 		frappe.db.set_value("Viaje", viaje.name, {"fecha_entrega": add_days(fecha, 2), "precio_cliente": 999999, "costo_cotizado": 123456, "precio_cotizado": 654321})
 		r = modelo.rentabilidad(viaje.name)
-		self.assertEqual((r["dias"], r["base_prorrateo"], r["fijo_prorrateado"]), (3, "dias", 3000.0))
+		self.assertEqual((r["dias"], r["base_prorrateo"], r["fijo_prorrateado"], r["nota_prorrateo"]), (3, "dias", 3000.0, None))
 		self.assertEqual(r["rentabilidad"], flt(20000 - comision - 1200 - 3000, 2))
 		plano = json.dumps(r, default=str)
 		for ajeno in ("999999", "123456", "654321", "precio_cliente", "costo_cotizado"):
@@ -348,9 +396,181 @@ class TestGastos(BaseDatos):
 		r = modelo.rentabilidad(viaje.name)
 		self.assertEqual((r["fijos_mensuales"], r["fijo_prorrateado"], r["rentabilidad"]), (0.0, 0.0, flt(20000 - comision - 1200, 2)))
 		# Reseller trip: revenue is the plain tarifa
-		self.assertEqual(modelo.ingreso_transportista(frappe._dict(cotizacion_aceptada="x", tarifa=5000, tier="Reseller", comision_monto=700)), (5000.0, {"base": "tarifa", "tarifa": 5000.0}))
-		self.assertEqual(modelo.ingreso_transportista(frappe._dict(cotizacion_aceptada=None, tarifa=None)), (None, {"base": None}))
-		self.assertEqual(modelo.prorrateo_fijos(frappe._dict(fecha=None, fecha_entrega=None, distancia_km=0), 3000), (None, None, None))
+		reseller = frappe._dict(cotizacion_aceptada="x", tarifa=5000, tier="Reseller", comision_monto=700)
+		self.assertEqual(modelo.ingreso_transportista(reseller, mostrar_comision=False), (5000.0, {"etiqueta": "Ingreso por viaje", "mostrar_comision": False, "base": "ingreso"}))
+		self.assertEqual(modelo.ingreso_transportista(reseller, mostrar_comision=True), (5000.0, {"etiqueta": "Ingreso por viaje", "mostrar_comision": True, "base": "tarifa", "tarifa": 5000.0, "comision_monto": 0.0}))
+		self.assertEqual(modelo.ingreso_transportista(frappe._dict(cotizacion_aceptada=None, tarifa=None), mostrar_comision=False), (None, {"etiqueta": "Ingreso por viaje", "mostrar_comision": False, "base": None}))
+		self.assertEqual(modelo.prorrateo_fijos(frappe._dict(fecha=None, fecha_entrega=None, distancia_km=0), 3000), (None, None, None, None))
+
+
+	def test_d1_comision_oculta_salvo_bandera(self):
+		"""Ruling 1 / D1: off (default), the carrier gets only the net "Ingreso por viaje"; on, tarifa + comision_monto + ingreso."""
+		viaje = self.viaje_t1(tarifa=20000)
+		comision = flt(viaje.comision_monto)
+		self.assertTrue(comision > 0)
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, viaje.name, json.dumps([{"concepto": "Combustible", "importe": 1200}]))
+		frappe.db.set_value("Viaje", viaje.name, "precio_cliente", 777777)
+		try:
+			self.mostrar_comision(0)
+			r = self.como(USUARIO_T1, api_gastos.gastos_viaje, viaje.name)
+			plano = json.dumps(r, default=str)
+			for oculto in ('"tarifa"', "comision_monto", "777777", "precio_cliente"):
+				self.assertNotIn(oculto, plano, oculto)
+			rent = r["rentabilidad"]
+			self.assertEqual((rent["ingreso"], rent["ingreso_detalle"]["base"], rent["ingreso_detalle"]["etiqueta"], rent["ingreso_detalle"]["mostrar_comision"]),
+			                 (flt(20000 - comision, 2), "ingreso", "Ingreso por viaje", False))
+			self.assertEqual(rent["rentabilidad"], flt(20000 - comision - 1200, 2))  # profitability on the net
+			g = self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, viaje.name, caja="C-1")
+			self.assertNotIn('"tarifa"', json.dumps(g, default=str))
+			self.mostrar_comision(1)
+			r = self.como(USUARIO_T1, api_gastos.gastos_viaje, viaje.name)
+			det = r["rentabilidad"]["ingreso_detalle"]
+			self.assertEqual((det["base"], det["tarifa"], det["comision_monto"], det["mostrar_comision"]), ("tarifa − comision_monto", 20000.0, comision, True))
+			self.assertEqual((r["rentabilidad"]["ingreso"], r["rentabilidad"]["rentabilidad"]), (flt(20000 - comision, 2), flt(20000 - comision - 1200, 2)))
+			self.assertNotIn("777777", json.dumps(r, default=str))  # precio_cliente never, flag or no flag
+		finally:
+			self.mostrar_comision(0)
+
+	def test_d2_filas_omitidas_no_tocan_y_lista_vacia_borra(self):
+		viaje = self.viaje_t1()
+		filas = [{"concepto": "Combustible", "importe": 800}, {"concepto": "Casetas", "importe": 400}]
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, viaje.name, json.dumps(filas))
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, viaje.name, caja="CAJA-1")  # filas omitted
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, viaje.name, "", caja="CAJA-2")  # empty text = omitted
+		doc = frappe.get_doc("Viaje", viaje.name)
+		self.assertEqual(([(g.concepto, flt(g.importe)) for g in doc.gastos], doc.caja), ([("Combustible", 800.0), ("Casetas", 400.0)], "CAJA-2"))
+		self.assertEqual(self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, viaje.name, "[]")["filas"], 0)  # explicit [] clears
+		self.assertEqual(frappe.get_doc("Viaje", viaje.name).gastos, [])
+		# fixed costs, both stores
+		fijas = [{"concepto": "Seguro", "importe_mensual": 12000}, {"concepto": "Salario", "importe_mensual": 18000}]
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, json.dumps(fijas))
+		self.assertEqual(modelo.fijos_mensuales(self.t1), 30000.0)
+		g = self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, km_por_dia=600)  # filas omitted: km only
+		self.assertEqual((g["filas"], g["total_mensual"], g["km_por_dia"]), (2, 30000.0, 600))
+		g = self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, "")
+		self.assertEqual((g["filas"], modelo.fijos_mensuales(self.t1)), (2, 30000.0))
+		g = self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, "[]")
+		self.assertEqual((g["filas"], g["total_mensual"], modelo.fijos_mensuales(self.t1)), (0, 0.0, 0.0))
+		self.assertEqual(frappe.db.count(modelo.DOCTYPE_NOMINA, {"transportista": self.t1}), 0)
+		self.assertEqual(frappe.get_doc("Supplier", self.t1).get(modelo.CAMPO_FIJOS), [])
+		self.assertEqual(frappe.db.get_value("Supplier", self.t1, modelo.CAMPO_KM), 600)  # untouched by the row saves
+
+	def test_d3_importes_invalidos_y_filas_vacias(self):
+		viaje = self.viaje_t1(tarifa=20000)
+
+		def guardar(filas, **kw):
+			return self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, viaje.name, filas, **kw)
+
+		# blank and zero amounts are stored as 0 (NOT NULL column) and count as nothing: no figure yet
+		g = guardar(json.dumps([{"concepto": "Casetas"}, {"concepto": "Comidas", "importe": ""}, {"concepto": "Llantas", "importe": 0}]))
+		self.assertEqual((g["filas"], g["rentabilidad"]["capturado"], g["rentabilidad"]["rentabilidad"]), (3, False, None))
+		self.assertEqual([flt(x.importe) for x in frappe.get_doc("Viaje", viaje.name).gastos], [0.0, 0.0, 0.0])
+		self.assertFalse(modelo.rentabilidad(viaje.name)["capturado"])
+		# a positive amount is a capture
+		g = guardar(json.dumps([{"concepto": "Casetas", "importe": "350.50"}]))
+		self.assertEqual((g["rentabilidad"]["capturado"], g["rentabilidad"]["variable"]), (True, 350.5))
+		self.assertIsNotNone(g["rentabilidad"]["rentabilidad"])
+		# refused with a 400: text, separators, NaN, exponents, oversized, negative, booleans
+		for malo in ("abc", "12,5", "NaN", "1e5", "$100"):
+			e = self.assert400(guardar, json.dumps([{"concepto": "Casetas", "importe": malo}]))
+			self.assertIn("no es un número válido", str(e))
+		self.assert400(guardar, '[{"concepto": "Casetas", "importe": NaN}]')
+		self.assert400(guardar, '[{"concepto": "Casetas", "importe": Infinity}]')
+		self.assert400(guardar, json.dumps([{"concepto": "Casetas", "importe": 10 ** 12}]))
+		self.assert400(guardar, json.dumps([{"concepto": "Casetas", "importe": -5}]))
+		self.assert400(guardar, json.dumps([{"concepto": "Casetas", "importe": True}]))
+		# malformed JSON, not a list, invalid dates, unload before load
+		self.assertIn("JSON", str(self.assert400(guardar, "[{")))
+		self.assert400(guardar, json.dumps({"concepto": "Casetas"}))
+		self.assert400(guardar, None, fecha_carga_hora="garbage")
+		self.assert400(guardar, None, fecha_descarga_hora="2026-13-45 99:00:00")
+		self.assert400(guardar, None, fecha_carga_hora="2026-12-20 10:00:00", fecha_descarga_hora="2026-12-20 09:00:00")
+		# nothing of the above was saved
+		self.assertEqual([(x.concepto, flt(x.importe)) for x in frappe.get_doc("Viaje", viaje.name).gastos], [("Casetas", 350.5)])
+		self.assertFalse(frappe.db.get_value("Viaje", viaje.name, "fecha_carga_hora"))
+		# fixed costs follow the same rule
+		self.assert400(self.como, USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, json.dumps([{"concepto": "Seguro", "importe_mensual": "mil"}]))
+		self.assert400(self.como, USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, "{bad")
+		self.assertEqual(modelo.fijos_mensuales(self.t1), 0.0)
+
+	def test_regla2_km_por_dia_herencia_y_nota(self):
+		viaje = self.viaje_t1(tarifa=20000)
+		comision = flt(viaje.comision_monto)
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, json.dumps([{"concepto": "Seguro", "importe_mensual": 30000}]))
+		frappe.db.set_value("Viaje", viaje.name, "distancia_km", 1000)
+		frappe.db.set_single_value("ENFA Settings", "km_por_dia_default", 0)
+		self.assertEqual(modelo.km_por_dia(self.t1, USUARIO_T1), {"valor": 500, "fuente": "plataforma"})  # empty setting = 500
+		r = modelo.rentabilidad(viaje.name, user=USUARIO_T1)
+		self.assertEqual((r["base_prorrateo"], r["fijo_prorrateado"], r["km_por_dia"], r["km_por_dia_fuente"], r["nota_prorrateo"]),
+		                 ("km", 2000.0, 500, "plataforma", "estimado por km; faltan fechas"))
+		frappe.db.set_single_value("ENFA Settings", "km_por_dia_default", 400)
+		self.assertEqual(modelo.km_por_dia(self.t1, USUARIO_T1), {"valor": 400, "fuente": "plataforma"})
+		self.assertEqual(modelo.rentabilidad(viaje.name, user=USUARIO_T1)["fijo_prorrateado"], 2500.0)  # 30000 / 30 × 1000 / 400
+		# the Supplier's own value, set by the carrier from its panel
+		g = self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, km_por_dia="600")
+		self.assertEqual((g["km_por_dia"], g["km_por_dia_fuente"]), (600, "transportista"))
+		self.assertEqual(frappe.db.get_value("Supplier", self.t1, modelo.CAMPO_KM), 600)
+		self.assertEqual(modelo.rentabilidad(viaje.name, user=USUARIO_T1)["fijo_prorrateado"], flt(30000 / 30 * 1000 / 600, 2))
+		# the user's row on the Supplier wins
+		frappe.db.set_value("Portal User", self.fila_portal(self.t1, USUARIO_T1), modelo.CAMPO_KM, 250)
+		self.assertEqual(modelo.km_por_dia(self.t1, USUARIO_T1), {"valor": 250, "fuente": "fila"})
+		r = self.como(USUARIO_T1, api_gastos.gastos_viaje, viaje.name)["rentabilidad"]
+		self.assertEqual((r["km_por_dia"], r["km_por_dia_fuente"], r["fijo_prorrateado"]), (250, "fila", 4000.0))
+		self.assertEqual(r["rentabilidad"], flt(20000 - comision - 4000, 2))
+		# another user of the Supplier without a row value inherits the Supplier
+		self.assertEqual(modelo.km_por_dia(self.t1, "Administrator"), {"valor": 600, "fuente": "transportista"})
+		self.assertEqual(self.como("Administrator", api_gastos.gastos_fijos, SLUG)["km_por_dia_fuente"], "transportista")
+		# 0 or empty inherit again; invalid values 400
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, km_por_dia=0)
+		self.assertEqual(modelo.km_por_dia(self.t1, "Administrator"), {"valor": 400, "fuente": "plataforma"})
+		for malo in ("abc", "-5", 99999, "1.5"):
+			self.assert400(self.como, USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, km_por_dia=malo)
+		# the km fallback applies only without dates: with fecha_entrega the days rule applies and no note is given
+		frappe.db.set_value("Viaje", viaje.name, "fecha_entrega", add_days(getdate(viaje.fecha), 1))
+		r = modelo.rentabilidad(viaje.name, user=USUARIO_T1)
+		self.assertEqual((r["base_prorrateo"], r["dias"], r["fijo_prorrateado"], r["nota_prorrateo"]), ("dias", 2, 2000.0, None))
+
+	def test_regla5_nomina_fuera_del_alcance_de_operaciones(self):
+		ops = self.usuario_sistema("zz.datos.ops@test.enfa", ["Operaciones"])
+		sm = self.usuario_sistema("zz.datos.sm3@test.enfa", ["System Manager"])
+		filas = [{"concepto": "Seguro", "importe_mensual": 12000}, {"concepto": "Salario", "descripcion": "Operador", "importe_mensual": 18000},
+		         {"concepto": "IMSS base", "importe_mensual": 2000}]
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, json.dumps(filas))
+		self.assertEqual([(f.concepto, flt(f.importe_mensual)) for f in frappe.get_doc("Supplier", self.t1).get(modelo.CAMPO_FIJOS)], [("Seguro", 12000.0)])
+		nomina = frappe.get_all(modelo.DOCTYPE_NOMINA, filters={"transportista": self.t1}, fields=["name", "concepto", "importe_mensual"], order_by="creation asc, name asc")
+		self.assertEqual([(n.concepto, flt(n.importe_mensual)) for n in nomina], [("Salario", 18000.0), ("IMSS base", 2000.0)])
+		# Operaciones reads the Supplier and its general fixed costs, never the payroll
+		frappe.set_user(ops)
+		try:
+			self.assertTrue(frappe.has_permission("Supplier", "read"))
+			self.assertFalse(frappe.has_permission("Supplier", "write"))
+			generales = frappe.get_list("Gasto Fijo Transportista", parent_doctype="Supplier", filters={"parenttype": "Supplier", "parent": self.t1}, fields=["concepto", "importe_mensual"])
+			self.assertEqual([(g.concepto, flt(g.importe_mensual)) for g in generales], [("Seguro", 12000.0)])
+			self.assertFalse(frappe.has_permission(modelo.DOCTYPE_NOMINA, "read"))
+			self.assertRaises(frappe.PermissionError, frappe.get_list, modelo.DOCTYPE_NOMINA, filters={"transportista": self.t1}, fields=["importe_mensual"])
+			self.assertFalse(frappe.get_doc(modelo.DOCTYPE_NOMINA, nomina[0].name).has_permission("read"))
+			self.assertRaises(frappe.PermissionError, frappe.get_doc(modelo.DOCTYPE_NOMINA, nomina[0].name).check_permission, "read")
+			self.assertRaises(frappe.PermissionError, api_gastos.gastos_fijos, SLUG)  # no Portal User row and not System Manager
+		finally:
+			frappe.set_user("Administrator")
+		# System Manager: all; the carrier: its own, as one list; the other carrier: nothing
+		frappe.set_user(sm)
+		try:
+			self.assertTrue(frappe.has_permission(modelo.DOCTYPE_NOMINA, "read"))
+			self.assertEqual(len(frappe.get_list(modelo.DOCTYPE_NOMINA, filters={"transportista": self.t1}, fields=["importe_mensual"])), 2)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(self.como(sm, api_gastos.gastos_fijos, SLUG)["total_mensual"], 32000.0)
+		r = self.como(USUARIO_T1, api_gastos.gastos_fijos, SLUG)
+		self.assertEqual(([(f["concepto"], flt(f["importe_mensual"])) for f in r["filas"]], r["total_mensual"]),
+		                 ([("Seguro", 12000.0), ("Salario", 18000.0), ("IMSS base", 2000.0)], 32000.0))
+		self.assertRaises(frappe.PermissionError, self.como, USUARIO_T2, api_gastos.gastos_fijos, SLUG)
+		self.assertFalse(frappe.has_permission(modelo.DOCTYPE_NOMINA, "read", user=USUARIO_T1))
+		# saving again updates the payroll documents in place: same names, new amounts
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_fijos, SLUG, json.dumps(filas[:2] + [{"concepto": "IMSS base", "importe_mensual": 2500}]))
+		despues = frappe.get_all(modelo.DOCTYPE_NOMINA, filters={"transportista": self.t1}, fields=["name", "importe_mensual"], order_by="creation asc, name asc")
+		self.assertEqual(([d.name for d in despues], [flt(d.importe_mensual) for d in despues]), ([n.name for n in nomina], [18000.0, 2500.0]))
+		self.assertEqual(modelo.fijos_mensuales(self.t1), 32500.0)
 
 
 # ---------------------------------------------------------------- D. closing flow and documents
@@ -361,8 +581,8 @@ class TestCierre(BaseDatos):
 		self.assertTrue(r["ok"])
 		doc = frappe.get_doc("Viaje", viaje.name)
 		self.assertEqual([(d.tipo, d.nombre_archivo, d.subido_por) for d in doc.documentos], [("Evidencia", "evidencia.pdf", USUARIO_T1)])
-		archivo = frappe.get_doc("File", {"file_url": doc.documentos[0].archivo})
-		self.assertEqual((archivo.is_private, archivo.attached_to_doctype, archivo.attached_to_name), (1, "Viaje", viaje.name))
+		archivo = frappe.get_doc("File", doc.documentos[0].archivo_file)  # D4: the row links its exact File
+		self.assertEqual((archivo.is_private, archivo.attached_to_doctype, archivo.attached_to_name, archivo.file_url), (1, "Viaje", viaje.name, doc.documentos[0].archivo))
 		# download own, another carrier refused, unknown row 404
 		frappe.set_user(USUARIO_T1)
 		try:
@@ -406,6 +626,12 @@ class TestCierre(BaseDatos):
 		try:
 			with self.assertRaises(frappe.PermissionError):
 				check_write_permission("Viaje", viaje.name)
+			# tripwire for the ticket in spec 16.7 (older than PR #21): Frappe lets a signed-in user insert a File through
+			# the Document API as its owner, attached to a document it cannot write. When this assertion starts failing the
+			# gap is closed: update 19.4 and 16.7.
+			colado = frappe.get_doc({"doctype": "File", "file_name": "colado.pdf", "is_private": 1, "content": PDF,
+			                         "attached_to_doctype": "Viaje", "attached_to_name": viaje.name}).insert()
+			self.assertEqual(colado.owner, USUARIO_T1)
 		finally:
 			frappe.set_user("Administrator")
 
@@ -434,6 +660,7 @@ class TestCierre(BaseDatos):
 		doc = frappe.get_doc("Viaje", viaje.name)
 		self.assertEqual((doc.status, doc.hubo_incidencias, doc.incidencia_detalle), ("Cerrado", "Sí", "Caja golpeada en la esquina"))
 		self.assertTrue(doc.fecha_cierre and doc.cerrado_por_transportista_en)
+		self.assertEqual(doc.cerrado_por, USUARIO_T1)
 		self.assertEqual(doc.estado_operativo, "Entregado")
 		# closed is final here
 		self.assertRaises(frappe.ValidationError, self.como, USUARIO_T1, api_cierre.cerrar_viaje, viaje.name, "No")
@@ -442,6 +669,126 @@ class TestCierre(BaseDatos):
 		self.subir(USUARIO_T1, otro.name)
 		r = self.como(USUARIO_T1, api_cierre.cerrar_viaje, otro.name, "No", "Rechazo", "Daño", "ignorado")
 		self.assertEqual((r["status"], r["incidencia_tipo"], r["incidencia_detalle"]), ("Cerrado", None, None))
+
+
+	def test_d4_nombres_hostiles_y_enlace_exacto_al_file(self):
+		viaje, otro = self.viaje_t1(), self.viaje_t1()
+		casos = {
+			"../../etc/<b>passwd</b>.PDF": "passwd.pdf",
+			"<img src=x onerror=alert(1)>.pdf": "documento.pdf",
+			"a/b\\c%d?e#f.pdf": "c_d_e_f.pdf",
+			"  evidencia 'final' & \"más\"  .pdf": "evidencia final más.pdf",
+			("x" * 200) + ".pdf": ("x" * 136) + ".pdf",
+		}
+		for enviado, esperado in casos.items():
+			r = self.subir(USUARIO_T1, viaje.name, nombre=enviado)
+			self.assertEqual(r["documento"]["nombre_archivo"], esperado, enviado)
+		self.assertEqual(api_cierre.nombre_seguro("sin_extension"), "")
+		self.assert400(self.subir, USUARIO_T1, viaje.name, nombre="<script>alert(1)</script>")  # nothing usable is left
+		doc = frappe.get_doc("Viaje", viaje.name)
+		self.assertEqual(len(doc.documentos), 5)
+		for d in doc.documentos:
+			archivo = frappe.get_doc("File", d.archivo_file)
+			self.assertEqual((archivo.attached_to_doctype, archivo.attached_to_name, archivo.file_url), ("Viaje", viaje.name, d.archivo))
+			for malo in ("<", ">", "/", "\\", "&", '"', "'"):
+				self.assertNotIn(malo, d.nombre_archivo)
+		# the same bytes five times on one trip: five rows, five File records (Frappe shares one disk file), all download
+		self.assertEqual(len({d.archivo_file for d in doc.documentos}), 5)
+		for d in doc.documentos:
+			self.assertEqual(self.descargar(USUARIO_T1, viaje.name, d.name), (d.nombre_archivo, PDF))
+		# the same bytes on another trip, and the same name with other bytes: each row reaches its own File
+		otro_pdf = pdf_bytes((7, 7, 7))
+		self.assertNotEqual(otro_pdf, PDF)
+		self.subir(USUARIO_T1, otro.name, nombre="passwd.pdf")
+		self.subir(USUARIO_T1, otro.name, nombre="passwd.pdf", contenido=otro_pdf)
+		filas_otro = frappe.get_doc("Viaje", otro.name).documentos
+		self.assertEqual([self.descargar(USUARIO_T1, otro.name, d.name)[1] for d in filas_otro], [PDF, otro_pdf])
+		self.assertEqual(self.descargar(USUARIO_T1, viaje.name, doc.documentos[0].name)[1], PDF)
+		self.assertNotEqual(frappe.db.get_value("File", filas_otro[0].archivo_file, "file_url"), frappe.db.get_value("File", filas_otro[1].archivo_file, "file_url"))
+		# a row of one trip never serves another trip's document
+		self.assertRaises(frappe.DoesNotExistError, self.como, USUARIO_T1, api_cierre.descargar_documento_viaje, otro.name, doc.documentos[0].name)
+
+	def test_regla3_detalle_solo_para_otro_y_comentario_opcional(self):
+		def listo():
+			v = self.entregar(self.viaje_t1())
+			self.subir(USUARIO_T1, v.name)
+			return v
+
+		def cerrar(v, *args, **kw):
+			return self.como(USUARIO_T1, api_cierre.cerrar_viaje, v.name, *args, **kw)
+
+		v = listo()
+		self.assertIn("obligatorio para «Otro»", str(self.assert400(cerrar, v, "Sí", "Otro")))
+		self.assert400(cerrar, v, "Sí", "Rechazo", "Otro")
+		self.assert400(cerrar, v, "Sí", "Rechazo", "Otro", "", "un comentario no sustituye al detalle")
+		self.assertEqual(frappe.db.get_value("Viaje", v.name, "status"), "Entregado")
+		# a standard type closes without any text; the comment is kept when given
+		r = cerrar(v, "Sí", "Faltante de origen", incidencia_comentario="Faltaron 2 tarimas en origen")
+		self.assertEqual((r["status"], r["incidencia_tipo"], r["incidencia_detalle"], r["incidencia_comentario"]),
+		                 ("Cerrado", "Faltante de origen", None, "Faltaron 2 tarimas en origen"))
+		self.assertEqual(frappe.db.get_value("Viaje", v.name, ["incidencia_detalle", "incidencia_comentario"], as_dict=True),
+		                 {"incidencia_detalle": None, "incidencia_comentario": "Faltaron 2 tarimas en origen"})
+		v = listo()
+		r = cerrar(v, "Sí", "Rechazo", "Daño")  # a standard rejection type, no text at all
+		self.assertEqual((r["status"], r["incidencia_rechazo_tipo"], r["incidencia_detalle"], r["incidencia_comentario"]), ("Cerrado", "Daño", None, None))
+		v = listo()
+		r = cerrar(v, "Sí", "Otro", None, "Se cambió la ruta a petición del cliente", "Con comentario")
+		self.assertEqual((r["incidencia_detalle"], r["incidencia_comentario"]), ("Se cambió la ruta a petición del cliente", "Con comentario"))
+		v = listo()
+		r = cerrar(v, "No", incidencia_comentario="Todo en orden, entrega a las 9:00")  # the comment is always available
+		self.assertEqual((r["hubo_incidencias"], r["incidencia_tipo"], r["incidencia_comentario"]), ("No", None, "Todo en orden, entrega a las 9:00"))
+		self.assertEqual(frappe.db.get_value("Viaje", v.name, "incidencia_comentario"), "Todo en orden, entrega a las 9:00")
+
+	def test_regla4_cerrado_solo_lectura_para_el_transportista_y_cierre_de_staff(self):
+		sm = self.usuario_sistema("zz.datos.sm4@test.enfa", ["System Manager"])
+		v = self.entregar(self.viaje_t1())
+		self.subir(USUARIO_T1, v.name)
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, v.name, json.dumps([{"concepto": "Casetas", "importe": 400}]))
+		r = self.como(USUARIO_T1, api_cierre.cerrar_viaje, v.name, "No")
+		self.assertEqual((r["cerrado_por"], bool(r["cerrado_por_transportista_en"])), (USUARIO_T1, True))
+		fila = frappe.get_doc("Viaje", v.name).documentos[0].name
+		# the carrier only reads and downloads now
+		e = self.assert400(self.como, USUARIO_T1, api_gastos.guardar_gastos_viaje, v.name, json.dumps([{"concepto": "Casetas", "importe": 999}]))
+		self.assertIn("Viaje cerrado — no se pueden modificar gastos", str(e))
+		self.assert400(self.como, USUARIO_T1, api_gastos.guardar_gastos_viaje, v.name, caja="X")
+		self.assertIn("no se pueden agregar documentos", str(self.assert400(self.subir, USUARIO_T1, v.name)))
+		self.assert400(self.como, USUARIO_T1, api_cierre.cerrar_viaje, v.name, "Sí", "Otro", None, "ya cerrado")
+		g = self.como(USUARIO_T1, api_gastos.gastos_viaje, v.name)
+		self.assertEqual((g["editable"], g["status"], [flt(x["importe"]) for x in g["filas"]]), (False, "Cerrado", [400.0]))
+		self.assertFalse(self.como(USUARIO_T1, api_cierre.documentos_viaje, v.name)["editable"])
+		self.assertEqual(self.descargar(USUARIO_T1, v.name, fila)[1], PDF)
+		doc = frappe.get_doc("Viaje", v.name)
+		self.assertEqual((doc.hubo_incidencias, flt(doc.gastos[0].importe), len(doc.documentos)), ("No", 400.0, 1))
+		# staff may still correct, with a trail: a Version row (Viaje tracks changes) and a timeline note
+		g = self.como(sm, api_gastos.guardar_gastos_viaje, v.name, json.dumps([{"concepto": "Casetas", "importe": 450}]), slug=SLUG)
+		self.assertEqual((g["filas"], flt(frappe.get_doc("Viaje", v.name).gastos[0].importe)), (1, 450.0))
+		self.assertTrue(frappe.db.exists("Comment", {"reference_doctype": "Viaje", "reference_name": v.name, "comment_type": "Info", "content": ["like", "%después del cierre por staff%"]}))
+		self.assertTrue(frappe.get_meta("Viaje").track_changes)  # the Version diff; Document.save skips Version rows while frappe.in_test
+		# a cancelled trip is final for the carrier too
+		c = self.viaje_t1()
+		frappe.db.set_value("Viaje", c.name, "status", "Cancelado")
+		e = self.assert400(self.como, USUARIO_T1, api_gastos.guardar_gastos_viaje, c.name, json.dumps([{"concepto": "Casetas", "importe": 1}]))
+		self.assertIn("Viaje cancelado — no se pueden modificar gastos", str(e))
+		self.assert400(self.subir, USUARIO_T1, c.name)
+		# a staff close from the panel is not a carrier close
+		s = self.entregar(self.viaje_t1())
+		self.subir(USUARIO_T1, s.name)
+		r = self.como(sm, api_cierre.cerrar_viaje, s.name, "No", slug=SLUG)
+		doc = frappe.get_doc("Viaje", s.name)
+		self.assertEqual((r["status"], r["cerrado_por"], r["cerrado_por_transportista_en"], doc.cerrado_por, doc.cerrado_por_transportista_en),
+		                 ("Cerrado", sm, None, sm, None))
+		self.assertTrue(frappe.db.exists("Comment", {"reference_doctype": "Viaje", "reference_name": s.name, "comment_type": "Info", "content": ["like", "%no cuenta como cierre del transportista%"]}))
+		# a Desk close records the closer and no carrier stamp; reopening clears the three
+		d = self.entregar(self.viaje_t1())
+		doc = frappe.get_doc("Viaje", d.name)
+		doc.status = "Cerrado"
+		doc.save()
+		doc = frappe.get_doc("Viaje", d.name)
+		self.assertEqual((doc.cerrado_por, doc.cerrado_por_transportista_en, bool(doc.fecha_cierre)), ("Administrator", None, True))
+		doc.status = "Entregado"
+		doc.save()
+		doc = frappe.get_doc("Viaje", d.name)
+		self.assertEqual((doc.cerrado_por, doc.cerrado_por_transportista_en, doc.fecha_cierre), (None, None, None))
 
 
 # ---------------------------------------------------------------- E. carry-overs of Comet's PR #20 review

@@ -56,6 +56,8 @@
   "incidencia_rechazo_tipo",
   "column_break_cierre",
   "incidencia_detalle",
+  "incidencia_comentario",
+  "cerrado_por",
   "cerrado_por_transportista_en",
   "documentos",
   "section_bitacora",
@@ -430,14 +432,31 @@
    "depends_on": "eval:doc.hubo_incidencias == 'Sí'",
    "fieldname": "incidencia_detalle",
    "fieldtype": "Small Text",
-   "label": "Detalle de la incidencia"
+   "label": "Detalle de la incidencia",
+   "description": "Obligatorio solo para «Otro» (tipo de incidencia o tipo de rechazo); los tipos estándar no exigen texto (Regla 3)."
+  },
+  {
+   "description": "Opcional y siempre disponible, haya o no incidencias (Regla 3, instructions-26123010).",
+   "fieldname": "incidencia_comentario",
+   "fieldtype": "Small Text",
+   "label": "Comentario del cierre"
+  },
+  {
+   "description": "Quién cerró el viaje (transportista desde su panel, o staff desde el panel o el Desk). Se limpia si el viaje deja de estar Cerrado.",
+   "fieldname": "cerrado_por",
+   "fieldtype": "Link",
+   "label": "Cerrado por",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
   },
   {
    "fieldname": "cerrado_por_transportista_en",
    "fieldtype": "Datetime",
    "label": "Cerrado por el transportista en",
    "no_copy": 1,
-   "read_only": 1
+   "read_only": 1,
+   "description": "Solo cuando cierra el transportista desde su panel (api.cierre.cerrar_viaje); un cierre de staff, desde el panel o el Desk, lo deja vacío (Regla 4, instructions-26123010)."
   },
   {
    "description": "Evidencias y facturas que sube el transportista desde su panel (api.cierre). La factura es solo un archivo: el estado financiero lo lleva la Purchase Invoice.",
@@ -585,7 +604,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-31 05:30:00.000000",
+ "modified": "2026-12-31 07:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

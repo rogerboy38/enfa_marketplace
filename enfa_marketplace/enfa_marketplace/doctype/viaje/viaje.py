@@ -177,15 +177,21 @@ class Viaje(Document):
 				frappe.throw(_("Acepte una cotización de transportista antes de asignar el viaje."))
 
 	def validate_cierre(self):
-		"""Cerrado = delivered and costs complete; only from Entregado. fecha_cierre is set on the change."""
+		"""Cerrado = delivered and costs complete; only from Entregado. fecha_cierre and cerrado_por (who closed) are
+		set on the change; cerrado_por_transportista_en is stamped only by api.cierre.cerrar_viaje for a carrier, so a
+		Desk or staff close keeps it empty (Ruling 4, instructions-26123010). Leaving Cerrado clears the three."""
 		before = self.get_doc_before_save()
 		if self.status != "Cerrado":
 			self.fecha_cierre = None
+			self.cerrado_por = None
+			self.cerrado_por_transportista_en = None
 			return
 		if before and before.status not in ("Entregado", "Cerrado"):
 			frappe.throw(_("Solo se puede cerrar un viaje Entregado."))
 		if not self.fecha_cierre:
 			self.fecha_cierre = today()
+		if not self.cerrado_por:
+			self.cerrado_por = frappe.session.user
 
 	@frappe.whitelist()
 	def crear_orden_compra(self):

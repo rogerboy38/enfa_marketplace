@@ -63,7 +63,9 @@
   "minutos_agrupacion_intentos",
   "seccion_conductores",
   "exigir_conductor",
-  "exigir_conductor_desde"
+  "exigir_conductor_desde",
+  "seccion_panel_transportista",
+  "km_por_dia_default"
  ],
  "fields": [
   {
@@ -429,12 +431,24 @@
    "fieldtype": "Datetime",
    "label": "Exigir conductor desde",
    "read_only": 1
+  },
+  {
+   "fieldname": "seccion_panel_transportista",
+   "fieldtype": "Section Break",
+   "label": "Panel del transportista"
+  },
+  {
+   "default": "500",
+   "description": "Prorrateo de los gastos fijos del transportista cuando el viaje aún no tiene fechas (Regla 2, instructions-26123010): la distancia del viaje vale distancia_km / km por día días de gastos fijos. Se hereda: fila de Portal User > Supplier > este valor; vacío = 500. No es un costo de la plataforma.",
+   "fieldname": "km_por_dia_default",
+   "fieldtype": "Int",
+   "label": "Km por día para prorratear gastos fijos"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-27 01:30:00.000000",
+ "modified": "2026-12-31 07:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "ENFA Settings",

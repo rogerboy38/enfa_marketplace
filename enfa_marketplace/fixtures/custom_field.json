@@ -805,5 +805,42 @@
   "module": "ENFA Marketplace",
   "name": "Supplier-custom_gastos_fijos",
   "options": "Gasto Fijo Transportista"
+ },
+ {
+  "description": "Vacío = hereda ENFA Settings (km_por_dia_default, 500 si está vacío). Sirve para prorratear los gastos fijos por distancia cuando el viaje aún no tiene fechas; la fila de Portal User del usuario puede anular este valor (Regla 2, instructions-26123010).",
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_km_por_dia",
+  "fieldtype": "Int",
+  "insert_after": "custom_gastos_fijos",
+  "label": "Km por día (prorrateo de gastos fijos)",
+  "modified": "2026-12-31 07:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_km_por_dia"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_gastos_nomina_nota",
+  "fieldtype": "HTML",
+  "insert_after": "custom_km_por_dia",
+  "label": "Nómina",
+  "modified": "2026-12-31 07:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_gastos_nomina_nota",
+  "options": "<p class=\"text-muted small\">Salario e IMSS base se guardan en <b>Gasto Nomina Transportista</b>: solo System Manager los lee en el Desk; el transportista los captura desde su panel.</p>"
+ },
+ {
+  "description": "Vacío = hereda el valor del transportista (y éste el de ENFA Settings). Km de distancia que equivalen a un día de gastos fijos para este usuario (Regla 2, instructions-26123010).",
+  "doctype": "Custom Field",
+  "dt": "Portal User",
+  "fieldname": "custom_km_por_dia",
+  "fieldtype": "Int",
+  "in_list_view": 1,
+  "insert_after": "custom_permitir_multi_transportista",
+  "label": "Km por día",
+  "modified": "2026-12-31 07:00:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Portal User-custom_km_por_dia"
  }
 ]

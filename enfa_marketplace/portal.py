@@ -139,7 +139,8 @@ def comision_para_tarifa(tarifa, viaje=None):
 	}
 
 
-# carrier-driven tracking steps; Cerrado and Cancelado stay with ENFA / the desk
+# carrier-driven tracking steps of the older portal buttons. Cancelado stays with ENFA / the Desk; Cerrado is reached by
+# the carrier through api.cierre.cerrar_viaje (Phase 2B-1) or by staff in the Desk (Ruling 4, instructions-26123010).
 TRANSICIONES_TRANSPORTISTA = {"Asignado": "En Transito", "En Transito": "Entregado"}
 
 
