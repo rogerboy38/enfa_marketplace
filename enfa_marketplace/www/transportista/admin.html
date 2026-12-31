@@ -39,10 +39,50 @@
   .ws-pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: #fff; }
   .ws-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin-top: 16px; }
   .ws-card { border: 1px solid var(--line); border-radius: 14px; background: #fff; padding: 14px 16px; min-width: 0; scroll-margin-top: 16px; }
+  .ws-card--wide { grid-column: 1 / -1; }
   .ws-card h2 { font-size: 15px; font-weight: 700; margin: 0 0 6px; }
   .ws-card p { margin: 0; font-size: 13px; color: var(--muted); }
   .ws-soon { display: inline-block; margin-top: 10px; font-size: 12px; color: #9a3412; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 999px; padding: 2px 10px; }
   .ws-foot { margin-top: 18px; font-size: 12px; color: var(--muted); }
+  /* Fletes lists (Phase 2B-2) */
+  .ws-count { display: inline-block; min-width: 22px; padding: 1px 8px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); font-size: 12px; color: var(--muted); margin-left: 6px; text-align: center; font-weight: 600; }
+  .ws-empty { color: var(--muted); font-size: 13px; margin: 8px 0 0 !important; }
+  .ws-scroll { overflow-x: auto; margin-top: 10px; }
+  .ws-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .ws-table th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .ws-table td { padding: 7px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+  .ws-table td.r { text-align: right; white-space: nowrap; }
+  .ws-table a.ws-viaje { color: #9a3412; font-weight: 700; }
+  .ws-estado { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; white-space: nowrap; }
+  .ws-estado--espera { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+  .ws-estado--terminado { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+  .ws-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #fef3c7; color: #92400e; border: 1px solid #fde68a; white-space: nowrap; }
+  .ws-sub-estado { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .ws-sub-estado--cerrar_pendiente { background: #fffbeb; color: #a16207; border-color: #fde68a; }
+  .ws-sub-estado--cerrado { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+  .ws-vista { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .ws-vista button { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 13px; font-weight: 600; cursor: pointer; color: var(--muted); }
+  .ws-vista button.on { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+  /* Kanban (Phase 2B-2) */
+  .kb { display: flex; gap: 10px; overflow-x: auto; padding: 4px 0 10px; align-items: flex-start; margin-top: 10px; }
+  .kb-col { flex: 0 0 220px; background: var(--soft); border: 1px solid var(--line); border-radius: 12px; min-height: 120px; padding: 8px; }
+  .kb-col--sobre { outline: 2px dashed var(--accent); outline-offset: -2px; }
+  .kb-col--foco { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .kb-col--fija { background: #f1f5f9; }
+  .kb-col-head { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; padding: 2px 4px 8px; }
+  .kb-col-head h3 { font-size: 13px; font-weight: 700; margin: 0; flex: 1 1 100%; }
+  .kb-bucket { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .kb-n { font-size: 11px; color: var(--muted); margin-left: auto; }
+  .kb-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 6px; font-size: 12px; cursor: grab; }
+  .kb-card[draggable="false"] { cursor: default; opacity: .85; }
+  .kb-card--drag { opacity: .4; }
+  .kb-card a { color: #9a3412; font-weight: 700; }
+  .kb-ruta { margin-top: 2px; overflow-wrap: anywhere; }
+  .kb-meta { color: var(--muted); margin-top: 2px; }
+  .kb-vacio { color: var(--muted); font-size: 12px; text-align: center; padding: 14px 0; margin: 0; }
+  .kb-msg { margin-top: 10px; font-size: 13px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+  .kb-msg.ok { border-color: #a7f3d0; background: #f0fdf4; }
+  .kb-msg.bad { border-color: #fecaca; background: #fef2f2; }
   @media (max-width: 767px) {
     .ws { grid-template-columns: 1fr; gap: 14px; padding: 12px; }
     .ws-side { position: static; }
@@ -50,6 +90,7 @@
     .ws-group { flex-basis: 100%; }
     .ws-sub { display: inline-block; padding-left: 10px; }
     .ws-head h1 { font-size: 20px; }
+    .kb-col { flex-basis: 200px; }
   }
 </style>
 
@@ -63,6 +104,14 @@
 {%- else -%}<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>
 {%- endif -%}
 </svg>
+{%- endmacro %}
+
+{% macro placeholder(s) -%}
+      <section class="ws-card" id="{{ s.id }}">
+        <h2>{{ s.titulo | e }}</h2>
+        <p>{{ s.texto | e }}</p>
+        <span class="ws-soon">{{ _("Próximamente") }}</span>
+      </section>
 {%- endmacro %}
 
 <div class="ws" id="ws">
@@ -102,15 +151,183 @@
     </header>
 
     <div class="ws-cards">
-      {% for s in secciones %}
-      <section class="ws-card" id="{{ s.id }}">
-        <h2>{{ s.titulo | e }}</h2>
-        <p>{{ s.texto | e }}</p>
-        <span class="ws-soon">{{ _("Próximamente") }}</span>
+      {% for s in secciones if s.id != "gastos" %}{{ placeholder(s) }}{% endfor %}
+
+      {# Fletes (Phase 2B-2): the three buckets of fletes.py, the carrier's own awarded trips; no money in the rows #}
+      <section class="ws-card ws-card--wide" id="fletes">
+        <h2>{{ _("Fletes") }} <span class="ws-count" id="fletes-total">{{ fletes.filas | length }}</span></h2>
+        <p>{{ _("Tus viajes adjudicados por etapa. Abre un flete para asignar el conductor, capturar gastos, subir evidencias y cerrarlo.") }}</p>
+        <div class="ws-vista" id="kb-vista" role="group" aria-label="{{ _('Vista') }}">
+          <span class="ws-pill">{{ _("Vista") }}</span>
+          <button type="button" data-vista="listas" class="on">{{ _("Listas") }}</button>
+          <button type="button" data-vista="kanban">{{ _("Kanban") }}</button>
+        </div>
+        {% if fletes.truncado %}<p class="ws-empty">{{ _("Se muestran los {0} viajes más recientes.").format(fletes.maximo) }}</p>{% endif %}
+      </section>
+
+      {% for b in secciones_fletes %}
+      {% set filas = fletes.buckets[b.bucket] %}
+      <section class="ws-card ws-card--wide ws-fletes" id="{{ b.id }}" data-bucket="{{ b.bucket }}">
+        <h2>{{ b.titulo | e }} <span class="ws-count">{{ filas | length }}</span></h2>
+        <p>{{ b.texto | e }}</p>
+        {% if filas %}
+        <div class="ws-scroll"><table class="ws-table">
+          <thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Estado") }}</th><th>{{ _("Conductor") }}</th><th>{{ _("Unidad") }}</th><th></th></tr></thead>
+          <tbody>
+          {% for f in filas %}
+          <tr data-viaje="{{ f.viaje | e }}">
+            <td><a class="ws-viaje" href="{{ flete_url_base | e }}{{ f.viaje | urlencode }}">{{ f.viaje | e }}</a></td>
+            <td>{{ f.origen | e }} → {{ f.destino | e }}</td>
+            <td>{{ f.fecha_txt | e }}</td>
+            <td><span class="ws-estado ws-estado--{{ f.bucket }}">{{ f.estado_operativo | e }}</span>{% if f.sub_estado %} <span class="ws-sub-estado ws-sub-estado--{{ f.sub_estado }}">{{ f.sub_estado_etiqueta | e }}</span>{% endif %}</td>
+            <td>{% if f.conductor_nombre %}{{ f.conductor_nombre | e }}{% elif f.badge %}<span class="ws-badge">{{ f.badge | e }}</span>{% else %}—{% endif %}</td>
+            <td>{% if f.vehiculo %}{{ f.vehiculo | e }}{% else %}—{% endif %}{% if f.caja %} · {{ f.caja | e }}{% endif %}</td>
+            <td class="r"><a class="ws-pill" href="{{ flete_url_base | e }}{{ f.viaje | urlencode }}">{{ _("Abrir") }}</a></td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}<p class="ws-empty">{{ b.vacio | e }}</p>{% endif %}
       </section>
       {% endfor %}
+
+      <section class="ws-card ws-card--wide" id="kanban" hidden>
+        <h2>{{ _("Kanban de fletes") }}</h2>
+        <p>{{ _("Arrastra un viaje a un estado posterior: el estado solo avanza. Cerrado se alcanza desde el detalle del flete, con evidencias e incidencias.") }}</p>
+        <div class="kb" id="kb-board" aria-live="polite"></div>
+        <div id="kb-msg"></div>
+      </section>
+
+      {% for s in secciones if s.id == "gastos" %}{{ placeholder(s) }}{% endfor %}
     </div>
     <p class="ws-foot">{{ _("Tus unidades, rutas, horario, cobertura, verificación y la edición de tu página siguen en") }} <a href="{{ operacion_url | e }}"><strong>{{ _("Mi operación") }}</strong></a>.</p>
   </div>
 </div>
+
+<script>
+// Fletes Kanban (Phase 2B-2, instructions-26123102): one column per estado_operativo plus Cerrado (cards only). A drop
+// calls api.fletes.mover_flete; the server moves forward only (an earlier state → transicion_invalida, the required
+// driver → conductor_requerido, Cerrado → cierre_requerido); the client refuses the obvious cases before calling. The
+// menu's En espera / En curso / Terminado anchors point at the list sections, hidden in the Kanban view: there the board
+// scrolls to the bucket's first column instead (review note, instructions-26123103).
+(() => {
+  const F = {{ fletes | tojson }};
+  const SLUG = {{ slug | tojson }};
+  const BASE = {{ flete_url_base | tojson }};
+  const board = document.getElementById("kb-board"), kanban = document.getElementById("kanban");
+  const msgEl = document.getElementById("kb-msg"), vista = document.getElementById("kb-vista");
+  if (!board || !vista) return;
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const enlace = (v) => BASE + encodeURIComponent(v);
+  const columnaDe = (f) => (f.status === "Cerrado" ? "Cerrado" : f.estado_operativo);
+  const msg = (clase, texto) => { msgEl.innerHTML = texto ? `<div class="kb-msg ${clase}">${esc(texto)}</div>` : ""; };
+
+  const card = (f) => `<article class="kb-card" draggable="${f.editable ? "true" : "false"}" data-viaje="${esc(f.viaje)}">
+      <a href="${enlace(f.viaje)}">${esc(f.viaje)}</a>
+      <div class="kb-ruta">${esc(f.origen)} → ${esc(f.destino)}</div>
+      <div class="kb-meta">${esc(f.fecha_txt)}${f.conductor_nombre ? " · " + esc(f.conductor_nombre) : ""}${f.vehiculo ? " · " + esc(f.vehiculo) : ""}</div>
+      ${f.badge ? `<span class="ws-badge">${esc(f.badge)}</span> ` : ""}${f.sub_estado ? `<span class="ws-sub-estado ws-sub-estado--${esc(f.sub_estado)}">${esc(f.sub_estado_etiqueta)}</span>` : ""}
+    </article>`;
+  function pinta() {
+    board.innerHTML = F.columnas.map((col) => {
+      const filas = F.filas.filter((f) => columnaDe(f) === col.estado);
+      return `<section class="kb-col${col.destino ? "" : " kb-col--fija"}" data-estado="${esc(col.estado)}" data-destino="${col.destino ? 1 : 0}" data-bucket="${esc(col.bucket)}">
+          <header class="kb-col-head"><span class="kb-bucket">${esc(F.etiquetas[col.bucket] || "")}</span><span class="kb-n">${filas.length}</span><h3>${esc(col.titulo)}</h3></header>
+          <div class="kb-cards">${filas.map(card).join("") || '<p class="kb-vacio">—</p>'}</div>
+        </section>`;
+    }).join("");
+  }
+
+  // view toggle: lists (default, mobile first) or the board; remembered per browser
+  const listas = Array.from(document.querySelectorAll(".ws-fletes"));
+  function verVista(v) {
+    const enKanban = v === "kanban";
+    kanban.hidden = !enKanban;
+    listas.forEach((s) => { s.hidden = enKanban; });
+    vista.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.vista === v));
+    try { localStorage.setItem("enfa_fletes_vista", v); } catch (e) { /* private mode */ }
+    if (enKanban) { pinta(); irAAncla(); }
+  }
+  vista.addEventListener("click", (e) => { const b = e.target.closest("button[data-vista]"); if (b) verVista(b.dataset.vista); });
+  // #fletes-<bucket> in the Kanban view: the browser finds nothing to scroll to (the list sections are hidden), so the
+  // board scrolls to the bucket's first column and marks it for a moment; in the lists view the browser does its job
+  function irAAncla() {
+    const m = (window.location.hash || "").match(/^#fletes-(espera|curso|terminado)$/);
+    if (!m || kanban.hidden) return;
+    const col = board.querySelector(`.kb-col[data-bucket="${m[1]}"]`);
+    if (!col) return;
+    col.scrollIntoView({ behavior: "smooth", block: "start", inline: "start" });
+    board.querySelectorAll(".kb-col--foco").forEach((c) => c.classList.remove("kb-col--foco"));
+    col.classList.add("kb-col--foco");
+    setTimeout(() => col.classList.remove("kb-col--foco"), 1600);
+  }
+  window.addEventListener("hashchange", irAAncla);
+  document.querySelectorAll('#ws-menu a[href^="#fletes-"]').forEach((a) => a.addEventListener("click", () => setTimeout(irAAncla, 0)));
+  let inicial = "listas";
+  try { inicial = localStorage.getItem("enfa_fletes_vista") || "listas"; } catch (e) { /* private mode */ }
+  verVista(inicial);
+
+  // drag and drop (HTML5): only editable cards move; the drop target is a column
+  let arrastrado = null;
+  board.addEventListener("dragstart", (e) => {
+    const c = e.target.closest(".kb-card");
+    if (!c || c.getAttribute("draggable") !== "true") { e.preventDefault(); return; }
+    arrastrado = c.dataset.viaje;
+    c.classList.add("kb-card--drag");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", arrastrado);
+  });
+  board.addEventListener("dragend", () => {
+    arrastrado = null;
+    board.querySelectorAll(".kb-card--drag, .kb-col--sobre").forEach((el) => el.classList.remove("kb-card--drag", "kb-col--sobre"));
+  });
+  board.addEventListener("dragover", (e) => {
+    const col = e.target.closest(".kb-col");
+    if (!col || !arrastrado) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    col.classList.add("kb-col--sobre");
+  });
+  board.addEventListener("dragleave", (e) => {
+    const col = e.target.closest(".kb-col");
+    if (col && !col.contains(e.relatedTarget)) col.classList.remove("kb-col--sobre");
+  });
+  board.addEventListener("drop", (e) => {
+    const col = e.target.closest(".kb-col");
+    if (!col || !arrastrado) return;
+    e.preventDefault();
+    const viaje = arrastrado;
+    arrastrado = null;
+    col.classList.remove("kb-col--sobre");
+    soltar(viaje, col.dataset.estado, col.dataset.destino === "1");
+  });
+
+  function soltar(viaje, estado, esDestino) {
+    const f = F.filas.find((x) => x.viaje === viaje);
+    if (!f) return;
+    if (!esDestino) { msg("bad", "Cerrado no se arrastra: cierra el viaje desde su detalle (evidencias e incidencias)."); return; }
+    const idx = F.estados.indexOf(estado), actual = F.estados.indexOf(f.estado_operativo);
+    if (idx < 0 || idx === actual) return;
+    if (actual >= 0 && idx < actual) {
+      msg("bad", `El estado solo avanza: no se puede pasar de «${f.estado_operativo}» a «${estado}». Para regresarlo, un Transportista Admin solicita una corrección (Solicitud Corrección Estado Viaje).`);
+      return;
+    }
+    if (f.conductor_requerido) { msg("bad", "Asigna un conductor al viaje antes de avanzar (en el detalle del flete, Operador)."); return; }
+    msg("", `Moviendo ${viaje} a «${estado}»…`);
+    frappe.call({ method: "enfa_marketplace.api.fletes.mover_flete", type: "POST", args: { viaje, destino: estado, slug: SLUG } })
+      .then(({ message: r }) => {
+        if (r && r.ok) {
+          Object.assign(f, r);
+          pinta();
+          const avisos = (r.avisos || []).map((a) => a.mensaje).join(" · ");
+          msg("ok", `${r.viaje}: ${r.estado_operativo}${r.sub_estado_etiqueta ? " · " + r.sub_estado_etiqueta : ""}.${avisos ? " Aviso: " + avisos : ""} Las listas se actualizan al recargar.`);
+          setTimeout(() => window.location.reload(), 1800);
+          return;
+        }
+        msg("bad", (r && r.mensaje) || "No se pudo mover el viaje.");
+      })
+      .fail(() => msg("bad", "No se pudo mover el viaje."));
+  }
+})();
+</script>
 {% endblock %}

@@ -75,14 +75,25 @@ def _numero_invalido(etiqueta, valor):
 	frappe.throw(_("El {0} no es un número válido: {1}.").format(_(etiqueta), cstr(valor)[:40] or "—"), DatosInvalidos)
 
 
+def codificable(valor, etiqueta="texto"):
+	"""R2 (instructions-26123102): a string with a lone surrogate (a broken JSON escape such as \\ud800) can neither be
+	stored by MariaDB nor echoed by the JSON encoder; it is refused here with a 400 instead of a 500 further down."""
+	try:
+		valor.encode("utf-8")
+	except UnicodeEncodeError:
+		frappe.throw(_("El campo {0} contiene caracteres no válidos.").format(_(etiqueta)), DatosInvalidos)
+	return valor
+
+
 def texto(valor, maximo, etiqueta="texto"):
 	"""A text parameter as typed: None or empty → None; a string, trimmed and cut at `maximo` characters; anything else
-	(numbers, booleans, lists, objects) → 400 (N3, instructions-26123011) instead of an AttributeError further down."""
+	(numbers, booleans, lists, objects) → 400 (N3, instructions-26123011) instead of an AttributeError further down; a
+	string that is not valid Unicode → 400 (R2)."""
 	if valor is None:
 		return None
 	if isinstance(valor, bool) or not isinstance(valor, str):
 		frappe.throw(_("El campo {0} debe ser texto.").format(_(etiqueta)), DatosInvalidos)
-	return valor.strip()[:maximo] or None
+	return codificable(valor, etiqueta).strip()[:maximo] or None
 
 
 def importe_valido(valor, etiqueta="importe"):
@@ -93,6 +104,8 @@ def importe_valido(valor, etiqueta="importe"):
 		return None
 	if isinstance(valor, bool):
 		_numero_invalido(etiqueta, valor)
+	if isinstance(valor, str):
+		codificable(valor, etiqueta)  # R2: a broken string is refused before the message would echo it
 	try:
 		if isinstance(valor, (int, float)):
 			numero = float(valor)
@@ -122,9 +135,13 @@ def fecha_valida(valor, etiqueta="fecha"):
 	elif not isinstance(valor, str) or len(valor.strip()) > MAX_DIGITOS:
 		frappe.throw(_("La {0} no es válida: {1}.").format(_(etiqueta), cstr(valor)[:40]), DatosInvalidos)
 	else:
+		codificable(valor, etiqueta)  # R2
 		try:
 			fecha = get_datetime(valor.strip())
 		except Exception:
+			fecha = None
+		if fecha is None:
+			# R1 (instructions-26123102): Frappe answers None, not an error, for 0000-00-00 / 0001-01-01 and the like
 			frappe.throw(_("La {0} no es válida: {1}.").format(_(etiqueta), valor.strip()[:40]), DatosInvalidos)
 	if fecha.tzinfo is not None:
 		frappe.throw(
@@ -139,6 +156,8 @@ def km_por_dia_valido(valor):
 	values (N2, instructions-26123011) and values above the maximum (Ruling 2)."""
 	if valor is None or (isinstance(valor, str) and not valor.strip()):
 		return None
+	if isinstance(valor, str):
+		codificable(valor, "km por día")  # R2
 	es_entero = isinstance(valor, int) and not isinstance(valor, bool)
 	es_texto_entero = isinstance(valor, str) and len(valor.strip()) <= MAX_DIGITOS and re.fullmatch(r"-?\d+", valor.strip())
 	if not (es_entero or es_texto_entero):
@@ -340,7 +359,9 @@ def rentabilidad(viaje, supplier=None, user=None):
 	supplier = supplier or doc.get("transportista")
 	fijos = fijos_mensuales(supplier)
 	variable = variable_viaje(doc)
-	capturado = capturado_viaje(doc) or fijos > 0
+	# a capture is a per-trip row above zero (D3); fixed costs alone are not one (review F2 of PR #22, instructions-26123103):
+	# Costo and Rentabilidad keep their empty state until the carrier captures something on the trip itself
+	capturado = capturado_viaje(doc)
 	ingreso, detalle = ingreso_transportista(doc)
 	km = km_por_dia(supplier, user)
 	fijo_prorrateado, base, dias, nota = prorrateo_fijos(doc, fijos, km["valor"])

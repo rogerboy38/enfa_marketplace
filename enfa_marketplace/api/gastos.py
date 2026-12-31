@@ -58,7 +58,7 @@ def viaje_propio(viaje, slug=None):
 	403 for another carrier's trip or an unawarded one, 404 for an unknown trip."""
 	transportista = supplier_del_usuario(slug)
 	try:
-		doc = viaje_del_transportista(cstr(viaje or "").strip(), transportista)
+		doc = viaje_del_transportista(modelo.codificable(cstr(viaje or "").strip(), "viaje"), transportista)  # R2: a lone surrogate → 400
 	except ErrorEstado as e:
 		if e.datos["error"] == "viaje_no_encontrado":
 			frappe.throw(_("Viaje no encontrado."), frappe.DoesNotExistError)

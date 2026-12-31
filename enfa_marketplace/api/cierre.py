@@ -45,6 +45,7 @@ EXTENSIONES = {
 MAX_BYTES = 5 * 1024 * 1024
 MAX_NOMBRE = 140  # characters: File.file_name and Documento Viaje.nombre_archivo are varchar(140)
 MAX_NOMBRE_BYTES = 200  # bytes: the disk allows 255 and Frappe appends a 6-character hash on a name collision (N3)
+MAX_DOCUMENTOS = 30  # rows per trip (instructions-26123102): a dozen delivery photos, the facturas and a few others, 5 MB each
 INCIDENCIA_SI, INCIDENCIA_NO = "Sí", "No"
 TIPOS_INCIDENCIA = ("Faltante de origen", "Devolución", "Rechazo", "Otro")
 TIPOS_RECHAZO = ("Daño", "Código cambiado", "Sobrante", "Otro")
@@ -110,6 +111,9 @@ def documentos_viaje(viaje, slug=None):
 		"editable": doc.status not in ("Cerrado", "Cancelado"),
 		"documentos": [_fila(d) for d in (doc.get("documentos") or [])],
 		"tipos": list(TIPOS),
+		"extensiones": {t: list(e) for t, e in EXTENSIONES.items()},
+		"max_mb": MAX_BYTES // (1024 * 1024),
+		"maximo": MAX_DOCUMENTOS,
 	}
 
 
@@ -117,9 +121,12 @@ def documentos_viaje(viaje, slug=None):
 @rate_limit(limit=20, seconds=60)
 def subir_documento_viaje(viaje, tipo, nombre_archivo, contenido_base64, nota=None, slug=None):
 	"""Attach a private file to the carrier's own trip as a Documento Viaje row linked to its exact File. A Factura
-	changes no financial state. Cerrado / Cancelado: carrier 400, staff with a note (Ruling 4)."""
+	changes no financial state. Cerrado / Cancelado: carrier 400, staff with a note (Ruling 4). MAX_DOCUMENTOS rows per
+	trip (instructions-26123102): the next upload → 400."""
 	doc, _t = viaje_propio(viaje, slug)
 	correccion = verificar_editable(doc, "agregar documentos")
+	if len(doc.get("documentos") or []) >= MAX_DOCUMENTOS:
+		frappe.throw(_("Este viaje ya tiene el máximo de {0} documentos.").format(MAX_DOCUMENTOS), DatosInvalidos)
 	tipo = texto(tipo, 20, "tipo") or ""
 	if tipo not in TIPOS:
 		frappe.throw(_("Tipo de documento no válido."), DatosInvalidos)

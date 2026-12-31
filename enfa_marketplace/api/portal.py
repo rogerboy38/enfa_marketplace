@@ -76,6 +76,10 @@ def supplier_del_usuario(slug=None):
 	if frappe.session.user == "Guest":
 		frappe.throw(_("Inicie sesión como transportista."), frappe.PermissionError)
 	slug = cstr(slug or "").strip().lower() or None  # N3: a non-text slug is a wrong slug, not a 500
+	if slug:
+		from enfa_marketplace.gastos import codificable
+
+		codificable(slug, "slug")  # R2 (instructions-26123103): a lone surrogate in a slug is a 400, not a 500 in MariaDB
 	if ROL_ADMIN in frappe.get_roles() and slug:
 		supplier = frappe.db.get_value("Supplier", {"custom_slug": slug}, "name")
 		if not supplier:

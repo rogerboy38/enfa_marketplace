@@ -518,7 +518,12 @@ class TestGastos(BaseDatos):
 		self.assertEqual(modelo.km_por_dia(self.t1, USUARIO_T1), {"valor": 250, "fuente": "fila"})
 		r = self.como(USUARIO_T1, api_gastos.gastos_viaje, viaje.name)["rentabilidad"]
 		self.assertEqual((r["km_por_dia"], r["km_por_dia_fuente"], r["fijo_prorrateado"]), (250, "fila", 4000.0))
-		self.assertEqual(r["rentabilidad"], flt(20000 - comision - 4000, 2))
+		# F2 (instructions-26123103): fixed costs alone are no capture, so no figure yet; a per-trip row above zero brings it,
+		# with the fixed costs prorated by the inherited km/day
+		self.assertIsNone(r["rentabilidad"])
+		self.como(USUARIO_T1, api_gastos.guardar_gastos_viaje, viaje.name, json.dumps([{"concepto": "Casetas", "importe": 100}]))
+		r = self.como(USUARIO_T1, api_gastos.gastos_viaje, viaje.name)["rentabilidad"]
+		self.assertEqual((r["capturado"], r["fijo_prorrateado"], r["rentabilidad"]), (True, 4000.0, flt(20000 - comision - 4000 - 100, 2)))
 		# another user of the Supplier without a row value inherits the Supplier
 		self.assertEqual(modelo.km_por_dia(self.t1, "Administrator"), {"valor": 600, "fuente": "transportista"})
 		self.assertEqual(self.como("Administrator", api_gastos.gastos_fijos, SLUG)["km_por_dia_fuente"], "transportista")
