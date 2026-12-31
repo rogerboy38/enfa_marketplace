@@ -214,6 +214,11 @@ get_website_user_home_page = "enfa_marketplace.landing.inicio.home_page_usuario"
 # after_request = ["enfa_marketplace.utils.after_request"]
 after_request = ["enfa_marketplace.encabezados.encabezados_marco"]
 
+# Carrier admin workspace, Phase 2A shell (instructions-26123005 / 26123006): on every website page a carrier, that is
+# a user with a Portal User row on a Supplier, loses the stock ERPNext Supplier rows of the portal menu; customers
+# and staff keep theirs. Frappe fills sidebar_items first (TemplatePage.post_process_context) and then runs this hook.
+update_website_context = ["enfa_marketplace.panel_transportista.podar_menu_portal"]
+
 # Job Events
 # ----------
 # before_job = ["enfa_marketplace.utils.before_job"]
@@ -367,6 +372,7 @@ website_route_rules = [
 	{"from_route": "/viajes-abiertos", "to_route": "viajes_abiertos"},
 	{"from_route": "/cotizar-flete", "to_route": "cotizar_flete"},
 	{"from_route": "/transportista/<slug>/operacion", "to_route": "transportista/operacion"},
+	{"from_route": "/transportista/<slug>/admin", "to_route": "transportista/admin"},
 	{"from_route": "/transportista/<slug>/landing", "to_route": "transportista/landing"},
 	{"from_route": "/transportista/<slug>", "to_route": "transportista/landing"},
 ]

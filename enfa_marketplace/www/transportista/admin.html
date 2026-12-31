@@ -1,0 +1,110 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{% block page_content %}
+<style>
+  .ws { --ink:#0f172a; --muted:#64748b; --line:#e5e7eb; --accent:#f97316; --soft:#f8fafc;
+        max-width: 1180px; margin: 0 auto; padding: 16px; color: var(--ink);
+        display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .ws a { color: inherit; text-decoration: none; }
+  .ws-side { border: 1px solid var(--line); border-radius: 14px; background: #fff; padding: 14px; position: sticky; top: 16px; }
+  .ws-brand { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); min-height: 52px; }
+  .ws-logo { width: 40px; height: 40px; border-radius: 10px; object-fit: contain; background: var(--soft); border: 1px solid var(--line); flex: none; }
+  .ws-brand-text { width: 40px; height: 40px; border-radius: 10px; background: var(--soft); border: 1px solid var(--line); display: grid; place-items: center; font-weight: 800; font-size: 14px; color: var(--muted); flex: none; }
+  .ws-brand-name { font-weight: 700; font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; }
+  .ws-nav { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+  .ws-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--ink); }
+  .ws-item:hover { background: var(--soft); }
+  .ws-item--activo { background: #fff7ed; color: #9a3412; }
+  .ws-ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .ws-group > summary { list-style: none; cursor: pointer; }
+  .ws-group > summary::-webkit-details-marker { display: none; }
+  .ws-group > summary::after { content: "▾"; margin-left: auto; color: var(--muted); font-size: 12px; }
+  .ws-group[open] > summary::after { content: "▴"; }
+  .ws-sub { display: block; padding: 7px 10px 7px 38px; border-radius: 8px; font-size: 13px; color: var(--muted); }
+  .ws-sub:hover { background: var(--soft); color: var(--ink); }
+  .ws-main { min-width: 0; }
+  .ws-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .ws-head h1 { font-size: 24px; font-weight: 800; margin: 0; overflow-wrap: anywhere; }
+  .ws-user { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+  .ws-avatar { width: 36px; height: 36px; border-radius: 999px; object-fit: cover; border: 1px solid var(--line); background: var(--soft); flex: none; }
+  .ws-avatar-text { width: 36px; height: 36px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); display: grid; place-items: center; font-weight: 700; font-size: 13px; color: var(--muted); flex: none; }
+  .ws-user-name { font-size: 14px; font-weight: 600; }
+  .ws-pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: #fff; }
+  .ws-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin-top: 16px; }
+  .ws-card { border: 1px solid var(--line); border-radius: 14px; background: #fff; padding: 14px 16px; min-width: 0; scroll-margin-top: 16px; }
+  .ws-card h2 { font-size: 15px; font-weight: 700; margin: 0 0 6px; }
+  .ws-card p { margin: 0; font-size: 13px; color: var(--muted); }
+  .ws-soon { display: inline-block; margin-top: 10px; font-size: 12px; color: #9a3412; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 999px; padding: 2px 10px; }
+  .ws-foot { margin-top: 18px; font-size: 12px; color: var(--muted); }
+  @media (max-width: 767px) {
+    .ws { grid-template-columns: 1fr; gap: 14px; padding: 12px; }
+    .ws-side { position: static; }
+    .ws-nav { flex-direction: row; flex-wrap: wrap; }
+    .ws-group { flex-basis: 100%; }
+    .ws-sub { display: inline-block; padding-left: 10px; }
+    .ws-head h1 { font-size: 20px; }
+  }
+</style>
+
+{% macro icono(nombre) -%}
+<svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+{%- if nombre == "casa" -%}<path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>
+{%- elif nombre == "cotizaciones" -%}<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h6M9 16h6"/>
+{%- elif nombre == "fletes" -%}<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/>
+{%- elif nombre == "gastos" -%}<circle cx="12" cy="12" r="8"/><path d="M12 8v8M9.5 10.5h3.5a1.5 1.5 0 0 1 0 3h-2a1.5 1.5 0 0 0 0 3H15"/>
+{%- elif nombre == "cuenta" -%}<circle cx="12" cy="9" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>
+{%- else -%}<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
+
+<div class="ws" id="ws">
+  <aside class="ws-side" aria-label="{{ _('Menú del transportista') }}">
+    <div class="ws-brand">
+      {% if logo %}<img class="ws-logo" src="{{ logo | e }}" width="40" height="40" alt="{{ nombre | e }}">
+      {% else %}<span class="ws-brand-text" aria-hidden="true">{{ nombre[:2] | upper | e }}</span>{% endif %}
+      <span class="ws-brand-name">{{ nombre | e }}</span>
+    </div>
+    <nav class="ws-nav" id="ws-menu">
+      {% for item in menu %}
+        {% if item.hijos %}
+        <details class="ws-group" id="menu-{{ item.id }}" open>
+          <summary class="ws-item">{{ icono(item.icono) }}<span>{{ item.label | e }}</span></summary>
+          {% for hijo in item.hijos %}<a class="ws-sub" id="menu-{{ hijo.id }}" href="{{ hijo.href | e }}">{{ hijo.label | e }}</a>
+          {% endfor %}
+        </details>
+        {% else %}
+        <a class="ws-item{% if item.activo %} ws-item--activo{% endif %}" id="menu-{{ item.id }}" href="{{ item.href | e }}"{% if item.activo %} aria-current="page"{% endif %}>{{ icono(item.icono) }}<span>{{ item.label | e }}</span></a>
+        {% endif %}
+      {% endfor %}
+    </nav>
+  </aside>
+
+  <main class="ws-main">
+    <header class="ws-head">
+      <div>
+        <h1>{{ _("Panel de") }} {{ nombre | e }}</h1>
+        {% if vista_staff %}<span class="ws-pill">{{ _("Vista de staff") }}</span>{% endif %}
+      </div>
+      <div class="ws-user" id="ws-usuario">
+        {% if usuario.imagen %}<img class="ws-avatar" src="{{ usuario.imagen | e }}" width="36" height="36" alt="">
+        {% else %}<span class="ws-avatar-text" aria-hidden="true">{{ usuario.iniciales | e }}</span>{% endif %}
+        <span class="ws-user-name">{{ usuario.nombre | e }}</span>
+      </div>
+    </header>
+
+    <div class="ws-cards">
+      {% for s in secciones %}
+      <section class="ws-card" id="{{ s.id }}">
+        <h2>{{ s.titulo | e }}</h2>
+        <p>{{ s.texto | e }}</p>
+        <span class="ws-soon">{{ _("Próximamente") }}</span>
+      </section>
+      {% endfor %}
+    </div>
+    <p class="ws-foot">{{ _("Tus unidades, rutas, horario, cobertura, verificación y la edición de tu página siguen en") }} <a href="{{ operacion_url | e }}"><strong>{{ _("Mi operación") }}</strong></a>.</p>
+  </main>
+</div>
+{% endblock %}
