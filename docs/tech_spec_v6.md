@@ -1121,6 +1121,7 @@ Related security PRs of the same days, not landing features: #5 `b34f7ea` (`User
 | `/transportista/<slug>/landing?vista_previa=1` | owner, staff | the draft with a "Vista previa: no publicada" banner; anyone else → 302 to the public page |
 | `/transportista/<slug>/landscape[?query]` | all | 301 to `/landing` keeping the query |
 | `/transportista/<slug>/operacion` | owner | sections 1–11 (load templates, file upload, routes and units, weekly schedule, coverage, WhatsApp for quotes, the quote widget, awarded trips, "Mi página", "Verificación", "Conductores": section 17); guest → 302 `/login?redirect-to=…`; another carrier → 403 |
+| `/transportista/<slug>/admin` | owner, System Manager | carrier admin workspace, Phase 2A shell (section 18): own sidebar and header, placeholder sections, no stock portal sidebar; guest → 302 to login; another carrier → 403; System Manager → any slug; a slug no Supplier has → 404; `no_cache = 1` |
 | `/cotizar-flete[?transportista=<slug>]`, `/privacidad` | all | the public quote form (12.5) and the privacy notice (12.x) the landings link to |
 
 | Endpoint (`enfa_marketplace.api.landing`) | Method / who | Purpose |
@@ -1279,6 +1280,50 @@ Driver job board, driver app, GPS tracking, a customer-facing driver name, the p
 ### 17.7 Tests
 
 `tests/test_conductores.py` (15): own drivers only (list / create / edit; other carrier and guest → 403; category, RFC, phone and date validation) · another carrier's or a non-Active driver cannot be assigned (portal and Desk) · expired or missing dates block, 30 days ahead warns, 31 days is silent · older trips save without a driver · `exigir_conductor` off and on across the portal and the WhatsApp channel · Carta Porte follows the trip's driver · the /operacion page · nothing about a driver in public or for the customer · review F1 (the /viajes-abiertos buttons) · F2 (carta's own driver validated; cartas follow the trip's driver) · F3 (one generic text; cancelled trip) · F4 (warning and aviso with the setting off; message pointer; Spanish statuses) · F5 (category dates kept and recomputed; an expired category blocks; dates in the form) · N1 (a saved carta keeps saving when its driver expires or leaves; a change of driver or trip re-checks).
+
+## 18. Carrier admin workspace (Option B) **[Phase 2A shell BUILT 2026-12-31 on `feat/carrier-admin-shell` from `630d225`; draft PR into `feat/v5-marketplace`; decisions Phase 1 v2, instructions-26123002 / 26123005]**
+
+The carrier's own workspace, built in phases on the locked Phase 1 v2 decisions (Option B: own route, sidebar and template; no stock ERPNext portal item in it). Phase 2A ships the shell only: route, access, header, menu and placeholder sections. No data logic yet: the Fletes buckets, Cotizaciones Abiertas, the dashboard blocks, Gastos, the Kanban, the closing flow and the flete detail are later phases, as is any new DocType or field.
+
+### 18.1 Route and access
+
+| Route | Who | Behaviour |
+|---|---|---|
+| `/transportista/<slug>/admin` | the carrier's own Portal User, or System Manager | `www/transportista/admin.py` through `api.portal.supplier_del_usuario`: guest → 302 to `/login?redirect-to=…`; the carrier's own slug → 200; another carrier's slug → 403; System Manager → any slug; a slug no Supplier has → 404 (`DoesNotExistError` mapped to `PageDoesNotExistError`). `no_cache = 1`. |
+
+The route rule lives in `hooks.py` (`website_route_rules`); the slug is one segment, so the rule collides neither with `/transportista/<slug>` nor with `/transportista/<slug>/operacion` or `/landing`, and the `/landscape` redirect regex is unaffected. The fallback name `/mi-operacion` is not registered (owner's call).
+
+### 18.2 Who a carrier is
+
+A *Transportista* is a signed-in user with a Portal User row on a Supplier (`portal.get_party("Supplier")`; `panel_transportista.es_transportista`). No new role: carriers never hold "Transportista Admin" (the Desk role of the state-correction flow, 17 and 16.7), and the Supplier role that ERPNext grants them keeps gating the stock portal rows as before. Staff: System Manager opens any carrier's workspace by slug (`supplier_del_usuario`, `ROL_ADMIN = "System Manager"`); Operaciones has no such override (16.7). The identity helpers are reused; no permission semantics change.
+
+### 18.3 The shell
+
+`www/transportista/admin.html` extends `templates/web.html` with its own sidebar and header and an inline style block (no new bundle, so no `bench build`); at 360 px the sidebar stacks above the content, on desktop it is a 240 px column; images carry fixed sizes (no layout shift) and the page loads no script.
+
+- Sidebar brand: the logo, `Supplier.custom_logo` (the approved copy written on page approval, 16) → `Pagina Transportista.logo` → no image and the Supplier name (`supplier_name`, not the ERPNext Company). Every URL passes `api.public._imagen_publica`, so a private file never renders.
+- Header: the Supplier name, the user's avatar (`User.user_image`; initials when empty or private) and `User.full_name`; a "Vista de staff" pill for a System Manager who is not a carrier.
+- Menu (labels fixed by the owner; the icons are placeholders until the owner approves them): Inicio · Cotizaciones Abiertas · Fletes (collapsible: En espera, En curso, Terminado, Viajes Abiertos → `/viajes-abiertos`, Cotizar Viaje → `/cotizar-viaje`) · Gastos · Mi cuenta → `/me` · Mi operación → `/transportista/<slug>/operacion` (vehicles, routes, schedule, coverage, verification and the page editor stay there; a bid needs a vehicle). Monitoreo and Vehículos are hidden; Solicitar Viaje and Mis Viajes are customer features (Customer party) and never appear.
+- Sections: placeholders only (Inicio, Cotizaciones Abiertas, Fletes En espera / En curso / Terminado, Gastos), each with what it will show and a "Próximamente" tag; no query runs.
+- The page never sets `show_sidebar`: no stock portal sidebar and no stock ERPNext item anywhere in the workspace.
+
+### 18.4 Stock portal menu for carriers
+
+`hooks.py` registers `update_website_context = ["enfa_marketplace.panel_transportista.podar_menu_portal"]`. Frappe fills `sidebar_items` in `TemplatePage.post_process_context` (`frappe/website/page_renderers/template_page.py:106-113`) and only then runs the hook (`base_template_page.py:27-36`, `:69-75`), so on every website page a carrier loses the stock Supplier rows of Portal Settings (on a stock site: Request for Quotations, Supplier Quotation, Purchase Orders, Purchase Invoices) and keeps ENFA's own Supplier rows, the routes this app registers in `standard_portal_menu_items` (Viajes Abiertos, Cotizar Viaje). Customers keep every Customer row; staff and anyone without a Supplier Portal User row see the menu unchanged. The surfaces where that sidebar renders: Frappe's `/portal`, the stock lists `/rfq`, `/supplier-quotations`, `/purchase-orders`, `/purchase-invoices`, ENFA's `/viajes-abiertos` and `/mis-viajes`, and the navbar dropdown on those pages (`navbar_items.html`, only with `show_sidebar`). `/me` shows no portal menu rows at all (`frappe/www/me.py` sets `show_sidebar = False`), so it is not a surface to test.
+
+Cache: the website HTML cache is keyed by path and language, never by user (`frappe/website/utils.py`, `cache_html`), so a per-user menu is safe only on `no_cache` pages. The stock lists, `/portal`, `/me` and every ENFA page set it, and the workspace sets `no_cache = 1`. TEST never caches (`developer_mode` on), production would; nothing here relies on TEST's cache behaviour.
+
+### 18.5 Not in Phase 2A
+
+The Fletes buckets and Kanban, Cotizaciones Abiertas, the dashboard data blocks (the PetroIntelligence iframe included), Gastos, the closing flow (evidencias, incidencias), the flete detail, file upload endpoints, any new DocType or field, the `/mi-operacion` fallback and the final icons. The 16.7 items that touch this project (registrar_lead_folio, Operaciones role and attachments, /operacion at 360 px, Supplier rename, release path) stay open.
+
+### 18.6 Tests
+
+`tests/test_panel_transportista.py` (15): hooks registered (route rule, context hook) · `no_cache` · guest 302 · other carrier 403 · owner 200 · System Manager any slug 200 and unknown slug 404 · carrier identity by Portal User row, not role · the shell menu (labels, links; Solicitar Viaje, Mis Viajes, Monitoreo and Vehículos absent) · no stock sidebar and no stock Supplier href on the workspace, for the carrier and for staff · logo chain (Supplier → page → name; private URLs skipped) · avatar and name (image, initials, private skipped) · the pruning function (a carrier loses the stock Supplier rows and keeps ENFA's; staff and customers unchanged; the hook mutates and returns) · the surfaces of 18.4 render without stock Supplier hrefs for a carrier and with them for staff · a customer keeps its rows. Whole app suite on enfa-fresh: 391 tests, OK (skipped=1), run on 2026-12-31 with this branch on `PYTHONPATH` (376 at `d2fe0fe` plus the 15 of this module).
+
+### 18.7 Deploy
+
+Code only: no DocType, field, fixture or patch, so `bench migrate` changes nothing (it re-runs the Portal Settings menu sync, which finds no new standard item). The TEST deploy, once Comet passes and the owner says so: backup → checkout → `bench clear-cache` (the hooks, the `website_route_rules` and the www page index are cached) → restart the serve; no `bench build` (inline styles, no bundle). Production follows the deploy order of 16.7.
 
 ## Appendix: sources consulted (2026-12-13/14)
 

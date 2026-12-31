@@ -478,3 +478,18 @@ Stored in ERPNext's `Driving License Category` rows (`class` is free text; the a
 ### 10.5 Gates and out of scope
 
 The published Aviso Privacidad must cover driver data before any real driver is entered (TEST has none). The Kapso workflow reply for `conductor_requerido` must exist before `exigir_conductor` is switched on. Out of scope: driver login, driver job board or app, GPS, a customer-facing driver name, the public count of drivers with a current federal licence.
+
+## 11. Carrier admin workspace (Phase 2A shell, 2026-12-31, `feat/carrier-admin-shell`; tech spec 18)
+
+No field added or changed. Fields the shell reads (all existing):
+
+| Field | Read for | Rule |
+|---|---|---|
+| `Supplier.custom_logo` | sidebar logo, first choice | public URL only (`api.public._imagen_publica`); it is the approved copy the page editor writes on approval (9) |
+| `Pagina Transportista.logo` | sidebar logo, fallback | public URL only; the record is named after the Supplier |
+| `Supplier.supplier_name` | brand text when there is no logo; header title | not the ERPNext Company |
+| `User.full_name` | header name | read-only in Frappe, derived from first, middle and last name |
+| `User.user_image` | header avatar | public URL only; initials when empty or private |
+| `Portal User` (child of Supplier) | carrier identity | `portal.get_party("Supplier")`: the user has a row on the Supplier; no role involved |
+
+Portal Settings rows are read, never written: for a carrier, the rows with role Supplier whose route is not one of this app's `standard_portal_menu_items` are dropped from `sidebar_items` at render time (tech spec 18.4).
