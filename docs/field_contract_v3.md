@@ -355,7 +355,7 @@ Accounting dimension: unchanged design, `label = "Viaje Flete"`, `document_type 
 
 ---
 
-## 9. Landing pages: field-contract deltas (2026-12-24 → 2026-12-26)
+## 9. Landing pages: field-contract deltas (2026-12-24 → 2026-12-28)
 
 Branch `feat/v5-marketplace`, PRs #3 … #14 (tech_spec_v6 section 16). Two mechanisms put a custom field on a site: **fixture** = a record of `enfa_marketplace/fixtures/custom_field.json` (listed by name in the `fixtures` filter of `hooks.py`), imported by `bench migrate` after the patches and by `install_app`; **patch** = created in code with `create_custom_fields(update=False)`, which runs before the fixtures on a migrate. Where both apply, the patch creates the field only when it is missing (a fresh migrate needs it before its backfill) and the fixture is the definition of record. No Property Setter is shipped.
 
@@ -440,7 +440,7 @@ Patches (all `post_model_sync`, idempotent): `v1_3.pagina_transportista_inicial`
 Row text limits checked in Spanish before Frappe's own length errors: photo description 120, client name 80, testimonial author 60 / company 80 / text 400, question 140 / answer 600; `titulo_hero` 80, `subtitulo_hero` 200, `quienes_somos` 1500. Downgrade rule OD-2: existing rows beyond a smaller plan's cap are kept and only new rows are refused; the public page renders at most the current cap.
 
 
-## 10. Drivers (P7): field-contract deltas (2026-12-27, `feat/conductores`, PR #17; tech spec 17)
+## 10. Drivers (P7): field-contract deltas (2026-12-27, `feat/conductores`, PR #17, merged 2026-12-28 as `d2fe0fe`; tech spec 17)
 
 ### 10.1 Driver (ERPNext) — Custom Fields by patch `v1_6.conductores` (not fixtures)
 
