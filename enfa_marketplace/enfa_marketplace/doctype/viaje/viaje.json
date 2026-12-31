@@ -40,11 +40,24 @@
   "transportista",
   "vehiculo",
   "conductor",
+  "caja",
+  "fecha_carga_hora",
+  "fecha_descarga_hora",
   "precio_cliente",
   "modelo_transportista",
   "section_evaluacion",
   "rating",
   "comentario",
+  "section_gastos",
+  "gastos",
+  "section_cierre",
+  "hubo_incidencias",
+  "incidencia_tipo",
+  "incidencia_rechazo_tipo",
+  "column_break_cierre",
+  "incidencia_detalle",
+  "cerrado_por_transportista_en",
+  "documentos",
   "section_bitacora",
   "bitacora_operativa",
   "enfa_legacy_id",
@@ -316,6 +329,25 @@
    "options": "Driver"
   },
   {
+   "description": "Identificador de la caja o remolque del viaje; lo captura el transportista desde su panel (opcional).",
+   "fieldname": "caja",
+   "fieldtype": "Data",
+   "label": "Caja (remolque)",
+   "length": 60
+  },
+  {
+   "description": "Vacío: se toma de la Carta Porte del viaje cuando existe (carga_fecha + carga_hora).",
+   "fieldname": "fecha_carga_hora",
+   "fieldtype": "Datetime",
+   "label": "Carga (fecha y hora)"
+  },
+  {
+   "description": "Vacío: se toma de la Carta Porte del viaje cuando existe (descarga_fecha + descarga_hora).",
+   "fieldname": "fecha_descarga_hora",
+   "fieldtype": "Datetime",
+   "label": "Descarga (fecha y hora)"
+  },
+  {
    "fetch_from": "cotizacion_aceptada.precio_cliente",
    "fieldname": "precio_cliente",
    "fieldtype": "Currency",
@@ -350,6 +382,69 @@
    "fieldtype": "Small Text",
    "label": "Comentario",
    "no_copy": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_gastos",
+   "fieldtype": "Section Break",
+   "label": "Gastos del transportista"
+  },
+  {
+   "description": "Los captura el transportista desde su panel (api.gastos); nunca se prellenan. El costo de la plataforma (costo_cotizado) no es un gasto del transportista.",
+   "fieldname": "gastos",
+   "fieldtype": "Table",
+   "label": "Gastos por viaje",
+   "options": "Gasto Viaje"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_cierre",
+   "fieldtype": "Section Break",
+   "label": "Cierre del transportista"
+  },
+  {
+   "fieldname": "hubo_incidencias",
+   "fieldtype": "Select",
+   "label": "¿Hubo incidencias?",
+   "options": "\nNo\nSí"
+  },
+  {
+   "depends_on": "eval:doc.hubo_incidencias == 'Sí'",
+   "fieldname": "incidencia_tipo",
+   "fieldtype": "Select",
+   "label": "Tipo de incidencia",
+   "options": "\nFaltante de origen\nDevolución\nRechazo\nOtro"
+  },
+  {
+   "depends_on": "eval:doc.incidencia_tipo == 'Rechazo'",
+   "fieldname": "incidencia_rechazo_tipo",
+   "fieldtype": "Select",
+   "label": "Tipo de rechazo",
+   "options": "\nDaño\nCódigo cambiado\nSobrante\nOtro"
+  },
+  {
+   "fieldname": "column_break_cierre",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "eval:doc.hubo_incidencias == 'Sí'",
+   "fieldname": "incidencia_detalle",
+   "fieldtype": "Small Text",
+   "label": "Detalle de la incidencia"
+  },
+  {
+   "fieldname": "cerrado_por_transportista_en",
+   "fieldtype": "Datetime",
+   "label": "Cerrado por el transportista en",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "description": "Evidencias y facturas que sube el transportista desde su panel (api.cierre). La factura es solo un archivo: el estado financiero lo lleva la Purchase Invoice.",
+   "fieldname": "documentos",
+   "fieldtype": "Table",
+   "label": "Documentos del viaje",
+   "options": "Documento Viaje"
   },
   {
    "fieldname": "section_bitacora",
@@ -490,7 +585,7 @@
    "link_fieldname": "custom_viaje"
   }
  ],
- "modified": "2026-12-27 01:30:00.000000",
+ "modified": "2026-12-31 05:30:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Viaje",

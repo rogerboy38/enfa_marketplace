@@ -2,6 +2,11 @@
 
 {% block title %}{{ title | e }}{% endblock %}
 
+{# Carry-overs of Comet's PR #20 review (owner Q1 = A): the workspace shows neither the site's top bar nor the
+   "Powered by" footer; the header carries its own "Cerrar sesión". Stock pages keep both. #}
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+
 {% block page_content %}
 <style>
   .ws { --ink:#0f172a; --muted:#64748b; --line:#e5e7eb; --accent:#f97316; --soft:#f8fafc;
@@ -82,7 +87,7 @@
     </nav>
   </aside>
 
-  <main class="ws-main">
+  <div class="ws-main">
     <header class="ws-head">
       <div>
         <h1>{{ _("Panel de") }} {{ nombre | e }}</h1>
@@ -92,6 +97,7 @@
         {% if usuario.imagen %}<img class="ws-avatar" src="{{ usuario.imagen | e }}" width="36" height="36" alt="">
         {% else %}<span class="ws-avatar-text" aria-hidden="true">{{ usuario.iniciales | e }}</span>{% endif %}
         <span class="ws-user-name">{{ usuario.nombre | e }}</span>
+        <a class="ws-pill" id="ws-salir" href="/logout">{{ _("Cerrar sesión") }}</a>
       </div>
     </header>
 
@@ -105,6 +111,6 @@
       {% endfor %}
     </div>
     <p class="ws-foot">{{ _("Tus unidades, rutas, horario, cobertura, verificación y la edición de tu página siguen en") }} <a href="{{ operacion_url | e }}"><strong>{{ _("Mi operación") }}</strong></a>.</p>
-  </main>
+  </div>
 </div>
 {% endblock %}

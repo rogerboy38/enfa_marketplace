@@ -2,9 +2,50 @@
 
 import frappe
 from frappe import _
-from frappe.utils import flt, get_datetime, now_datetime
+from frappe.utils import cint, flt, get_datetime, now_datetime
 
 from enfa_marketplace import comisiones, conductores
+
+
+CAMPO_MULTI = "custom_permitir_multi_transportista"  # Supplier (policy) and Portal User row (override)
+MENSAJE_MULTI = {
+	"Supplier": "Su usuario está vinculado a más de un transportista. Contacte a ENFA.",
+	"Customer": "Su usuario está vinculado a más de un cliente. Contacte a ENFA.",
+}
+
+
+class ParteAmbigua(frappe.PermissionError):
+	"""The user has Portal User rows on several parties and nothing says which one acts: 403 with a clear message."""
+
+
+def partes_del_usuario(party_type, user=None):
+	"""Parties (Customer or Supplier names) whose Portal Users table lists the user, in name order; [] for Guest."""
+	user = user or frappe.session.user
+	if not user or user == "Guest":
+		return []
+	return frappe.get_all(
+		"Portal User", filters={"parenttype": party_type, "user": user}, pluck="parent", order_by="parent asc", distinct=True
+	)
+
+
+def multi_permitido(supplier, user=None):
+	"""L3 hybrid rule (instructions-26123009, Q2): the user's Portal User row on this Supplier decides when it says
+	Sí or No; an empty row inherits Supplier.custom_permitir_multi_transportista (0 by default). Sites not yet
+	migrated to the fields answer False."""
+	user = user or frappe.session.user
+	if frappe.db.has_column("Portal User", CAMPO_MULTI):
+		fila = frappe.db.get_value(
+			"Portal User", {"parenttype": "Supplier", "parent": supplier, "user": user}, CAMPO_MULTI
+		)
+		if fila in ("Sí", "No"):
+			return fila == "Sí"
+	if frappe.db.has_column("Supplier", CAMPO_MULTI):
+		return bool(cint(frappe.db.get_value("Supplier", supplier, CAMPO_MULTI)))
+	return False
+
+
+def lanzar_ambiguedad(party_type):
+	frappe.throw(_(MENSAJE_MULTI.get(party_type, MENSAJE_MULTI["Supplier"])), ParteAmbigua)
 
 
 def get_party(party_type, user=None):
@@ -13,11 +54,16 @@ def get_party(party_type, user=None):
 	Only staff edits Portal Users. The former fallback through Contact links was removed (instructions-26122420):
 	stock Frappe lets every signed-in user create its own Contact linked to any Supplier or Customer, so it would
 	have made anyone "the party" for /operacion saves, carrier bids, customer trips and landing previews. Users who
-	were linked only through a Contact get None until staff adds them to the party's Portal Users."""
-	user = user or frappe.session.user
-	if user == "Guest":
+	were linked only through a Contact get None until staff adds them to the party's Portal Users.
+
+	A user with rows on several parties gets ParteAmbigua (403 with a clear message) here, where no slug says which
+	party acts (instructions-26123009); the per-slug pages resolve it through api.portal.supplier_del_usuario."""
+	partes = partes_del_usuario(party_type, user)
+	if not partes:
 		return None
-	return frappe.db.get_value("Portal User", {"parenttype": party_type, "user": user}, "parent") or None
+	if len(partes) > 1:
+		lanzar_ambiguedad(party_type)
+	return partes[0]
 
 
 def require_party(party_type):

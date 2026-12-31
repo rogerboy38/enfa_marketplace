@@ -493,3 +493,41 @@ No field added or changed. Fields the shell reads (all existing):
 | `Portal User` (child of Supplier) | carrier identity | `portal.get_party("Supplier")`: the user has a row on the Supplier; no role involved |
 
 Portal Settings rows are read, never written: for a carrier, the rows with role Supplier whose route is not one of this app's `standard_portal_menu_items` are dropped from `sidebar_items` at render time (tech spec 18.4).
+
+## 12. Carrier admin workspace, Phase 2B-1: field-contract deltas (2026-12-31, `feat/carrier-admin-data`; tech spec 19)
+
+### 12.1 Viaje (DocType JSON)
+
+| Field | Type | Notes |
+|---|---|---|
+| `caja` | Data (60) | trailer id, optional, carrier-captured; empty on the existing trips |
+| `fecha_carga_hora` | Datetime | optional; fallback `Carta Porte.carga_fecha` + `carga_hora` (`gastos.fechas_operativas`) |
+| `fecha_descarga_hora` | Datetime | optional; fallback `Carta Porte.descarga_fecha` + `descarga_hora` |
+| `gastos` | Table `Gasto Viaje` | per-trip costs; carrier writes only through `api.gastos` |
+| `hubo_incidencias` | Select: empty / No / Sí | closing answer |
+| `incidencia_tipo` | Select: empty / Faltante de origen / Devolución / Rechazo / Otro | shown when Sí |
+| `incidencia_rechazo_tipo` | Select: empty / Daño / Código cambiado / Sobrante / Otro | shown when Rechazo |
+| `incidencia_detalle` | Small Text | required for Otro |
+| `cerrado_por_transportista_en` | Datetime, read-only, no copy | stamped by `api.cierre.cerrar_viaje` |
+| `documentos` | Table `Documento Viaje` | evidencias / facturas / otros; private Files attached to the trip |
+
+### 12.2 New child DocTypes
+
+| DocType | Fields |
+|---|---|
+| `Gasto Fijo Transportista` | `concepto` Select (Seguro / Pagos / Permisos / Depreciación / Salario / IMSS base / Otro, R), `descripcion` Data (140), `importe_mensual` Currency (no default), `notas` Small Text |
+| `Gasto Viaje` | `concepto` Select (Llantas / Mantenimiento / Refacciones / Combustible / Casetas / Viáticos / Comidas / Otro, R), `modo` Select (Subestimado / Realista / Conservador / Exacto), `importe` Currency (no default), `notas` Small Text, `capturado_por` Link User (RO), `capturado_en` Datetime (RO) |
+| `Documento Viaje` | `tipo` Select (Evidencia / Factura / Otro, R), `archivo` Attach, `nombre_archivo` Data (140), `nota` Small Text, `subido_por` Link User (RO), `subido_en` Datetime (RO) |
+
+### 12.3 Custom Fields (fixtures)
+
+| Field | Type | Where | Notes |
+|---|---|---|---|
+| `Supplier.custom_permitir_multi_transportista` | Check, default 0 | after `portal_users` | carrier policy of the L3 rule |
+| `Portal User.custom_permitir_multi_transportista` | Select: empty / No / Sí | after `user`, in the Portal Users grid | per-user, per-carrier override (empty inherits) |
+| `Supplier.custom_section_gastos_fijos` | Section Break (collapsible) | after `custom_cobertura` | "Gastos fijos (panel del transportista)" |
+| `Supplier.custom_gastos_fijos` | Table `Gasto Fijo Transportista` | after the section | never prefilled |
+
+### 12.4 Rules
+
+Revenue of a trip for its carrier: `tarifa − comision_monto` (Marketplace) or `tarifa` (Reseller); `precio_cliente` is never used. Proration of the fixed monthly total: by days (`fecha` to `fecha_entrega`, inclusive, / 30), else by distance (`distancia_km` / 500 days), else none. `costo_cotizado` / `precio_cotizado` are the platform's baseline, not a carrier cost. Nothing is backfilled on the existing trips.

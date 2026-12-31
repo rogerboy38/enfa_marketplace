@@ -1,0 +1,71 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-31 05:30:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "tipo",
+  "archivo",
+  "nombre_archivo",
+  "nota",
+  "subido_por",
+  "subido_en"
+ ],
+ "fields": [
+  {
+   "fieldname": "tipo",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Tipo",
+   "options": "Evidencia\nFactura\nOtro",
+   "reqd": 1
+  },
+  {
+   "description": "Archivo privado adjunto al viaje; el transportista lo sube y descarga solo desde su panel.",
+   "fieldname": "archivo",
+   "fieldtype": "Attach",
+   "in_list_view": 1,
+   "label": "Archivo"
+  },
+  {
+   "fieldname": "nombre_archivo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Nombre del archivo",
+   "length": 140
+  },
+  {
+   "fieldname": "nota",
+   "fieldtype": "Small Text",
+   "label": "Nota"
+  },
+  {
+   "fieldname": "subido_por",
+   "fieldtype": "Link",
+   "label": "Subido por",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "subido_en",
+   "fieldtype": "Datetime",
+   "label": "Subido en",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-31 05:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Documento Viaje",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

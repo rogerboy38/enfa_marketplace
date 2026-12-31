@@ -29,7 +29,7 @@ from frappe import _
 from frappe.utils import cstr
 
 from enfa_marketplace.api.public import _imagen_publica
-from enfa_marketplace.portal import get_party
+from enfa_marketplace.portal import multi_permitido, partes_del_usuario
 
 ROL_STAFF = "System Manager"  # the override of api.portal.supplier_del_usuario (ROL_ADMIN there)
 ROL_SUPPLIER = "Supplier"  # the role of the stock Supplier rows in Portal Settings
@@ -37,10 +37,7 @@ ROL_SUPPLIER = "Supplier"  # the role of the stock Supplier rows in Portal Setti
 
 def es_transportista(user=None):
 	"""True for a signed-in user with a Portal User row on a Supplier (the carrier identity of the portal)."""
-	user = user or frappe.session.user
-	if not user or user == "Guest":
-		return False
-	return bool(get_party(ROL_SUPPLIER, user))
+	return bool(partes_del_usuario(ROL_SUPPLIER, user))
 
 
 def rutas_propias():
@@ -57,16 +54,32 @@ def podar(items, user=None):
 	return [d for d in items if (d.get("role") or "") != ROL_SUPPLIER or d.get("route") in propias]
 
 
+def enlaces_panel(user=None):
+	"""Portal menu rows that lead to the carrier's workspace(s): one per Supplier of the user that has a slug and that
+	the user may act for (its only carrier, or a carrier the L3 rule allows). Carry-over of Comet's PR #20 review:
+	carriers land on /me after login and need a link to /admin."""
+	partes = partes_del_usuario(ROL_SUPPLIER, user)
+	filas = []
+	for supplier in partes:
+		if len(partes) > 1 and not multi_permitido(supplier, user):
+			continue
+		slug, nombre = frappe.db.get_value("Supplier", supplier, ["custom_slug", "supplier_name"]) or (None, None)
+		if not slug:
+			continue
+		titulo = _("Mi panel") if len(partes) == 1 else _("Panel · {0}").format(nombre or supplier)
+		filas.append({"title": titulo, "route": f"/transportista/{slug}/admin", "role": ROL_SUPPLIER, "enabled": 1})
+	return filas
+
+
 def podar_menu_portal(context):
-	"""update_website_context hook (hooks.py): prune the stock Supplier rows for a carrier, in place and returned."""
+	"""update_website_context hook (hooks.py): for a carrier, prune the stock Supplier rows and put the workspace
+	link(s) first, in place and returned; everyone else keeps the list as Frappe built it."""
 	items = context.get("sidebar_items")
-	if not items:
+	if not items or not es_transportista():
 		return None
-	podado = podar(list(items))
-	if len(podado) == len(items):
-		return None
-	context["sidebar_items"] = podado
-	return {"sidebar_items": podado}
+	nuevo = enlaces_panel() + podar(list(items))
+	context["sidebar_items"] = nuevo
+	return {"sidebar_items": nuevo}
 
 
 def logo_transportista(supplier):

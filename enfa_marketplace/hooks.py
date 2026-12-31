@@ -339,6 +339,10 @@ fixtures = [
 					"Lead-custom_aviso_aceptado",
 					"Lead-custom_aviso_aceptado_en",
 					"Lead-custom_utm_original",
+					"Supplier-custom_permitir_multi_transportista",
+					"Portal User-custom_permitir_multi_transportista",
+					"Supplier-custom_section_gastos_fijos",
+					"Supplier-custom_gastos_fijos",
 				],
 			]
 		],

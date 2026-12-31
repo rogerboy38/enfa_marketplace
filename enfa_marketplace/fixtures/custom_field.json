@@ -753,5 +753,57 @@
   "module": "ENFA Marketplace",
   "name": "Lead-custom_utm_original",
   "read_only": 1
+ },
+ {
+  "default": "0",
+  "description": "Regla L3 (instructions-26123009): un usuario vinculado a varios transportistas puede actuar por éste cuando esta casilla está activa, salvo que su fila de Portal User diga No; con la casilla apagada, la fila puede decir Sí.",
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_permitir_multi_transportista",
+  "fieldtype": "Check",
+  "insert_after": "portal_users",
+  "label": "Permitir usuario multi-transportista",
+  "modified": "2026-12-31 05:30:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_permitir_multi_transportista"
+ },
+ {
+  "description": "Vacío = hereda la casilla del transportista; Sí / No = anula para este usuario en este transportista (regla L3, instructions-26123009).",
+  "doctype": "Custom Field",
+  "dt": "Portal User",
+  "fieldname": "custom_permitir_multi_transportista",
+  "fieldtype": "Select",
+  "in_list_view": 1,
+  "insert_after": "user",
+  "label": "Multi-transportista",
+  "modified": "2026-12-31 05:30:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Portal User-custom_permitir_multi_transportista",
+  "options": "\nNo\nSí"
+ },
+ {
+  "collapsible": 1,
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_section_gastos_fijos",
+  "fieldtype": "Section Break",
+  "insert_after": "custom_cobertura",
+  "label": "Gastos fijos (panel del transportista)",
+  "modified": "2026-12-31 05:30:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_section_gastos_fijos"
+ },
+ {
+  "description": "Los captura el transportista desde su panel; nunca se prellenan. Base del prorrateo de la rentabilidad por viaje (gastos.py).",
+  "doctype": "Custom Field",
+  "dt": "Supplier",
+  "fieldname": "custom_gastos_fijos",
+  "fieldtype": "Table",
+  "insert_after": "custom_section_gastos_fijos",
+  "label": "Gastos fijos mensuales",
+  "modified": "2026-12-31 05:30:00.000000",
+  "module": "ENFA Marketplace",
+  "name": "Supplier-custom_gastos_fijos",
+  "options": "Gasto Fijo Transportista"
  }
 ]
