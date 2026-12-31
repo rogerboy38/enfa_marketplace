@@ -1,0 +1,399 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{# The workspace shows neither the site's top bar nor the "Powered by" footer (owner Q1 = A, PR #20 carry-over). #}
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+
+{% block page_content %}
+<style>
+  .fd { --ink:#0f172a; --muted:#64748b; --line:#e5e7eb; --accent:#f97316; --soft:#f8fafc; --ok:#047857; --bad:#b91c1c; --warn:#a16207;
+        max-width: 1180px; margin: 0 auto; padding: 16px; color: var(--ink); }
+  .fd a { color: inherit; text-decoration: none; }
+  .fd-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .fd-head h1 { font-size: 24px; font-weight: 800; margin: 4px 0 6px; overflow-wrap: anywhere; }
+  .fd-back { font-size: 13px; color: #9a3412; font-weight: 600; }
+  .fd-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .fd-pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: #fff; white-space: nowrap; }
+  .fd-pill--espera { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+  .fd-pill--curso { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+  .fd-pill--terminado, .fd-pill--cerrado { background: #ecfdf5; color: var(--ok); border-color: #a7f3d0; }
+  .fd-pill--cerrar_pendiente { background: #fffbeb; color: var(--warn); border-color: #fde68a; }
+  .fd-pill--cancelado { background: #fef2f2; color: var(--bad); border-color: #fecaca; }
+  .fd-user { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+  .fd-avatar { width: 36px; height: 36px; border-radius: 999px; object-fit: cover; border: 1px solid var(--line); background: var(--soft); flex: none; }
+  .fd-avatar-text { width: 36px; height: 36px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); display: grid; place-items: center; font-weight: 700; font-size: 13px; color: var(--muted); flex: none; }
+  .fd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; margin-top: 16px; }
+  .fd-card { border: 1px solid var(--line); border-radius: 14px; background: #fff; padding: 14px 16px; min-width: 0; }
+  .fd-card--wide { grid-column: 1 / -1; }
+  .fd-card h2 { font-size: 15px; font-weight: 700; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .fd-card h3 { font-size: 13px; font-weight: 700; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .fd-muted { color: var(--muted); font-size: 13px; }
+  .fd-warn { color: var(--warn); font-size: 13px; font-weight: 600; }
+  .fd-count { display: inline-block; min-width: 22px; padding: 1px 8px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); font-size: 12px; color: var(--muted); text-align: center; font-weight: 600; }
+  .fd-dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 16px; margin: 0; }
+  .fd-dl > div { min-width: 0; }
+  .fd-dl dt { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .fd-dl dd { margin: 2px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+  .fd-dl input, .fd-dl select, .fd-actions input, .fd-actions select, .fd-form select, .fd-form textarea, .fd-table input, .fd-table select {
+    padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; background: #fff; font-family: inherit; max-width: 100%; }
+  .fd-dl input[type=text], .fd-dl input[type=datetime-local], .fd-dl select { width: 100%; }
+  .fd-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .fd-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: #fff; color: var(--ink); font-weight: 600; font-size: 13px; cursor: pointer; }
+  .fd-btn:hover { border-color: #94a3b8; }
+  .fd-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .fd-btn.small { padding: 4px 10px; font-size: 12px; border-radius: 8px; }
+  .fd-btn:disabled { opacity: .55; cursor: not-allowed; }
+  .fd-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #fef3c7; color: #92400e; border: 1px solid #fde68a; white-space: nowrap; }
+  .fd-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+  .fd-kpi { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--soft); }
+  .fd-kpi span { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .fd-kpi b { display: block; font-size: 20px; margin-top: 2px; overflow-wrap: anywhere; }
+  .fd-kpi small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .fd-scroll { overflow-x: auto; margin-top: 6px; }
+  .fd-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .fd-table th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .fd-table td { padding: 5px 6px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+  .fd-table input, .fd-table select { width: 100%; min-width: 90px; }
+  .fd-table input.ancha { min-width: 160px; }
+  .fd-msg { margin-top: 10px; font-size: 13px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
+  .fd-msg.ok { border-color: #a7f3d0; background: #f0fdf4; }
+  .fd-msg.bad { border-color: #fecaca; background: #fef2f2; }
+  .fd-form fieldset { border: 0; padding: 0; margin: 0 0 10px; }
+  .fd-form legend { font-size: 13px; font-weight: 600; color: var(--muted); padding: 0; margin-bottom: 4px; }
+  .fd-form label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-top: 10px; }
+  .fd-form label.inline { display: inline-flex; gap: 6px; align-items: center; margin: 0 14px 0 0; font-weight: 500; color: var(--ink); }
+  .fd-form select, .fd-form textarea { display: block; width: 100%; margin-top: 4px; }
+  .fd-upload input[type=file] { max-width: 100%; font-size: 12px; }
+  @media (max-width: 767px) {
+    .fd { padding: 12px; }
+    .fd-head h1 { font-size: 20px; }
+    .fd-kpi b { font-size: 17px; }
+  }
+</style>
+
+{% set d = datos %}
+<div class="fd" id="fd" data-editable="{{ 1 if d.editable else 0 }}" data-status="{{ d.status | e }}">
+  <header class="fd-head">
+    <div>
+      <a class="fd-back" href="{{ admin_url | e }}#{{ ('fletes-' ~ d.bucket) if d.bucket else 'fletes' }}">← {{ _("Volver al panel") }}</a>
+      <h1>{{ _("Flete") }} {{ d.viaje | e }}</h1>
+      <div class="fd-pills">
+        <span class="fd-pill fd-pill--{{ d.bucket or 'otro' }}" id="fd-estado">{{ d.estado_operativo | e }}</span>
+        {% if d.bucket %}<span class="fd-pill">{{ d.bucket_etiqueta | e }}</span>{% endif %}
+        {% if d.sub_estado %}<span class="fd-pill fd-pill--{{ d.sub_estado }}" id="fd-sub">{{ d.sub_estado_etiqueta | e }}</span>{% endif %}
+        {% if d.status == "Cancelado" %}<span class="fd-pill fd-pill--cancelado">{{ _("Cancelado") }}</span>{% endif %}
+        {% if not d.editable %}<span class="fd-pill" id="fd-solo-lectura">{{ _("Solo lectura") }}</span>{% endif %}
+        {% if vista_staff %}<span class="fd-pill">{{ _("Vista de staff") }}</span>{% endif %}
+      </div>
+    </div>
+    <div class="fd-user">
+      {% if usuario.imagen %}<img class="fd-avatar" src="{{ usuario.imagen | e }}" width="36" height="36" alt="">
+      {% else %}<span class="fd-avatar-text" aria-hidden="true">{{ usuario.iniciales | e }}</span>{% endif %}
+      <span style="font-size:14px;font-weight:600">{{ usuario.nombre | e }}</span>
+      <a class="fd-pill" href="/logout">{{ _("Cerrar sesión") }}</a>
+    </div>
+  </header>
+
+  <div class="fd-grid">
+    {# Datos del flete: Origen, Destino, Operador, Tracto, Caja, fecha/hora de carga y descarga (owner sketch) #}
+    <section class="fd-card" id="fd-datos">
+      <h2>{{ _("Datos del flete") }}</h2>
+      <dl class="fd-dl">
+        <div><dt>{{ _("Origen") }}</dt><dd>{{ d.origen | e }}</dd></div>
+        <div><dt>{{ _("Destino") }}</dt><dd>{{ d.destino | e }}</dd></div>
+        <div><dt>{{ _("Fecha") }}</dt><dd>{{ d.fecha_txt | e }}</dd></div>
+        <div><dt>{{ _("Operador") }}</dt><dd id="fd-operador">
+          {% if d.editable %}
+          <select id="fd-conductor" aria-label="{{ _('Conductor') }}"><option value="">— {{ _("Sin conductor") }} —</option>{% for c in d.conductores %}<option value="{{ c.name | e }}"{% if c.name == d.operador.conductor %} selected{% endif %}{% if c.name != d.operador.conductor and (c.bloqueado or c.status != "Active") %} disabled{% endif %}>{{ c.full_name | e }}{% if c.bloqueado %} ({{ _("bloqueado") }}){% elif c.status != "Active" %} ({{ c.estado_etiqueta | e }}){% endif %}</option>{% endfor %}</select>
+          <div class="fd-actions" style="margin-top:6px"><button type="button" class="fd-btn small" id="fd-asignar">{{ _("Asignar") }}</button>
+            {% if d.esperando_conductor %}<span class="fd-badge" id="fd-badge-conductor">{{ d.badge | e }}</span>{% endif %}
+            <span class="fd-muted" id="fd-operador-msg"></span></div>
+          {% if d.conductor_requerido %}<div class="fd-warn">{{ _("Con «exigir conductor» activo este viaje no avanza sin conductor.") }}</div>{% endif %}
+          {% else %}{{ d.operador.nombre | e if d.operador.nombre else "—" }}{% endif %}
+        </dd></div>
+        <div><dt>{{ _("Tracto") }}</dt><dd>{{ d.tracto | e if d.tracto else "—" }}</dd></div>
+        <div><dt>{{ _("Caja") }}</dt><dd>{% if d.editable %}<input type="text" id="fd-caja" maxlength="60" value="{{ (d.caja or '') | e }}" placeholder="{{ _('Remolque / caja') }}">{% else %}{{ d.caja | e if d.caja else "—" }}{% endif %}</dd></div>
+        <div><dt>{{ _("Fecha y hora de carga") }}</dt><dd>
+          {% if d.editable %}<input type="datetime-local" id="fd-carga" min="2000-01-01T00:00" max="2099-12-31T23:59" value="{{ (d.fechas.carga_propia or '') | replace(' ', 'T') | e }}">
+            {% if d.fechas.carga and not d.fechas.carga_propia %}<div class="fd-muted">{{ _("De la carta porte") }}: {{ d.fechas.carga | e }}</div>{% endif %}
+          {% else %}{{ d.fechas.carga | e if d.fechas.carga else "—" }}{% if d.fechas.carga and not d.fechas.carga_propia %} <span class="fd-muted">({{ _("carta porte") }})</span>{% endif %}{% endif %}
+        </dd></div>
+        <div><dt>{{ _("Fecha y hora de descarga") }}</dt><dd>
+          {% if d.editable %}<input type="datetime-local" id="fd-descarga" min="2000-01-01T00:00" max="2099-12-31T23:59" value="{{ (d.fechas.descarga_propia or '') | replace(' ', 'T') | e }}">
+            {% if d.fechas.descarga and not d.fechas.descarga_propia %}<div class="fd-muted">{{ _("De la carta porte") }}: {{ d.fechas.descarga | e }}</div>{% endif %}
+          {% else %}{{ d.fechas.descarga | e if d.fechas.descarga else "—" }}{% if d.fechas.descarga and not d.fechas.descarga_propia %} <span class="fd-muted">({{ _("carta porte") }})</span>{% endif %}{% endif %}
+        </dd></div>
+      </dl>
+      {% if d.editable %}<div class="fd-actions"><button type="button" class="fd-btn primary" id="fd-guardar-datos">{{ _("Guardar datos") }}</button><span class="fd-muted" id="fd-datos-msg"></span></div>{% endif %}
+    </section>
+
+    {# Estado operativo: the forward-only move; the way back is a correction request in the Desk #}
+    <section class="fd-card" id="fd-estado-card">
+      <h2>{{ _("Estado operativo") }}</h2>
+      <p class="fd-muted" style="margin:0">{{ _("Actual") }}: <b id="fd-estado-actual" style="color:var(--ink)">{{ d.estado_operativo | e }}</b>{% if d.sub_estado %} · {{ d.sub_estado_etiqueta | e }}{% endif %}</p>
+      {% if d.editable and d.siguientes %}
+      <div class="fd-actions">
+        <select id="fd-siguiente" aria-label="{{ _('Siguiente estado') }}">{% for e in d.siguientes %}<option value="{{ e | e }}">{{ e | e }}</option>{% endfor %}</select>
+        <input type="text" id="fd-nota" maxlength="140" placeholder="{{ _('Nota (opcional)') }}">
+        <button type="button" class="fd-btn primary" id="fd-avanzar">{{ _("Avanzar") }}</button>
+      </div>
+      {% if d.conductor_requerido %}<p class="fd-warn" style="margin:10px 0 0">{{ _("Asigna un conductor antes de avanzar: el viaje se adjudicó con «exigir conductor» activo.") }}</p>
+      {% elif not d.operador.conductor %}<p class="fd-muted" style="margin:10px 0 0">{{ _("Sin conductor asignado: el viaje puede avanzar, pero recibirás un aviso.") }}</p>{% endif %}
+      <p class="fd-muted" style="margin:10px 0 0">{{ _("El estado solo avanza. Para regresarlo, un Transportista Admin solicita una corrección (Solicitud Corrección Estado Viaje)") }}{% if d.correccion.puede_solicitar %}: <a href="{{ d.correccion.url | e }}" style="color:#9a3412;font-weight:600">{{ _("solicitar") }}</a>{% endif %}.</p>
+      {% elif d.entregado %}<p class="fd-muted" style="margin:10px 0 0">{{ _("Entregado: cierra el viaje en «Incidencias y cierre».") }}</p>
+      {% elif d.final %}<p class="fd-muted" style="margin:10px 0 0">{{ _("Viaje {0}: solo lectura.").format(_(d.status) | lower) }}</p>{% endif %}
+      <div id="fd-estado-msg"></div>
+    </section>
+
+    {# Costo e ingreso: the trip's gastos (never a platform baseline), the net Ingreso por viaje, Rentabilidad #}
+    <section class="fd-card fd-card--wide" id="fd-costo">
+      <h2>{{ _("Costo e ingreso") }}</h2>
+      <div class="fd-kpis">
+        <div class="fd-kpi"><span>{{ _("Costo (gastos del viaje)") }}</span>
+          <b id="fd-costo-total">{% if d.costo.sin_gastos %}{{ _("Sin gastos capturados") }}{% else %}{{ frappe.format_value(d.costo.total, {"fieldtype": "Currency"}) }}{% endif %}</b>
+          <small id="fd-costo-nota">{% if not d.costo.sin_gastos %}{{ _("Variable") }} {{ frappe.format_value(d.costo.variable, {"fieldtype": "Currency"}) }}{% if d.costo.fijo_prorrateado is not none %} · {{ _("fijos prorrateados") }} {{ frappe.format_value(d.costo.fijo_prorrateado, {"fieldtype": "Currency"}) }}{% if d.costo.nota_prorrateo %} ({{ d.costo.nota_prorrateo | e }}){% endif %}{% else %} · {{ _("sin prorrateo de fijos: faltan fechas y km") }}{% endif %}{% else %}{{ _("Captura los gastos del viaje abajo; los fijos se prorratean solos.") }}{% endif %}</small></div>
+        <div class="fd-kpi"><span>{{ d.ingreso.etiqueta | e }}</span>
+          <b id="fd-ingreso">{% if d.ingreso.monto is not none %}{{ frappe.format_value(d.ingreso.monto, {"fieldtype": "Currency"}) }}{% else %}—{% endif %}</b>
+          <small id="fd-ingreso-nota">{% if d.ingreso.mostrar_comision and d.ingreso.tarifa is defined %}{{ _("Tarifa") }} {{ frappe.format_value(d.ingreso.tarifa, {"fieldtype": "Currency"}) }} − {{ _("comisión") }} {{ frappe.format_value(d.ingreso.comision_monto, {"fieldtype": "Currency"}) }}{% else %}{{ _("Lo que recibes por este viaje.") }}{% endif %}</small></div>
+        <div class="fd-kpi"><span>{{ _("Rentabilidad") }}</span>
+          <b id="fd-rentabilidad">{% if d.rentabilidad is not none %}{{ frappe.format_value(d.rentabilidad, {"fieldtype": "Currency"}) }}{% else %}—{% endif %}</b>
+          <small>{{ _("Ingreso − gastos del viaje − fijos prorrateados; solo con gastos capturados.") }}</small></div>
+      </div>
+      <h3>{{ _("Gastos del viaje") }}</h3>
+      <div class="fd-scroll"><table class="fd-table" id="fd-gastos"></table></div>
+      {% if d.editable %}
+      <div class="fd-actions"><button type="button" class="fd-btn small" id="fd-gasto-add">+ {{ _("Agregar gasto") }}</button><button type="button" class="fd-btn primary" id="fd-guardar-gastos">{{ _("Guardar gastos") }}</button><span class="fd-muted" id="fd-gastos-msg"></span></div>
+      <p class="fd-muted" style="margin:8px 0 0">{{ _("Modo: Realista es el recomendado; Exacto cuando tienes el número exacto. Un importe vacío no cuenta como gasto.") }}</p>
+      {% else %}<p class="fd-muted" style="margin:8px 0 0">{{ _("Gastos en solo lectura: el viaje está {0}.").format(_(d.status) | lower) }}</p>{% endif %}
+      <div id="fd-costo-msg"></div>
+    </section>
+
+    {# Evidencias, factura y documentos: uploads through api.cierre (own trip, cap per trip), downloads by row #}
+    <section class="fd-card fd-card--wide" id="fd-documentos">
+      <h2>{{ _("Evidencias y documentos") }} <span class="fd-count" id="fd-doc-n">{{ d.documentos | length }} / {{ d.documentos_maximo }}</span></h2>
+      <p class="fd-muted" style="margin:0">{{ _("Evidencia: PDF, JPG o PNG. Factura: PDF o XML; es solo un archivo, el estado financiero lo lleva la factura de compra. Máximo {0} MB por archivo y {1} documentos por viaje.").format(d.documentos_max_mb, d.documentos_maximo) }}</p>
+      <div class="fd-scroll"><table class="fd-table" id="fd-docs"></table></div>
+      {% if d.editable %}
+      <div class="fd-actions fd-upload">
+        <select id="fd-doc-tipo" aria-label="{{ _('Tipo de documento') }}">{% for t in d.documentos_tipos %}<option value="{{ t | e }}">{{ t | e }}</option>{% endfor %}</select>
+        <input type="file" id="fd-doc-file" accept=".pdf,.jpg,.jpeg,.png,.xml">
+        <input type="text" id="fd-doc-nota" maxlength="500" placeholder="{{ _('Nota (opcional)') }}">
+        <button type="button" class="fd-btn primary" id="fd-subir">{{ _("Subir") }}</button>
+        <span class="fd-muted" id="fd-doc-msg"></span>
+      </div>
+      {% else %}<p class="fd-muted" style="margin:8px 0 0">{{ _("Solo lectura: puedes descargar los documentos, no agregar nuevos.") }}</p>{% endif %}
+      <div id="fd-doc-result"></div>
+    </section>
+
+    {# Incidencias y cierre: the tree of api.cierre.cerrar_viaje; read-only once Cerrado #}
+    <section class="fd-card fd-card--wide" id="fd-cierre">
+      <h2>{{ _("Incidencias y cierre") }}</h2>
+      {% if d.status == "Cerrado" %}
+      <dl class="fd-dl" id="fd-cierre-resumen">
+        <div><dt>{{ _("¿Hubo incidencias?") }}</dt><dd>{{ d.cierre.hubo_incidencias | e if d.cierre.hubo_incidencias else "—" }}</dd></div>
+        {% if d.cierre.hubo_incidencias == "Sí" %}
+        <div><dt>{{ _("Tipo") }}</dt><dd>{{ d.cierre.incidencia_tipo | e if d.cierre.incidencia_tipo else "—" }}{% if d.cierre.incidencia_rechazo_tipo %} · {{ d.cierre.incidencia_rechazo_tipo | e }}{% endif %}</dd></div>
+        <div><dt>{{ _("Detalle") }}</dt><dd>{{ d.cierre.incidencia_detalle | e if d.cierre.incidencia_detalle else "—" }}</dd></div>
+        {% endif %}
+        <div><dt>{{ _("Comentario") }}</dt><dd>{{ d.cierre.incidencia_comentario | e if d.cierre.incidencia_comentario else "—" }}</dd></div>
+        <div><dt>{{ _("Fecha de cierre") }}</dt><dd>{{ d.cierre.fecha_cierre | e if d.cierre.fecha_cierre else "—" }}</dd></div>
+        <div><dt>{{ _("Cerrado por") }}</dt><dd>{% if d.cierre.cerrado_por_transportista %}{{ _("el transportista, desde el panel") }}{% elif d.cierre.cerrado_por_staff %}{{ _("ENFA (staff)") }}{% else %}—{% endif %}</dd></div>
+      </dl>
+      {% elif d.status == "Cancelado" %}<p class="fd-muted" style="margin:0">{{ _("Viaje cancelado: sin cierre.") }}</p>
+      {% elif d.entregado %}
+      <p id="fd-cierre-req" class="{{ 'fd-muted' if d.evidencias else 'fd-warn' }}" style="margin:0">{% if d.evidencias %}{{ _("Evidencias de entrega subidas: {0}.").format(d.evidencias) }}{% else %}{{ _("Sube al menos una evidencia de entrega antes de cerrar el viaje.") }}{% endif %}</p>
+      <form id="fd-cierre-form" class="fd-form" autocomplete="off">
+        <fieldset style="margin-top:10px"><legend>{{ _("¿Hubo incidencias?") }}</legend>
+          <label class="inline"><input type="radio" name="hubo" value="{{ d.arbol.no | e }}" checked> {{ d.arbol.no | e }}</label>
+          <label class="inline"><input type="radio" name="hubo" value="{{ d.arbol.si | e }}"> {{ d.arbol.si | e }}</label>
+        </fieldset>
+        <div id="fd-arbol" hidden>
+          <label>{{ _("Tipo de incidencia") }}<select id="fd-inc-tipo"><option value="">—</option>{% for t in d.arbol.tipos %}<option value="{{ t | e }}">{{ t | e }}</option>{% endfor %}</select></label>
+          <label id="fd-inc-rechazo-l" hidden>{{ _("Tipo de rechazo") }}<select id="fd-inc-rechazo"><option value="">—</option>{% for t in d.arbol.rechazos %}<option value="{{ t | e }}">{{ t | e }}</option>{% endfor %}</select></label>
+          <label>{{ _("Detalle") }} <small id="fd-inc-detalle-req" class="fd-warn" hidden>({{ _("obligatorio para «Otro»") }})</small><textarea id="fd-inc-detalle" maxlength="1000" rows="2"></textarea></label>
+        </div>
+        <label>{{ _("Comentario (opcional)") }}<textarea id="fd-inc-comentario" maxlength="1000" rows="2"></textarea></label>
+        <div class="fd-actions"><button type="submit" class="fd-btn primary" id="fd-cerrar"{% if not d.evidencias %} disabled{% endif %}>{{ _("Cerrar viaje") }}</button><span class="fd-muted" id="fd-cierre-msg"></span></div>
+      </form>
+      {% else %}<p class="fd-muted" style="margin:0">{{ _("El cierre se habilita cuando el viaje está Entregado.") }}</p>{% endif %}
+      <div id="fd-cierre-result"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+// Flete detail (Phase 2B-2, instructions-26123102). The server owns every rule: this script only sends what the
+// carrier typed to the 2B-1 endpoints and repaints from the detail payload. Dates travel as local naive date-times
+// ("AAAA-MM-DD HH:MM:SS", taken from the datetime-local input as typed, never a UTC ISO string with its Z); an empty
+// date is sent as "" (never 0000-00-00).
+(() => {
+  const D = {{ datos | tojson }};
+  const SLUG = {{ slug | tojson }};
+  const DESCARGA = {{ descarga_base | tojson }};
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const dinero = (n) => (n == null ? "—" : new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(n));
+  const texto = (id, t) => { const el = $(id); if (el) el.textContent = t || ""; };
+  const caja = (id, clase, html) => { const el = $(id); if (el) el.innerHTML = html ? `<div class="fd-msg ${clase}">${html}</div>` : ""; };
+  const errorDe = (err) => {
+    try {
+      const raw = (err && err.responseJSON && err.responseJSON._server_messages) || (err && err._server_messages) || "";
+      const m = raw ? JSON.parse(raw).map((x) => { try { return JSON.parse(x).message; } catch (_) { return x; } }).join(" ") : "";
+      return (m || "No se pudo completar la operación.").replace(/<[^>]+>/g, "");
+    } catch (_) { return "No se pudo completar la operación."; }
+  };
+  const llamar = (method, args) => frappe.call({ method, type: "POST", args: { ...args, slug: SLUG } });
+  const deLocal = (v) => (v ? v.replace("T", " ") + (v.length === 16 ? ":00" : "") : "");
+  const recargar = (ms) => setTimeout(() => window.location.reload(), ms == null ? 900 : ms);
+  const descarga = (fila) => `${DESCARGA}?viaje=${encodeURIComponent(D.viaje)}&fila=${encodeURIComponent(fila)}&slug=${encodeURIComponent(SLUG || "")}`;
+
+  // --- costo e ingreso -------------------------------------------------------------------------------------------
+  function pintaKpis() {
+    const c = D.costo || {}, i = D.ingreso || {};
+    texto("fd-costo-total", c.sin_gastos ? "Sin gastos capturados" : dinero(c.total));
+    texto("fd-costo-nota", c.sin_gastos ? "Captura los gastos del viaje abajo; los fijos se prorratean solos."
+      : `Variable ${dinero(c.variable)}` + (c.fijo_prorrateado != null ? ` · fijos prorrateados ${dinero(c.fijo_prorrateado)}${c.nota_prorrateo ? " (" + c.nota_prorrateo + ")" : ""}` : " · sin prorrateo de fijos: faltan fechas y km"));
+    texto("fd-ingreso", i.monto == null ? "—" : dinero(i.monto));
+    texto("fd-ingreso-nota", i.mostrar_comision && i.tarifa != null ? `Tarifa ${dinero(i.tarifa)} − comisión ${dinero(i.comision_monto)}` : "Lo que recibes por este viaje.");
+    texto("fd-rentabilidad", D.rentabilidad == null ? "—" : dinero(D.rentabilidad));
+  }
+  let gastos = (D.gastos || []).map((g) => ({ concepto: g.concepto, modo: g.modo || D.catalogo.modo_default, importe: g.importe == null || Number(g.importe) === 0 ? "" : g.importe, notas: g.notas || "" }));
+  function pintaGastos() {
+    const ed = !!D.editable, cat = D.catalogo;
+    const head = `<tr><th>Concepto</th><th>Modo</th><th>Importe</th><th>Notas</th>${ed ? "<th></th>" : ""}</tr>`;
+    const body = gastos.length
+      ? gastos.map((g, i) => ed
+        ? `<tr><td><select data-g="${i}" data-c="concepto">${cat.conceptos_viaje.map((c) => `<option${c === g.concepto ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></td>
+            <td><select data-g="${i}" data-c="modo">${cat.modos.map((m) => `<option${m === g.modo ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></td>
+            <td><input type="number" step="0.01" min="0" max="100000000" data-g="${i}" data-c="importe" value="${esc(g.importe)}" placeholder="0.00"></td>
+            <td><input type="text" class="ancha" maxlength="500" data-g="${i}" data-c="notas" value="${esc(g.notas)}"></td>
+            <td><button type="button" class="fd-btn small" data-del="${i}" title="Quitar">✕</button></td></tr>`
+        : `<tr><td>${esc(g.concepto)}</td><td>${esc(g.modo)}</td><td>${g.importe === "" ? "—" : dinero(+g.importe)}</td><td>${esc(g.notas)}</td></tr>`).join("")
+      : `<tr><td colspan="${ed ? 5 : 4}" class="fd-muted">Sin gastos capturados.</td></tr>`;
+    $("fd-gastos").innerHTML = head + body;
+  }
+  $("fd-gastos").addEventListener("input", (e) => { const el = e.target; if (el.dataset.g != null) gastos[+el.dataset.g][el.dataset.c] = el.value; });
+  $("fd-gastos").addEventListener("click", (e) => { const b = e.target.closest("button[data-del]"); if (b) { gastos.splice(+b.dataset.del, 1); pintaGastos(); } });
+  const addBtn = $("fd-gasto-add");
+  if (addBtn) addBtn.addEventListener("click", () => { gastos.push({ concepto: D.catalogo.conceptos_viaje[0], modo: D.catalogo.modo_default, importe: "", notas: "" }); pintaGastos(); });
+  const saveGastos = $("fd-guardar-gastos");
+  if (saveGastos) saveGastos.addEventListener("click", () => {
+    saveGastos.disabled = true; texto("fd-gastos-msg", "Guardando…"); caja("fd-costo-msg", "", "");
+    const filas = gastos.map((g) => ({ concepto: g.concepto, modo: g.modo, importe: g.importe === "" ? "" : String(g.importe), notas: g.notas }));
+    llamar("enfa_marketplace.api.gastos.guardar_gastos_viaje", { viaje: D.viaje, filas: JSON.stringify(filas) })
+      .then(() => refrescar().then(() => { texto("fd-gastos-msg", ""); caja("fd-costo-msg", "ok", "Gastos guardados."); }))
+      .fail((err) => { texto("fd-gastos-msg", ""); caja("fd-costo-msg", "bad", esc(errorDe(err))); })
+      .always(() => { saveGastos.disabled = false; });
+  });
+
+  // --- datos: caja y fechas (filas omitted: the rows stay untouched, D2) ------------------------------------------
+  const saveDatos = $("fd-guardar-datos");
+  if (saveDatos) saveDatos.addEventListener("click", () => {
+    saveDatos.disabled = true; texto("fd-datos-msg", "Guardando…");
+    llamar("enfa_marketplace.api.gastos.guardar_gastos_viaje", { viaje: D.viaje, caja: $("fd-caja").value, fecha_carga_hora: deLocal($("fd-carga").value), fecha_descarga_hora: deLocal($("fd-descarga").value) })
+      .then(() => refrescar().then(() => texto("fd-datos-msg", "Datos guardados.")))
+      .fail((err) => texto("fd-datos-msg", errorDe(err)))
+      .always(() => { saveDatos.disabled = false; });
+  });
+
+  // --- operador -------------------------------------------------------------------------------------------------------
+  const asignar = $("fd-asignar");
+  if (asignar) asignar.addEventListener("click", () => {
+    asignar.disabled = true; texto("fd-operador-msg", "Asignando…");
+    llamar("enfa_marketplace.api.conductores.asignar_conductor", { viaje: D.viaje, conductor: $("fd-conductor").value })
+      .then(({ message: r }) => { texto("fd-operador-msg", r.conductor ? `Conductor: ${r.nombre}.` + (r.avisos && r.avisos.length ? " Aviso: " + r.avisos.map((a) => a.mensaje).join("; ") : "") : "Sin conductor."); recargar(1200); })
+      .fail((err) => { texto("fd-operador-msg", errorDe(err)); asignar.disabled = false; });
+  });
+
+  // --- estado operativo (forward only; the server decides) ---------------------------------------------------------------
+  const avanzar = $("fd-avanzar");
+  if (avanzar) avanzar.addEventListener("click", () => {
+    avanzar.disabled = true; caja("fd-estado-msg", "", "Actualizando…");
+    llamar("enfa_marketplace.api.fletes.mover_flete", { viaje: D.viaje, destino: $("fd-siguiente").value, nota: $("fd-nota").value })
+      .then(({ message: r }) => {
+        if (r && r.ok) {
+          const avisos = (r.avisos || []).map((a) => a.mensaje).join(" · ");
+          caja("fd-estado-msg", "ok", `${esc(r.viaje)}: ${esc(r.estado_operativo)}${r.sub_estado_etiqueta ? " · " + esc(r.sub_estado_etiqueta) : ""}.${avisos ? " Aviso: " + esc(avisos) : ""}`);
+          recargar(avisos ? 1800 : 900); return;
+        }
+        caja("fd-estado-msg", "bad", esc((r && r.mensaje) || "No se pudo actualizar el viaje.")); avanzar.disabled = false;
+      })
+      .fail((err) => { caja("fd-estado-msg", "bad", esc(errorDe(err))); avanzar.disabled = false; });
+  });
+
+  // --- documentos -----------------------------------------------------------------------------------------------------
+  function pintaDocs() {
+    const docs = D.documentos || [];
+    const head = "<tr><th>Tipo</th><th>Archivo</th><th>Subido</th><th>Nota</th><th></th></tr>";
+    const body = docs.length
+      ? docs.map((d) => `<tr><td>${esc(d.tipo)}</td><td>${esc(d.nombre_archivo)}</td><td>${esc(String(d.subido_en || "").slice(0, 16))}</td><td>${esc(d.nota || "")}</td>
+          <td><a class="fd-btn small" href="${descarga(d.name)}">Descargar</a></td></tr>`).join("")
+      : '<tr><td colspan="5" class="fd-muted">Sin documentos todavía.</td></tr>';
+    $("fd-docs").innerHTML = head + body;
+    texto("fd-doc-n", `${docs.length} / ${D.documentos_maximo}`);
+  }
+  const leer = (file) => new Promise((ok) => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(",")[1] || ""); rd.readAsDataURL(file); });
+  const subir = $("fd-subir");
+  if (subir) subir.addEventListener("click", async () => {
+    const input = $("fd-doc-file"), file = input.files && input.files[0];
+    if (!file) { caja("fd-doc-result", "bad", "Elige un archivo."); return; }
+    if (file.size > D.documentos_max_mb * 1024 * 1024) { caja("fd-doc-result", "bad", `El archivo supera ${D.documentos_max_mb} MB.`); return; }
+    subir.disabled = true; texto("fd-doc-msg", "Subiendo…"); caja("fd-doc-result", "", "");
+    const b64 = await leer(file);
+    llamar("enfa_marketplace.api.cierre.subir_documento_viaje", { viaje: D.viaje, tipo: $("fd-doc-tipo").value, nombre_archivo: file.name, contenido_base64: b64, nota: $("fd-doc-nota").value })
+      .then(({ message: r }) => {
+        D.documentos.push(r.documento); input.value = ""; $("fd-doc-nota").value = "";
+        if (r.documento.tipo === "Evidencia") { D.evidencias = (D.evidencias || 0) + 1; const btn = $("fd-cerrar"), req = $("fd-cierre-req"); if (btn) btn.disabled = false; if (req) { req.className = "fd-muted"; req.textContent = `Evidencias de entrega subidas: ${D.evidencias}.`; } }
+        pintaDocs(); texto("fd-doc-msg", ""); caja("fd-doc-result", "ok", `Documento subido: ${esc(r.documento.nombre_archivo)} (${esc(r.documento.tipo)}).`);
+      })
+      .fail((err) => { texto("fd-doc-msg", ""); caja("fd-doc-result", "bad", esc(errorDe(err))); })
+      .always(() => { subir.disabled = false; });
+  });
+
+  // --- cierre -------------------------------------------------------------------------------------------------------------
+  const form = $("fd-cierre-form");
+  if (form) {
+    const arbol = $("fd-arbol"), tipo = $("fd-inc-tipo"), rechazoL = $("fd-inc-rechazo-l"), rechazo = $("fd-inc-rechazo"), detalleReq = $("fd-inc-detalle-req"), detalle = $("fd-inc-detalle");
+    const hubo = () => (form.querySelector('input[name="hubo"]:checked') || {}).value;
+    function pintaArbol() {
+      const si = hubo() === D.arbol.si;
+      arbol.hidden = !si;
+      const esRechazo = si && tipo.value === D.arbol.rechazo;
+      rechazoL.hidden = !esRechazo;
+      if (!esRechazo) rechazo.value = "";
+      const otro = si && (tipo.value === D.arbol.otro || (esRechazo && rechazo.value === D.arbol.otro));
+      detalleReq.hidden = !otro;
+      detalle.required = otro;
+    }
+    form.addEventListener("change", pintaArbol);
+    pintaArbol();
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const btn = $("fd-cerrar"); btn.disabled = true; texto("fd-cierre-msg", "Cerrando…"); caja("fd-cierre-result", "", "");
+      const si = hubo() === D.arbol.si;
+      llamar("enfa_marketplace.api.cierre.cerrar_viaje", {
+        viaje: D.viaje, hubo_incidencias: hubo(),
+        incidencia_tipo: si ? tipo.value : "", incidencia_rechazo_tipo: si ? rechazo.value : "",
+        incidencia_detalle: si ? detalle.value : "", incidencia_comentario: $("fd-inc-comentario").value,
+      })
+        .then(({ message: r }) => { texto("fd-cierre-msg", ""); caja("fd-cierre-result", "ok", `Viaje cerrado (${esc(r.status)}).`); recargar(900); })
+        .fail((err) => { texto("fd-cierre-msg", ""); caja("fd-cierre-result", "bad", esc(errorDe(err))); btn.disabled = false; });
+    });
+  }
+
+  // --- refresh from the server after a save ------------------------------------------------------------------------------
+  function refrescar() {
+    return frappe.call({ method: "enfa_marketplace.api.fletes.flete", type: "GET", args: { viaje: D.viaje, slug: SLUG } })
+      .then(({ message: r }) => {
+        Object.assign(D, r);
+        gastos = (D.gastos || []).map((g) => ({ concepto: g.concepto, modo: g.modo || D.catalogo.modo_default, importe: g.importe == null || Number(g.importe) === 0 ? "" : g.importe, notas: g.notas || "" }));
+        pintaKpis(); pintaGastos(); pintaDocs();
+      });
+  }
+
+  pintaKpis(); pintaGastos(); pintaDocs();
+})();
+</script>
+{% endblock %}

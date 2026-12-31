@@ -24,7 +24,7 @@
 		<td class="text-right">
 			{% if v.mi_cotizacion %}<span class="indicator-pill blue">{{ _("Cotizado") }}: {{ frappe.format_value(v.mi_cotizacion.tarifa, {"fieldtype": "Currency"}) }}</span>
 			{% elif v.cerrado %}<span class="indicator-pill gray enfa-cerrado">{{ _("Cerrado") }}</span>
-			{% else %}<a class="btn btn-sm btn-primary" href="/cotizar-viaje/new?viaje={{ v.name | urlencode }}">{{ _("Cotizar") }}</a>{% endif %}
+			{% else %}<a class="btn btn-sm btn-primary" href="/cotizar-viaje/new?viaje={{ v.name | urlencode }}{% if slug %}&slug={{ slug | urlencode }}{% endif %}">{{ _("Cotizar") }}</a>{% endif %}
 		</td>
 	</tr>
 	{% endfor %}
@@ -80,7 +80,7 @@ frappe.ready(() => {
 			frappe
 				.call({
 					method: "enfa_marketplace.portal.actualizar_estado_viaje",
-					args: { viaje: btn.dataset.viaje, status: btn.dataset.status },
+					args: { viaje: btn.dataset.viaje, status: btn.dataset.status, slug: {{ (slug or "") | tojson }} },
 					freeze: true,
 				})
 				.then(() => window.location.reload())

@@ -1,8 +1,10 @@
 """Carrier portal API: the awarded carrier reports the operational state of its trip (instructions-26121901).
 
-Auth is the portal session, as everywhere else on /transportista (portal.require_party("Supplier")): the caller must be
-the Supplier of the trip's accepted Cotizacion Transportista. Business errors come back as {"error": code, ...}
-(HTTP 200), the same shape as the WhatsApp channel; no_autorizado is HTTP 403.
+Auth is the portal session, as everywhere else on /transportista: the caller must be the Supplier of the trip's
+accepted Cotizacion Transportista. The carrier is resolved by api.portal.supplier_del_usuario (instructions-26123102:
+the optional `slug` lets a user with several carriers say which one acts, and System Manager act by slug; without a
+slug the single carrier of the user, as before). Business errors come back as {"error": code, ...} (HTTP 200), the
+same shape as the WhatsApp channel; no_autorizado and multi_transportista are HTTP 403.
 
 The trip lookup and the forward-only move (viaje_del_transportista, avanzar_estado_operativo) are the single
 implementation shared with the WhatsApp wrapper api.whatsapp.actualizar_estado_operativo_carrier (Task 4,
@@ -14,7 +16,7 @@ from frappe import _
 from frappe.utils import cstr, getdate
 
 from enfa_marketplace import conductores
-from enfa_marketplace.portal import ParteAmbigua, require_party
+from enfa_marketplace.portal import ParteAmbigua
 
 
 class ErrorEstado(Exception):
@@ -24,15 +26,31 @@ class ErrorEstado(Exception):
 
 
 @frappe.whitelist(methods=["POST"])
-def actualizar_estado_operativo(viaje, estado, nota=None):
+def actualizar_estado_operativo(viaje, estado, nota=None, slug=None):
 	"""Move the trip's estado_operativo forward (same state = no-op) and log the change with the optional nota.
-	Returns {ok, viaje, estado_operativo, status, actualizado}."""
+	`slug` (instructions-26123102): the carrier a user with several carriers acts for; optional otherwise.
+	Returns {ok, viaje, estado_operativo, status, actualizado, avisos}."""
 	try:
-		return _actualizar(cstr(viaje).strip(), cstr(estado).strip(), cstr(nota).strip() or None)
+		return _actualizar(cstr(viaje).strip(), cstr(estado).strip(), cstr(nota).strip() or None, slug)
 	except ErrorEstado as e:
 		if e.datos["error"] in ("no_autorizado", "multi_transportista"):
 			frappe.local.response.http_status_code = 403
 		return e.datos
+
+
+def transportista_actuante(slug=None):
+	"""The carrier the session user acts for, as api.portal.supplier_del_usuario resolves it (own carrier; with several
+	carriers the slug's one when the L3 rule allows, else multi_transportista; System Manager by slug; Guest or a user
+	without a carrier → no_autorizado)."""
+	from enfa_marketplace.api.portal import supplier_del_usuario
+
+	try:
+		return supplier_del_usuario(slug)
+	except ParteAmbigua as e:
+		# several carriers and no slug (or a slug the L3 rule refuses): a 403 that says why (instructions-26123009)
+		raise ErrorEstado("multi_transportista", mensaje=str(e)) from None
+	except frappe.PermissionError:
+		raise ErrorEstado("no_autorizado") from None
 
 
 def transportista_adjudicado(viaje):
@@ -77,14 +95,8 @@ def avanzar_estado_operativo(doc, estado, nota=None, origen=None):
 	return estados
 
 
-def _actualizar(viaje, estado, nota):
-	try:
-		transportista = require_party("Supplier")
-	except ParteAmbigua as e:
-		# several carriers and no slug here: a 403 that says why (instructions-26123009)
-		raise ErrorEstado("multi_transportista", mensaje=str(e)) from None
-	except frappe.PermissionError:
-		raise ErrorEstado("no_autorizado") from None
+def _actualizar(viaje, estado, nota, slug=None):
+	transportista = transportista_actuante(slug)
 	doc = viaje_del_transportista(viaje, transportista)
 	avanzar_estado_operativo(doc, estado, nota)
 	ultimo = doc.bitacora_operativa[-1].fecha if doc.bitacora_operativa else doc.modified

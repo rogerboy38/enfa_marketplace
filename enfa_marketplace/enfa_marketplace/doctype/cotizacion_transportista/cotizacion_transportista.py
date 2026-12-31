@@ -8,7 +8,7 @@ from frappe.utils import flt, get_datetime, now_datetime
 
 from enfa_marketplace import comisiones
 from enfa_marketplace.ordenes import crear_ordenes
-from enfa_marketplace.portal import require_party
+from enfa_marketplace.portal import transportista_por_vehiculo
 
 CAMPOS_BLOQUEADOS = ("viaje", "transportista", "vehiculo", "tarifa", "moneda", "precio_cliente")
 
@@ -16,8 +16,9 @@ CAMPOS_BLOQUEADOS = ("viaje", "transportista", "vehiculo", "tarifa", "moneda", "
 class CotizacionTransportista(Document):
 	def before_validate(self):
 		if self.is_new() and frappe.flags.in_web_form:
-			# portal: the carrier is always the logged-in user's Supplier, never a submitted value
-			self.transportista = require_party("Supplier")
+			# portal: the carrier is always the logged-in user's Supplier, never a submitted value; a user with several
+			# carriers is placed by the vehicle it chose, which belongs to exactly one of them (instructions-26123102)
+			self.transportista = transportista_por_vehiculo(self.vehiculo)
 
 	def validate(self):
 		self.validate_bloqueo()

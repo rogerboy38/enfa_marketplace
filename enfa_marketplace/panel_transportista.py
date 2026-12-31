@@ -19,8 +19,10 @@ Header data: the logo is `Supplier.custom_logo` (the approved copy the page edit
 `Pagina Transportista.logo`, then no image and the Supplier name; every URL passes `api.public._imagen_publica`, so a
 private file never renders as a broken image. The user block reads `User.full_name` and `User.user_image`.
 
-Phase 2A ships the shell only: menu, header and placeholder sections, no data queries (Fletes buckets, Cotizaciones
-Abiertas, Gastos, dashboard blocks, Kanban, closing flow and the flete detail are later phases)."""
+Phase 2A shipped the shell only. Phase 2B-2 (instructions-26123102) wires the Fletes sections to the live lists and the
+Kanban (fletes.py) and adds the flete detail page /transportista/<slug>/flete/<viaje>; Inicio, Cotizaciones Abiertas and
+Gastos stay placeholders (later phases). The menu keeps the owner's labels; for a user with several carriers, or for
+staff viewing a carrier, the Viajes Abiertos link carries ?slug= so the stock page knows which carrier acts."""
 
 import re
 
@@ -104,10 +106,12 @@ def usuario_actual():
 	return {"nombre": nombre, "imagen": _imagen_publica(datos.get("user_image")), "iniciales": iniciales(nombre)}
 
 
-def menu(slug):
+def menu(slug, con_slug=False):
 	"""The shell menu, labels fixed by the owner (Phase 1 v2); icons are placeholders until the owner approves them.
 	Monitoreo and Vehículos stay hidden; Solicitar Viaje and Mis Viajes are customer features and never appear;
-	Viajes Abiertos and Cotizar Viaje live under Fletes; "Mi operación" keeps the vehicles and settings reachable."""
+	Viajes Abiertos and Cotizar Viaje live under Fletes; "Mi operación" keeps the vehicles and settings reachable.
+	`con_slug` (a user with several carriers, or staff): Viajes Abiertos carries ?slug= (instructions-26123102)."""
+	viajes_abiertos = f"/viajes-abiertos?slug={slug}" if con_slug else "/viajes-abiertos"
 	return [
 		{"id": "inicio", "label": _("Inicio"), "href": "#inicio", "icono": "casa", "activo": True},
 		{"id": "cotizaciones", "label": _("Cotizaciones Abiertas"), "href": "#cotizaciones", "icono": "cotizaciones"},
@@ -119,7 +123,7 @@ def menu(slug):
 				{"id": "fletes-espera", "label": _("En espera"), "href": "#fletes-espera"},
 				{"id": "fletes-curso", "label": _("En curso"), "href": "#fletes-curso"},
 				{"id": "fletes-terminado", "label": _("Terminado"), "href": "#fletes-terminado"},
-				{"id": "viajes-abiertos", "label": _("Viajes Abiertos"), "href": "/viajes-abiertos"},
+				{"id": "viajes-abiertos", "label": _("Viajes Abiertos"), "href": viajes_abiertos},
 				{"id": "cotizar-viaje", "label": _("Cotizar Viaje"), "href": "/cotizar-viaje"},
 			],
 		},
@@ -130,12 +134,18 @@ def menu(slug):
 
 
 def secciones():
-	"""Placeholder sections of the shell: what each block will show, no data yet."""
+	"""Placeholder sections of the shell (later phases): what each block will show, no data yet."""
 	return [
 		{"id": "inicio", "titulo": _("Inicio"), "texto": _("Resumen del día: cotizaciones abiertas, fletes de hoy, en curso ahora, terminados recientes y rentabilidad cuando haya gastos capturados.")},
 		{"id": "cotizaciones", "titulo": _("Cotizaciones Abiertas"), "texto": _("Las cotizaciones vigentes que llegan por tu cotizador y tu página pública, con su canal.")},
-		{"id": "fletes-espera", "titulo": _("Fletes · En espera"), "texto": _("Viajes adjudicados que todavía no salen; aquí se asigna el conductor.")},
-		{"id": "fletes-curso", "titulo": _("Fletes · En curso"), "texto": _("Viajes en camino, con su estado operativo.")},
-		{"id": "fletes-terminado", "titulo": _("Fletes · Terminado"), "texto": _("Viajes entregados y su cierre con evidencias e incidencias.")},
 		{"id": "gastos", "titulo": _("Gastos"), "texto": _("Costos fijos del transportista y gastos por viaje; la rentabilidad se calcula solo cuando hay gastos.")},
+	]
+
+
+def secciones_fletes():
+	"""The three Fletes blocks (Phase 2B-2), one per bucket of fletes.py, with their empty-state text."""
+	return [
+		{"id": "fletes-espera", "bucket": "espera", "titulo": _("Fletes · En espera"), "texto": _("Viajes adjudicados que todavía no salen; el conductor se asigna en el detalle de cada flete."), "vacio": _("No tienes viajes en espera.")},
+		{"id": "fletes-curso", "bucket": "curso", "titulo": _("Fletes · En curso"), "texto": _("Viajes en camino, con su estado operativo."), "vacio": _("No tienes viajes en curso.")},
+		{"id": "fletes-terminado", "bucket": "terminado", "titulo": _("Fletes · Terminado"), "texto": _("Viajes entregados, con su cierre (evidencias e incidencias) pendiente o hecho."), "vacio": _("Aún no tienes viajes terminados.")},
 	]

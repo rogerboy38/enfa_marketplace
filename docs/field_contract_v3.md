@@ -543,3 +543,23 @@ Portal Settings rows are read, never written: for a carrier, the rows with role 
 ### 12.4 Rules
 
 Revenue of a trip for its carrier, "Ingreso por viaje": `tarifa − comision_monto` (Marketplace) or `tarifa` (Reseller); `precio_cliente` is never used. While `Configuracion Plataforma.mostrar_comision_transportista` is off the carrier payloads carry only the net (`ingreso`); on, `tarifa` and `comision_monto` are added (Ruling 1). Proration of the fixed monthly total: by days (`fecha` to `fecha_entrega`, inclusive, / 30); only without days, by distance (`distancia_km` / `km_por_dia` days, inherited Portal User row > Supplier > ENFA Settings, 500 while empty) with the note "estimado por km; faltan fechas"; else none (Ruling 2). Amounts: well-formed, finite, non-negative decimals up to 100,000,000; anything else → 400 before saving; a blank amount is stored as 0 and never counts as captured; profitability is None until a row above 0 exists (D3). Saving without `filas` leaves the rows untouched; an explicit `[]` clears them (D2). Fixed costs: Seguro / Pagos / Permisos / Depreciación / Otro on the Supplier table, Salario / IMSS base in `Gasto Nomina Transportista` (System Manager only; the carrier through `api.gastos`; Operaciones never reads a salary, Ruling 5). After Cerrado or Cancelado the carrier only reads and downloads; System Manager may correct with a timeline note and the Version diff; `cerrado_por` on the closing transition only (never filled by a later save, N1), `cerrado_por_transportista_en` only for a carrier's close (Ruling 4); `asignar_conductor` refuses Cerrado and Cancelado trips (Ruling 4 extension). Crafted input → 400, never 500: km/day below 0 (N2), non-text values in text fields, integers too large for a float, numeric or date text over 40 characters, timezone-bearing date-times (the API takes naive local date-times), non-text ids; file names are cut at 140 characters and 200 bytes (N3). `costo_cotizado` / `precio_cotizado` are the platform's baseline, not a carrier cost. Nothing is backfilled on the existing trips.
+
+
+## 13. Carrier admin workspace, Phase 2B-2: field-contract deltas (2026-12-31, `feat/carrier-admin-fletes`; tech spec 20)
+
+No field, DocType, fixture, Web Form or Single value added or changed. Fields the Fletes UI reads (all existing):
+
+| Field | Read for | Rule |
+|---|---|---|
+| `Viaje.status`, `estado_operativo`, `cotizacion_aceptada` | the bucket (Option C) and the sub-state | Borrador / Cancelado excluded; an unawarded trip is nobody's |
+| `Viaje.transportista` | ownership of the lists | fetched from the accepted bid; the detail and the move re-check through `viaje_del_transportista` |
+| `Viaje.conductor`, `vehiculo`, `caja` | Operador, Tracto, Caja | the driver selector lists own drivers only and disappears on Cerrado / Cancelado |
+| `Viaje.fecha_carga_hora`, `fecha_descarga_hora`; `Carta Porte.carga_*`, `descarga_*` | the two date-times with their source | saved as local naive date-times; the empty string clears |
+| `Viaje.gastos`, the Supplier and payroll fixed costs, `distancia_km`, `fecha`, `fecha_entrega` | Costo and Rentabilidad (`gastos.rentabilidad`) | never `costo_cotizado`, `precio_cotizado` or `precio_cliente` |
+| `Viaje.tarifa`, `comision_monto`, `tier` | Ingreso por viaje (the net) | `tarifa` and `comision_monto` leave only while `Configuracion Plataforma.mostrar_comision_transportista` is on |
+| `Viaje.documentos` | the document list, uploads and downloads | no URL in the payload; at most 30 rows per trip |
+| `Viaje.hubo_incidencias`, `incidencia_*`, `fecha_cierre`, `cerrado_por`, `cerrado_por_transportista_en` | the closing block | read-only once Cerrado |
+| `Viaje Estado Log` (the Adjudicado row) | the driver rule on the lists (`conductor_requerido`) | the award time against `ENFA Settings.exigir_conductor_desde` |
+| `Vehicle.custom_transportista` | the carrier of a bid placed by a user with several carriers | must be one the L3 rule allows (`portal.transportista_por_vehiculo`) |
+
+Rules added: at most 30 document rows per trip (`api.cierre.MAX_DOCUMENTOS`; the next upload → 400); `0000-00-00` / `0001-01-01` dates → 400 (R1); a lone surrogate in any text, amount, date, km/day or file name → 400 (R2); `slug` on `actualizar_estado_operativo`, `actualizar_estado_viaje`, the Cotizar Viaje option endpoints and `/viajes-abiertos`; a bid of a user with several carriers takes the chosen vehicle's carrier.

@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_datetime, now_datetime
+from frappe.utils import cint, cstr, flt, get_datetime, now_datetime
 
 from enfa_marketplace import comisiones, conductores
 
@@ -76,15 +76,55 @@ def require_party(party_type):
 	return party
 
 
+def transportistas_permitidos(user=None):
+	"""The carriers a user may act for (instructions-26123102): its single carrier, or, with Portal User rows on several
+	Suppliers, those the L3 rule allows (multi_permitido); [] for Guest or a user without a carrier."""
+	partes = partes_del_usuario("Supplier", user)
+	if len(partes) <= 1:
+		return partes
+	return [p for p in partes if multi_permitido(p, user)]
+
+
+def transportista_actuante(slug=None):
+	"""The carrier acting in a portal call (instructions-26123102): by slug when given (api.portal.supplier_del_usuario:
+	own carrier, the L3 rule for a user with several, System Manager any slug), else the user's single carrier
+	(require_party: several carriers without a slug → ParteAmbigua, 403)."""
+	if cstr(slug).strip():
+		from enfa_marketplace.api.portal import supplier_del_usuario
+
+		return supplier_del_usuario(slug)
+	return require_party("Supplier")
+
+
+def transportista_por_vehiculo(vehiculo, user=None):
+	"""Carrier of a bid placed from the portal (Cotizacion Transportista.before_validate): the user's single carrier;
+	for a user with several carriers, the chosen vehicle's carrier (Vehicle.custom_transportista) when it is one the
+	L3 rule allows (instructions-26123102: the web form carries no slug and a vehicle belongs to exactly one carrier);
+	otherwise ParteAmbigua, 403. A user without a carrier → the standard PermissionError."""
+	partes = partes_del_usuario("Supplier", user)
+	if not partes:
+		require_party("Supplier")  # raises
+	if len(partes) == 1:
+		return partes[0]
+	dueno = frappe.db.get_value("Vehicle", vehiculo, "custom_transportista") if vehiculo else None
+	if dueno and dueno in transportistas_permitidos(user):
+		return dueno
+	lanzar_ambiguedad("Supplier")
+
+
 def cotizaciones_cerradas(fecha_limite):
 	"""Same rule as Viaje.cotizaciones_cerradas, for list rows: the bid deadline is set and has passed."""
 	return bool(fecha_limite) and get_datetime(fecha_limite) <= now_datetime()
 
 
 @frappe.whitelist()
-def viajes_abiertos_options():
-	"""Cotizar Viaje options: open trips still taking bids (past the deadline the form would refuse them)."""
-	require_party("Supplier")
+def viajes_abiertos_options(slug=None):
+	"""Cotizar Viaje options: open trips still taking bids (past the deadline the form would refuse them). The list is
+	the same for every carrier, so a user with several carriers needs no slug here (one is honoured when given)."""
+	if cstr(slug).strip():
+		transportista_actuante(slug)
+	elif not partes_del_usuario("Supplier"):
+		require_party("Supplier")  # raises the standard "not linked" 403
 	rows = frappe.get_all(
 		"Viaje",
 		filters={"status": "Abierto"},
@@ -99,12 +139,26 @@ def viajes_abiertos_options():
 
 
 @frappe.whitelist()
-def mis_vehiculos_options():
-	transportista = require_party("Supplier")
+def mis_vehiculos_options(slug=None):
+	"""Cotizar Viaje options: the carrier's vehicles. A user with several carriers and no slug gets the vehicles of every
+	carrier the L3 rule allows, labelled with the carrier, and the vehicle it picks places the bid
+	(transportista_por_vehiculo); nothing allowed → ParteAmbigua, 403."""
+	if cstr(slug).strip():
+		transportistas = [transportista_actuante(slug)]
+	else:
+		transportistas = transportistas_permitidos()
+		if not transportistas:
+			require_party("Supplier")  # a user without a carrier → the standard 403; several, none allowed → ParteAmbigua
 	rows = frappe.get_all(
-		"Vehicle", filters={"custom_transportista": transportista}, fields=["name", "make", "model"], order_by="name"
+		"Vehicle",
+		filters={"custom_transportista": ["in", transportistas]},
+		fields=["name", "make", "model", "custom_transportista"],
+		order_by="custom_transportista asc, name asc",
 	)
-	return [{"value": r.name, "label": f"{r.name} · {r.make} {r.model}"} for r in rows]
+	if len(transportistas) == 1:
+		return [{"value": r.name, "label": f"{r.name} · {r.make} {r.model}"} for r in rows]
+	nombres = {t: frappe.db.get_value("Supplier", t, "supplier_name") or t for t in transportistas}
+	return [{"value": r.name, "label": f"{r.name} · {r.make} {r.model} · {nombres[r.custom_transportista]}"} for r in rows]
 
 
 @frappe.whitelist(methods=["POST"])
@@ -119,11 +173,17 @@ def aceptar_cotizacion(cotizacion):
 
 
 @frappe.whitelist()
-def comision_para_tarifa(tarifa, viaje=None):
+def comision_para_tarifa(tarifa, viaje=None, slug=None, vehiculo=None):
 	"""Carrier portal: the platform fee on a bid (shown before bidding). Reseller trips carry no platform fee: the
 	carrier sells the freight to the trip's Company and invoices it the tarifa. With
-	Configuracion Plataforma.mostrar_comision_transportista off, nothing but {"mostrar": false}."""
-	transportista = require_party("Supplier")
+	Configuracion Plataforma.mostrar_comision_transportista off, nothing but {"mostrar": false}. A user with several
+	carriers names the carrier by `slug` or by the chosen `vehiculo` (the fee rule may depend on the carrier)."""
+	if cstr(slug).strip():
+		transportista = transportista_actuante(slug)
+	elif cstr(vehiculo).strip() and len(partes_del_usuario("Supplier")) > 1:
+		transportista = transportista_por_vehiculo(cstr(vehiculo).strip())
+	else:
+		transportista = require_party("Supplier")
 	if not comisiones.mostrar_comision_transportista():
 		return {"mostrar": False}
 	if viaje and frappe.db.get_value("Viaje", viaje, "tier") == comisiones.TIER_RESELLER:
@@ -145,9 +205,10 @@ TRANSICIONES_TRANSPORTISTA = {"Asignado": "En Transito", "En Transito": "Entrega
 
 
 @frappe.whitelist(methods=["POST"])
-def actualizar_estado_viaje(viaje, status):
-	"""Carrier marks its own assigned trip En Transito, then Entregado (8.1 step 8)."""
-	transportista = require_party("Supplier")
+def actualizar_estado_viaje(viaje, status, slug=None):
+	"""Carrier marks its own assigned trip En Transito, then Entregado (8.1 step 8). `slug`: the carrier a user with
+	several carriers acts for (instructions-26123102)."""
+	transportista = transportista_actuante(slug)
 	doc = frappe.get_doc("Viaje", viaje)
 	if doc.transportista != transportista:
 		frappe.throw(_("Este viaje no está asignado a usted."), frappe.PermissionError)
