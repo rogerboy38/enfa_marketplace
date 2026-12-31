@@ -15,9 +15,9 @@ from datetime import date, datetime, time
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import cint, flt, get_time
+from frappe.utils import cint, cstr, flt, get_time
 
-from enfa_marketplace.portal import get_party
+from enfa_marketplace.portal import lanzar_ambiguedad, multi_permitido, partes_del_usuario
 
 PLANTILLA_VERSION = "2026-12-17"
 MAX_BYTES = 1024 * 1024
@@ -68,21 +68,32 @@ FALSO = {"", "false", "0", "no", "falso"}
 
 
 def supplier_del_usuario(slug=None):
-	"""The logged-in carrier's Supplier. With a slug it must be that carrier's own page (System Manager: any)."""
+	"""The logged-in carrier's Supplier. With a slug it must be one of the user's own carriers (System Manager: any
+	slug; an unknown one → DoesNotExistError). A user with Portal User rows on several Suppliers acts for the slug's
+	one only when the L3 rule allows it (portal.multi_permitido: its row on that Supplier says Sí, or the row is
+	empty and the Supplier allows multi-carrier users); without a slug such a user gets a 403 with a clear message
+	(instructions-26123009). Guest → PermissionError."""
 	if frappe.session.user == "Guest":
 		frappe.throw(_("Inicie sesión como transportista."), frappe.PermissionError)
-	slug = (slug or "").strip().lower() or None
+	slug = cstr(slug or "").strip().lower() or None  # N3: a non-text slug is a wrong slug, not a 500
 	if ROL_ADMIN in frappe.get_roles() and slug:
 		supplier = frappe.db.get_value("Supplier", {"custom_slug": slug}, "name")
 		if not supplier:
 			frappe.throw(_("Transportista no encontrado."), frappe.DoesNotExistError)
 		return supplier
-	supplier = get_party("Supplier")
-	if not supplier:
+	partes = partes_del_usuario("Supplier")
+	if not partes:
 		frappe.throw(_("Su usuario no está vinculado a un transportista de ENFA."), frappe.PermissionError)
-	if slug and frappe.db.get_value("Supplier", supplier, "custom_slug") != slug:
+	if not slug:
+		if len(partes) > 1:
+			lanzar_ambiguedad("Supplier")
+		return partes[0]
+	objetivo = frappe.db.get_value("Supplier", {"custom_slug": slug}, "name")
+	if not objetivo or objetivo not in partes:
 		frappe.throw(_("Esta página pertenece a otro transportista."), frappe.PermissionError)
-	return supplier
+	if len(partes) > 1 and not multi_permitido(objetivo):
+		lanzar_ambiguedad("Supplier")
+	return objetivo
 
 
 # --- templates ----------------------------------------------------------------------------------------------------

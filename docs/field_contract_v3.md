@@ -493,3 +493,53 @@ No field added or changed. Fields the shell reads (all existing):
 | `Portal User` (child of Supplier) | carrier identity | `portal.get_party("Supplier")`: the user has a row on the Supplier; no role involved |
 
 Portal Settings rows are read, never written: for a carrier, the rows with role Supplier whose route is not one of this app's `standard_portal_menu_items` are dropped from `sidebar_items` at render time (tech spec 18.4).
+
+## 12. Carrier admin workspace, Phase 2B-1: field-contract deltas (2026-12-31, `feat/carrier-admin-data`; tech spec 19)
+
+### 12.1 Viaje (DocType JSON)
+
+| Field | Type | Notes |
+|---|---|---|
+| `caja` | Data (60) | trailer id, optional, carrier-captured; empty on the existing trips |
+| `fecha_carga_hora` | Datetime | optional; fallback `Carta Porte.carga_fecha` + `carga_hora` (`gastos.fechas_operativas`) |
+| `fecha_descarga_hora` | Datetime | optional; fallback `Carta Porte.descarga_fecha` + `descarga_hora` |
+| `gastos` | Table `Gasto Viaje` | per-trip costs; carrier writes only through `api.gastos` |
+| `hubo_incidencias` | Select: empty / No / Sí | closing answer |
+| `incidencia_tipo` | Select: empty / Faltante de origen / Devolución / Rechazo / Otro | shown when Sí |
+| `incidencia_rechazo_tipo` | Select: empty / Daño / Código cambiado / Sobrante / Otro | shown when Rechazo |
+| `incidencia_detalle` | Small Text | required only for Otro, top level or under Rechazo (Ruling 3) |
+| `incidencia_comentario` | Small Text | optional, always available, with or without incidencias (Ruling 3) |
+| `cerrado_por` | Link User, read-only, no copy | who closed: carrier from the panel, or staff from the panel or the Desk; cleared when the trip leaves Cerrado (Ruling 4) |
+| `cerrado_por_transportista_en` | Datetime, read-only, no copy | stamped by `api.cierre.cerrar_viaje` only when a carrier closes; a staff close leaves it empty (Ruling 4) |
+| `documentos` | Table `Documento Viaje` | evidencias / facturas / otros; private Files attached to the trip |
+
+### 12.2 New child DocTypes
+
+| DocType | Fields |
+|---|---|
+| `Gasto Fijo Transportista` | `concepto` Select (Seguro / Pagos / Permisos / Depreciación / Otro, R), `descripcion` Data (140), `importe_mensual` Currency (no default), `notas` Small Text |
+| `Gasto Nomina Transportista` (not a child; own DocType, permissions System Manager only, Ruling 5) | `transportista` Link Supplier (R), `concepto` Select (Salario / IMSS base, R), `descripcion` Data (140), `importe_mensual` Currency (no default), `notas` Small Text |
+| `Gasto Viaje` | `concepto` Select (Llantas / Mantenimiento / Refacciones / Combustible / Casetas / Viáticos / Comidas / Otro, R), `modo` Select (Subestimado / Realista / Conservador / Exacto), `importe` Currency (no default), `notas` Small Text, `capturado_por` Link User (RO), `capturado_en` Datetime (RO) |
+| `Documento Viaje` | `tipo` Select (Evidencia / Factura / Otro, R), `archivo` Attach, `archivo_file` Link File (RO, the exact File record, D4), `nombre_archivo` Data (140, sanitised), `nota` Small Text, `subido_por` Link User (RO), `subido_en` Datetime (RO) |
+
+### 12.3 Custom Fields (fixtures)
+
+| Field | Type | Where | Notes |
+|---|---|---|---|
+| `Supplier.custom_permitir_multi_transportista` | Check, default 0 | after `portal_users` | carrier policy of the L3 rule |
+| `Portal User.custom_permitir_multi_transportista` | Select: empty / No / Sí | after `user`, in the Portal Users grid | per-user, per-carrier override (empty inherits) |
+| `Supplier.custom_section_gastos_fijos` | Section Break (collapsible) | after `custom_cobertura` | "Gastos fijos (panel del transportista)" |
+| `Supplier.custom_gastos_fijos` | Table `Gasto Fijo Transportista` | after the section | never prefilled |
+| `Supplier.custom_km_por_dia` | Int | after `custom_gastos_fijos` | km of distance that stand for one day of fixed costs; empty (0) inherits ENFA Settings (Ruling 2) |
+| `Supplier.custom_gastos_nomina_nota` | HTML (static text) | after `custom_km_por_dia` | tells the staff that Salario / IMSS base live in `Gasto Nomina Transportista` |
+| `Portal User.custom_km_por_dia` | Int | after `custom_permitir_multi_transportista`, in the grid | per-user override of the Supplier's km/day; empty inherits (Ruling 2) |
+
+### 12.3b ENFA Settings (DocType JSON, Single)
+
+| Field | Type | Notes |
+|---|---|---|
+| `km_por_dia_default` | Int, default 500 | section "Panel del transportista"; the last step of the km/day inheritance (row > Supplier > this); 500 in code while the record was never saved |
+
+### 12.4 Rules
+
+Revenue of a trip for its carrier, "Ingreso por viaje": `tarifa − comision_monto` (Marketplace) or `tarifa` (Reseller); `precio_cliente` is never used. While `Configuracion Plataforma.mostrar_comision_transportista` is off the carrier payloads carry only the net (`ingreso`); on, `tarifa` and `comision_monto` are added (Ruling 1). Proration of the fixed monthly total: by days (`fecha` to `fecha_entrega`, inclusive, / 30); only without days, by distance (`distancia_km` / `km_por_dia` days, inherited Portal User row > Supplier > ENFA Settings, 500 while empty) with the note "estimado por km; faltan fechas"; else none (Ruling 2). Amounts: well-formed, finite, non-negative decimals up to 100,000,000; anything else → 400 before saving; a blank amount is stored as 0 and never counts as captured; profitability is None until a row above 0 exists (D3). Saving without `filas` leaves the rows untouched; an explicit `[]` clears them (D2). Fixed costs: Seguro / Pagos / Permisos / Depreciación / Otro on the Supplier table, Salario / IMSS base in `Gasto Nomina Transportista` (System Manager only; the carrier through `api.gastos`; Operaciones never reads a salary, Ruling 5). After Cerrado or Cancelado the carrier only reads and downloads; System Manager may correct with a timeline note and the Version diff; `cerrado_por` on the closing transition only (never filled by a later save, N1), `cerrado_por_transportista_en` only for a carrier's close (Ruling 4); `asignar_conductor` refuses Cerrado and Cancelado trips (Ruling 4 extension). Crafted input → 400, never 500: km/day below 0 (N2), non-text values in text fields, integers too large for a float, numeric or date text over 40 characters, timezone-bearing date-times (the API takes naive local date-times), non-text ids; file names are cut at 140 characters and 200 bytes (N3). `costo_cotizado` / `precio_cotizado` are the platform's baseline, not a carrier cost. Nothing is backfilled on the existing trips.

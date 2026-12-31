@@ -14,7 +14,7 @@ from frappe import _
 from frappe.utils import cstr, getdate
 
 from enfa_marketplace import conductores
-from enfa_marketplace.portal import require_party
+from enfa_marketplace.portal import ParteAmbigua, require_party
 
 
 class ErrorEstado(Exception):
@@ -30,7 +30,7 @@ def actualizar_estado_operativo(viaje, estado, nota=None):
 	try:
 		return _actualizar(cstr(viaje).strip(), cstr(estado).strip(), cstr(nota).strip() or None)
 	except ErrorEstado as e:
-		if e.datos["error"] == "no_autorizado":
+		if e.datos["error"] in ("no_autorizado", "multi_transportista"):
 			frappe.local.response.http_status_code = 403
 		return e.datos
 
@@ -80,6 +80,9 @@ def avanzar_estado_operativo(doc, estado, nota=None, origen=None):
 def _actualizar(viaje, estado, nota):
 	try:
 		transportista = require_party("Supplier")
+	except ParteAmbigua as e:
+		# several carriers and no slug here: a 403 that says why (instructions-26123009)
+		raise ErrorEstado("multi_transportista", mensaje=str(e)) from None
 	except frappe.PermissionError:
 		raise ErrorEstado("no_autorizado") from None
 	doc = viaje_del_transportista(viaje, transportista)
