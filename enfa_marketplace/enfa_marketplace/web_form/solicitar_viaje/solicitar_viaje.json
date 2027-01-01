@@ -8,38 +8,17 @@
  "anonymous": 0,
  "apply_document_permissions": 0,
  "button_label": "Enviar",
- "client_script": "",
+ "client_script": "// Live estimate: when origen, destino and tipo de unidad are filled, ask the server for distance and price.\n// Display only; the server recomputes precio_estimado when the request is submitted.\nconst $box = $('<div class=\"enfa-estimado alert alert-info mt-3\" style=\"display:none\"></div>');\n$(\".web-form .form-layout, .web-form-wrapper .form-layout\").first().after($box);\nlet enfa_timer = null;\nlet enfa_seq = 0;\nconst enfa_fmt = (v) => format_currency(v, \"MXN\");\nconst enfa_estimar = () => {\n\tconst d = frappe.web_form.get_values(true) || {};\n\tif (!d.origen || !d.destino || !d.tipo_de_unidad) {\n\t\t$box.hide();\n\t\treturn;\n\t}\n\tconst seq = ++enfa_seq;\n\t$box.show().html(__(\"Calculando precio estimado…\"));\n\tfrappe\n\t\t.call(\"enfa_marketplace.estimacion.estimar_precio\", {\n\t\t\torigen: d.origen,\n\t\t\tdestino: d.destino,\n\t\t\ttipo_de_unidad: d.tipo_de_unidad,\n\t\t})\n\t\t.then(({ message: r }) => {\n\t\t\tif (seq !== enfa_seq) return;\n\t\t\tif (!r || !r.ok) {\n\t\t\t\t$box.html(frappe.utils.escape_html((r && r.mensaje) || __(\"No pudimos calcular la ruta.\")));\n\t\t\t\treturn;\n\t\t\t}\n\t\t\tconst casetas = r.incluye_casetas\n\t\t\t\t? __(\"incluye casetas estimadas\")\n\t\t\t\t: __(\"no incluye casetas\");\n\t\t\t$box.html(\n\t\t\t\t`<div style=\"font-size:1.25rem\"><b>${__(\"Precio estimado\")}: ${enfa_fmt(r.precio_estimado)}</b> <small>${__(\"+ IVA · referencia; los transportistas ofertan su tarifa\")}</small></div>\n\t\t\t\t<div class=\"small text-muted\">${__(\"Distancia\")} ≈ ${r.distancia_km} km · ${__(\"Tiempo de manejo\")} ≈ ${r.duracion_horas} h · ${casetas} · ${frappe.utils.escape_html(r.fuente)}</div>`\n\t\t\t);\n\t\t})\n\t\t.catch(() => {\n\t\t\tif (seq === enfa_seq) $box.html(__(\"No pudimos calcular el precio; inténtelo de nuevo.\"));\n\t\t});\n};\n[\"origen\", \"destino\", \"tipo_de_unidad\"].forEach((f) =>\n\tfrappe.web_form.on(f, () => {\n\t\tclearTimeout(enfa_timer);\n\t\tenfa_timer = setTimeout(enfa_estimar, 700);\n\t})\n);\n\n// Came from a carrier's public page (/transportista/<slug>): keep the slug on the request (the server checks it and\n// opens a quote with a public folio) and offer that carrier's unit types and frequent routes.\nconst enfa_slug = (new URLSearchParams(window.location.search).get(\"transportista\") || \"\").trim().toLowerCase();\nif (enfa_slug) {\n\tfrappe.web_form.set_value(\"transportista_slug\", enfa_slug);\n\tfrappe\n\t\t.call({\n\t\t\tmethod: \"enfa_marketplace.api.public.opciones_transportista\",\n\t\t\targs: { slug: enfa_slug },\n\t\t\ttype: \"GET\",\n\t\t})\n\t\t.then(({ message: o }) => {\n\t\t\tif (!o || !o.transportista) return;\n\t\t\tconst esc = frappe.utils.escape_html;\n\t\t\tconst d = frappe.web_form.get_values(true) || {};\n\t\t\tif (!d.tipo_de_unidad && o.tipos_de_unidad.length) {\n\t\t\t\tfrappe.web_form.set_value(\"tipo_de_unidad\", o.tipos_de_unidad[0]);\n\t\t\t}\n\t\t\tconst $p = $(`<div class=\"enfa-transportista alert alert-light border mb-3\">\n\t\t\t\t<div>${__(\"Solicitud desde la página de\")} <b>${esc(o.transportista)}</b>.</div></div>`);\n\t\t\tif (o.rutas.length) {\n\t\t\t\tconst $chips = $('<div class=\"mt-2 d-flex flex-wrap\" style=\"gap:6px\"></div>');\n\t\t\t\t$chips.append(`<span class=\"small text-muted mr-1\">${__(\"Rutas frecuentes\")}:</span>`);\n\t\t\t\to.rutas.forEach((r) => {\n\t\t\t\t\t$(`<button type=\"button\" class=\"btn btn-xs btn-default\">${esc(r.origen)} → ${esc(r.destino)}</button>`)\n\t\t\t\t\t\t.attr(\"title\", r.tipo_de_unidad || \"\")\n\t\t\t\t\t\t.on(\"click\", () => {\n\t\t\t\t\t\t\tfrappe.web_form.set_value(\"origen\", r.origen);\n\t\t\t\t\t\t\tfrappe.web_form.set_value(\"destino\", r.destino);\n\t\t\t\t\t\t\tif (r.tipo_de_unidad) frappe.web_form.set_value(\"tipo_de_unidad\", r.tipo_de_unidad);\n\t\t\t\t\t\t})\n\t\t\t\t\t\t.appendTo($chips);\n\t\t\t\t});\n\t\t\t\t$p.append($chips);\n\t\t\t}\n\t\t\t$(\".web-form .form-layout, .web-form-wrapper .form-layout\").first().before($p);\n\t\t});\n}\n",
  "creation": "2026-12-14 10:00:00.000000",
  "doc_type": "Viaje",
  "doctype": "Web Form",
  "idx": 0,
- "introduction_text": "<p>Solicite un viaje. Los transportistas del marketplace enviarán sus cotizaciones; las verá en <a href='/mis-viajes'>Mis Viajes</a>.</p>",
+ "introduction_text": "<p>Indique origen, destino y tipo de unidad: le mostramos un <b>precio estimado</b> al momento. Los transportistas del marketplace enviarán sus cotizaciones; las verá en <a href='/mis-viajes'>Mis Viajes</a>.</p>",
  "is_standard": 1,
- "list_columns": [
-  {
-   "fieldname": "origen",
-   "fieldtype": "Data",
-   "label": "Origen"
-  },
-  {
-   "fieldname": "destino",
-   "fieldtype": "Data",
-   "label": "Destino"
-  },
-  {
-   "fieldname": "fecha",
-   "fieldtype": "Date",
-   "label": "Fecha"
-  },
-  {
-   "fieldname": "status",
-   "fieldtype": "Select",
-   "label": "Estado"
-  }
- ],
+ "list_columns": [],
  "login_required": 1,
  "max_attachment_size": 0,
- "modified": "2026-12-14 10:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "solicitar-viaje",
@@ -47,7 +26,7 @@
  "published": 1,
  "route": "solicitar-viaje",
  "show_attachments": 0,
- "show_list": 1,
+ "show_list": 0,
  "show_sidebar": 0,
  "success_message": "",
  "success_url": "/mis-viajes",
@@ -96,16 +75,6 @@
   },
   {
    "allow_read_on_all_link_options": 0,
-   "fieldname": "distancia_km",
-   "fieldtype": "Float",
-   "hidden": 0,
-   "label": "Distancia aproximada (km)",
-   "read_only": 0,
-   "reqd": 0,
-   "show_in_filter": 0
-  },
-  {
-   "allow_read_on_all_link_options": 0,
    "description": "Qué se transporta, peso aproximado, empaque",
    "fieldname": "carga",
    "fieldtype": "Small Text",
@@ -113,6 +82,16 @@
    "label": "Carga",
    "read_only": 0,
    "reqd": 1,
+   "show_in_filter": 0
+  },
+  {
+   "allow_read_on_all_link_options": 0,
+   "fieldname": "transportista_slug",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Transportista",
+   "read_only": 0,
+   "reqd": 0,
    "show_in_filter": 0
   }
  ]

@@ -1,0 +1,168 @@
+{
+ "actions": [],
+ "autoname": "format:SCE-{YYYY}-{#####}",
+ "creation": "2026-12-20 02:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "viaje",
+  "transportista",
+  "estado_actual",
+  "column_break_viaje",
+  "estado_solicitado",
+  "motivo",
+  "section_solicitud",
+  "solicitante",
+  "fecha_solicitud",
+  "column_break_solicitud",
+  "estado",
+  "section_resolucion",
+  "aprobador",
+  "fecha_resolucion",
+  "column_break_resolucion",
+  "nota_resolucion"
+ ],
+ "fields": [
+  {
+   "fieldname": "viaje",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Viaje",
+   "options": "Viaje",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fetch_from": "viaje.transportista",
+   "fieldname": "transportista",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Transportista",
+   "options": "Supplier",
+   "read_only": 1
+  },
+  {
+   "description": "Estado operativo del viaje cuando se hizo la solicitud.",
+   "fieldname": "estado_actual",
+   "fieldtype": "Data",
+   "label": "Estado al solicitar",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_viaje",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Cualquier estado válido, también uno anterior (corrección de un clic equivocado).",
+   "fieldname": "estado_solicitado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Estado solicitado",
+   "options": "\nAdjudicado\nEn camino a recolección\nEn espera de carga\nCargado\nEn camino a destino\nEn destino\nDescargando\nEntregado",
+   "reqd": 1
+  },
+  {
+   "fieldname": "motivo",
+   "fieldtype": "Small Text",
+   "label": "Motivo",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_solicitud",
+   "fieldtype": "Section Break",
+   "label": "Solicitud"
+  },
+  {
+   "fieldname": "solicitante",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Solicitante",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_solicitud",
+   "fieldtype": "Datetime",
+   "label": "Fecha de solicitud",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_solicitud",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Pendiente",
+   "description": "Cambia solo con los botones Aprobar / Rechazar.",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado de la solicitud",
+   "options": "Pendiente\nAprobada\nRechazada",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_resolucion",
+   "fieldtype": "Section Break",
+   "label": "Resolución"
+  },
+  {
+   "fieldname": "aprobador",
+   "fieldtype": "Link",
+   "label": "Resuelta por",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_resolucion",
+   "fieldtype": "Datetime",
+   "label": "Fecha de resolución",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_resolucion",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "nota_resolucion",
+   "fieldtype": "Small Text",
+   "label": "Nota de resolución",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-20 02:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Solicitud Correccion Estado Viaje",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Transportista Admin"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

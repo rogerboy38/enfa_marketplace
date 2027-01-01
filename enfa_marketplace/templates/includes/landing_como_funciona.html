@@ -1,0 +1,16 @@
+{% from "templates/includes/landing_icons.html" import icono %}
+{#- Section 5 (spec 5.1), #como-funciona: the platform steps (Landing Plataforma.pasos). -#}
+<section class="lp-section lp-pasos" id="como-funciona" aria-labelledby="lp-pasos-titulo">
+	<div class="lp-container">
+		<h2 class="lp-section__titulo" id="lp-pasos-titulo">{{ _("¿Cómo funciona?") }}</h2>
+		<ol class="lp-pasos__lista">
+			{% for p in pasos %}
+				<li class="lp-paso">
+					<span class="lp-paso__icono" aria-hidden="true">{{ icono(p.icono) }}</span>
+					<h3 class="lp-paso__titulo">{{ p.titulo | e }}</h3>
+					{% if p.texto %}<p class="lp-paso__texto">{{ p.texto | e }}</p>{% endif %}
+				</li>
+			{% endfor %}
+		</ol>
+	</div>
+</section>

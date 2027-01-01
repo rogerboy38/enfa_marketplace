@@ -29,10 +29,15 @@ function calcular(frm) {
 	render_riesgo_slider(frm);
 }
 
+// The return leg counts at least ENFA Settings.dias_regreso_minimo (same rule as CotizacionFlete.calcular_dias).
+function dias_regreso_desde(frm, dias) {
+	return Math.max(flt(dias), flt(frm.__dias_regreso_minimo));
+}
+
 function calcular_dias(frm) {
 	const horas_dia = flt(frm.doc.horas_operacion_dia) || 10;
 	const dias = flt(frm.doc.duracion_horas) / horas_dia;
-	frm.set_value({ dias_ida: dias, dias_regreso: dias }).then(() => calcular(frm));
+	frm.set_value({ dias_ida: dias, dias_regreso: dias_regreso_desde(frm, dias) }).then(() => calcular(frm));
 }
 
 function calcular_casetas(frm) {
@@ -95,6 +100,11 @@ function render_riesgo_slider(frm) {
 const handlers = {
 	setup(frm) {
 		frm.set_query("tipo_de_unidad", () => ({ filters: { activo: 1 } }));
+		frm.__dias_regreso_minimo = 0;
+		frappe.db
+			.get_single_value("ENFA Settings", "dias_regreso_minimo")
+			.then((v) => (frm.__dias_regreso_minimo = flt(v)))
+			.catch(() => {}); // no read access to the settings: the server applies the minimum on save
 	},
 
 	refresh(frm) {
@@ -140,6 +150,7 @@ const handlers = {
 };
 CF_INPUTS.forEach((field) => (handlers[field] = calcular));
 // dias_ida drives dias_regreso unless the user then overrides dias_regreso
-handlers.dias_ida = (frm) => frm.set_value("dias_regreso", frm.doc.dias_ida).then(() => calcular(frm));
+handlers.dias_ida = (frm) =>
+	frm.set_value("dias_regreso", dias_regreso_desde(frm, frm.doc.dias_ida)).then(() => calcular(frm));
 
 frappe.ui.form.on("Cotizacion Flete", handlers);

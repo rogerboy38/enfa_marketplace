@@ -1,0 +1,28 @@
+{% from "templates/includes/landing_icons.html" import icono %}
+{#- Section 9 (spec 5.1), #clientes: client logos and testimonials from the snapshot, only rows with consentimiento = 1
+    (filtered by the controller), capped by the plan. -#}
+<section class="lp-section lp-clientes" id="clientes" aria-labelledby="lp-clientes-titulo">
+	<div class="lp-container">
+		<h2 class="lp-section__titulo" id="lp-clientes-titulo">{{ _("Clientes") }}</h2>
+		{% if vista.clientes %}
+			<ul class="lp-logos" aria-label="{{ _('Clientes') }}">
+				{% for cl in vista.clientes %}
+					<li class="lp-logo">
+						{% if cl.logo %}<img class="lp-logo__img" src="{{ cl.logo | e }}" alt="{{ cl.nombre | e }}" width="40" height="40" loading="lazy" decoding="async">{% endif %}
+						<span class="lp-logo__nombre">{{ cl.nombre | e }}</span>
+					</li>
+				{% endfor %}
+			</ul>
+		{% endif %}
+		{% if vista.testimonios %}
+			<ul class="lp-testimonios">
+				{% for t in vista.testimonios %}
+					<li class="lp-testimonio">
+						<blockquote class="lp-testimonio__texto">{{ icono("comillas", "lp-ico lp-ico--comillas") }}<p>{{ t.texto | e }}</p></blockquote>
+						<p class="lp-testimonio__autor">{{ t.autor | e }}{% if t.empresa %} · {{ t.empresa | e }}{% endif %}</p>
+					</li>
+				{% endfor %}
+			</ul>
+		{% endif %}
+	</div>
+</section>

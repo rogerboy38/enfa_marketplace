@@ -1,0 +1,23 @@
+{#- Inline SVG icons for the landings (no emoji, no CDN). Usage:
+    {% from "templates/includes/landing_icons.html" import icono %} ... {{ icono("camion") }}
+    Names: documento, camion, reloj, escudo, globo, check (Paso Landing.icono), plus whatsapp, menu, cerrar, pin,
+    ruta, comillas, imagen, pregunta. Unknown names fall back to check. -#}
+{% macro icono(nombre, clase="lp-ico") -%}
+{%- set trazos = {
+	"documento": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/>',
+	"camion": '<path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
+	"reloj": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+	"escudo": '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+	"globo": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+	"check": '<path d="M5 12l4 4L19 6"/>',
+	"whatsapp": '<path d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.6-1.2A9 9 0 1 0 12 3z"/><path d="M9 8.5c0 3 2.5 6 5.5 6.5l1.5-1.5-2-1-1 1a5 5 0 0 1-2.5-2.5l1-1-1-2z"/>',
+	"menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',
+	"cerrar": '<path d="M6 6l12 12M18 6L6 18"/>',
+	"pin": '<path d="M12 21s-6-5.3-6-11a6 6 0 0 1 12 0c0 5.7-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>',
+	"ruta": '<path d="M4 12h14"/><path d="M13 6l6 6-6 6"/>',
+	"comillas": '<path d="M7 7h4v4H9a2 2 0 0 0-2 2v2H5v-4a4 4 0 0 1 2-4z"/><path d="M15 7h4v4h-2a2 2 0 0 0-2 2v2h-2v-4a4 4 0 0 1 2-4z"/>',
+	"imagen": '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/>',
+	"pregunta": '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7"/><path d="M12 17h.01"/>'
+} -%}
+<svg class="{{ clase }}" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{{ trazos.get(nombre, trazos["check"]) }}</svg>
+{%- endmacro %}

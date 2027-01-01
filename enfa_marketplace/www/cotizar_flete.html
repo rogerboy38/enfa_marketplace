@@ -1,0 +1,124 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{% block page_content %}
+<style>
+  .cf { --accent: {{ color }}; --ink:#0f172a; --muted:#64748b; --line:#e5e7eb; max-width: 760px; margin: 0 auto; padding: 24px 16px; color: var(--ink); }
+  .cf h1 { font-size: 26px; font-weight: 800; margin: 0 0 4px; }
+  .cf-muted { color: var(--muted); font-size: 13px; }
+  .cf-card { border: 1px solid var(--line); border-radius: 14px; padding: 18px; background: #fff; margin-top: 16px; }
+  .cf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .cf label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .04em; }
+  .cf input, .cf select, .cf textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 15px; background: #fff; color: var(--ink); }
+  .cf textarea { min-height: 64px; }
+  .cf-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .cf-chip { font-size: 13px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: #f8fafc; cursor: pointer; color: var(--ink); }
+  .cf-chip:hover { border-color: var(--accent); }
+  .cf-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 18px; border-radius: 10px; font-weight: 700; font-size: 15px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; text-decoration: none; }
+  .cf-btn:hover { text-decoration: none; color: #fff; opacity: .92; }
+  .cf-btn:disabled { opacity: .6; cursor: wait; }
+  .cf-btn.wa { background: #25D366; border-color: #25D366; }
+  .cf-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; align-items: center; }
+  .cf-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+  .cf-result { display: none; }
+  .cf-price { font-size: 32px; font-weight: 800; margin: 4px 0; }
+  .cf-folio { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 20px; font-weight: 700; letter-spacing: .08em; padding: 6px 12px; border: 2px dashed var(--accent); border-radius: 10px; margin-top: 6px; }
+  .cf-error { color: #b91c1c; margin-top: 10px; font-size: 14px; }
+</style>
+
+<div class="cf">
+  <h1>Cotiza tu flete</h1>
+  <div class="cf-muted">
+    {% if transportista %}Con <b>{{ transportista | e }}</b> · {% endif %}Precio estimado al instante y un folio para darle seguimiento por WhatsApp. Sin registrarte.
+  </div>
+
+  <form class="cf-card" id="cf-form" autocomplete="on">
+    <div class="cf-grid">
+      <div><label for="cf-origen">Origen</label><input id="cf-origen" name="origen" required maxlength="140" placeholder="Ciudad, estado"></div>
+      <div><label for="cf-destino">Destino</label><input id="cf-destino" name="destino" required maxlength="140" placeholder="Ciudad, estado"></div>
+      <div><label for="cf-tipo">Tipo de unidad</label><select id="cf-tipo" name="tipo_de_unidad" required></select></div>
+      <div><label for="cf-fecha">Fecha del viaje (opcional)</label><input id="cf-fecha" name="fecha" type="date"></div>
+    </div>
+    <div class="cf-chips" id="cf-rutas"></div>
+    <div style="margin-top:12px"><label for="cf-carga">Carga (opcional)</label><textarea id="cf-carga" name="carga" maxlength="500" placeholder="Qué se transporta, peso aproximado"></textarea></div>
+    <div class="cf-grid" style="margin-top:12px">
+      <div><label for="cf-nombre">Nombre (opcional)</label><input id="cf-nombre" name="nombre" maxlength="100" autocomplete="name"></div>
+      <div><label for="cf-tel">WhatsApp (opcional)</label><input id="cf-tel" name="telefono" maxlength="20" inputmode="tel" autocomplete="tel" placeholder="+52 1 55 1234 5678"></div>
+      <div><label for="cf-email">Correo (opcional)</label><input id="cf-email" name="email" type="email" maxlength="140" autocomplete="email"></div>
+    </div>
+    <div class="cf-hp" aria-hidden="true"><label for="cf-sitio">Sitio web</label><input id="cf-sitio" name="sitio_web" tabindex="-1" autocomplete="off"></div>
+    <div class="cf-actions">
+      <button type="submit" class="cf-btn" id="cf-enviar">Cotizar</button>
+      <span class="cf-muted" id="cf-estado"></span>
+    </div>
+    <div class="cf-error" id="cf-error" role="alert"></div>
+  </form>
+
+  <div class="cf-card cf-result" id="cf-result" aria-live="polite">
+    <div class="cf-muted">Precio estimado</div>
+    <div class="cf-price" id="cf-precio"></div>
+    <div class="cf-muted" id="cf-detalle"></div>
+    <div style="margin-top:14px" class="cf-muted">Tu folio de cotización</div>
+    <div class="cf-folio" id="cf-folio"></div>
+    <div class="cf-muted" style="margin-top:6px" id="cf-vigencia"></div>
+    <div class="cf-actions">
+      <a class="cf-btn wa" id="cf-wa" target="_blank" rel="noopener">Quiero que me atiendan por WhatsApp</a>
+      <button type="button" class="cf-btn" id="cf-otra" style="background:#fff;color:var(--ink);border-color:var(--line)">Cotizar otra ruta</button>
+    </div>
+    <p class="cf-muted" style="margin-top:12px">Es una referencia, más IVA. El precio final lo confirma el transportista al aceptar tu viaje.</p>
+  </div>
+</div>
+
+<script>
+(() => {
+  const D = {{ datos | tojson }};
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const tipos = D.tipos_transportista.filter((t) => D.tipos.includes(t)).concat(D.tipos.filter((t) => !D.tipos_transportista.includes(t)));
+  $("cf-tipo").innerHTML = tipos.map((t) => `<option>${esc(t)}</option>`).join("");
+  $("cf-fecha").min = D.hoy;
+  if (D.rutas.length) {
+    $("cf-rutas").innerHTML = '<span class="cf-muted">Rutas frecuentes:</span>' + D.rutas.map((r, i) => `<button type="button" class="cf-chip" data-i="${i}">${esc(r.origen)} → ${esc(r.destino)}</button>`).join("");
+    $("cf-rutas").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-i]");
+      if (!b) return;
+      const r = D.rutas[+b.dataset.i];
+      $("cf-origen").value = r.origen;
+      $("cf-destino").value = r.destino;
+      if (r.tipo_de_unidad && tipos.includes(r.tipo_de_unidad)) $("cf-tipo").value = r.tipo_de_unidad;
+    });
+  }
+  const dinero = (v, m) => new Intl.NumberFormat("es-MX", { style: "currency", currency: m || "MXN" }).format(v);
+
+  $("cf-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData($("cf-form")).entries());
+    if (D.slug) f.transportista = D.slug;
+    $("cf-error").textContent = "";
+    $("cf-enviar").disabled = true;
+    $("cf-estado").textContent = "Calculando ruta y precio…";
+    frappe.call({ method: "enfa_marketplace.api.public.cotizar_publico", type: "POST", args: f })
+      .then(({ message: r }) => {
+        if (!r.ok) { $("cf-error").textContent = r.mensaje; return; }
+        $("cf-precio").textContent = dinero(r.precio_estimado, r.moneda) + " + IVA";
+        $("cf-detalle").textContent = `${f.origen} → ${f.destino} · ${f.tipo_de_unidad} · ≈ ${r.distancia_km} km · ≈ ${r.duracion_horas} h de manejo · ${r.incluye_casetas ? "incluye casetas estimadas" : "no incluye casetas"}`;
+        $("cf-folio").textContent = r.folio;
+        $("cf-vigencia").textContent = r.vigencia_hasta ? `Vigente hasta ${r.vigencia_hasta.split("-").reverse().join("/")}` : "";
+        $("cf-wa").hidden = !r.whatsapp_url;
+        if (r.whatsapp_url) $("cf-wa").href = r.whatsapp_url;
+        $("cf-form").style.display = "none";
+        $("cf-result").style.display = "block";
+        $("cf-result").scrollIntoView({ behavior: "smooth", block: "start" });
+      })
+      .catch(() => { if (!$("cf-error").textContent) $("cf-error").textContent = "No pudimos cotizar; revise los datos e inténtelo de nuevo."; })
+      .always(() => { $("cf-enviar").disabled = false; $("cf-estado").textContent = ""; });
+  });
+  $("cf-otra").addEventListener("click", () => {
+    $("cf-result").style.display = "none";
+    $("cf-form").style.display = "block";
+    $("cf-origen").focus();
+  });
+})();
+</script>
+{% endblock %}

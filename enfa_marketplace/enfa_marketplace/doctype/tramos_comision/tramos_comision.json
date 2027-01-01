@@ -1,0 +1,52 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-14 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "editable_grid": 1,
+ "istable": 1,
+ "field_order": [
+  "desde_usuarios",
+  "hasta_usuarios",
+  "porcentaje_comision"
+ ],
+ "fields": [
+  {
+   "fieldname": "desde_usuarios",
+   "fieldtype": "Int",
+   "label": "Desde (transportistas)",
+   "in_list_view": 1,
+   "reqd": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "hasta_usuarios",
+   "fieldtype": "Int",
+   "label": "Hasta (transportistas)",
+   "in_list_view": 1,
+   "non_negative": 1,
+   "description": "0 o vacío = sin límite superior"
+  },
+  {
+   "fieldname": "porcentaje_comision",
+   "fieldtype": "Percent",
+   "label": "% Comisión",
+   "in_list_view": 1,
+   "reqd": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-14 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Tramos Comision",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

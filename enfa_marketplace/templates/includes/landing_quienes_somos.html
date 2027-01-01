@@ -1,0 +1,23 @@
+{% from "templates/includes/landing_icons.html" import icono %}
+{#- Section 4 (spec 5.1), #quienes-somos: text, years of experience, operation model, plan badge and the verification
+    badge, shown only when Supplier.custom_verificacion_estado is "Verificado" (N8). -#}
+<section class="lp-section lp-quienes" id="quienes-somos" aria-labelledby="lp-quienes-titulo">
+	<div class="lp-container lp-quienes__grid">
+		<div class="lp-quienes__cuerpo">
+			<h2 class="lp-section__titulo" id="lp-quienes-titulo">{{ _("¿Quiénes somos?") }}</h2>
+			<p class="lp-quienes__texto">{{ (vista.quienes_somos or _("Transporte de carga local y foráneo.")) | e }}</p>
+		</div>
+		<ul class="lp-badges" aria-label="{{ _('Datos del transportista') }}">
+			{% if vista.anos_experiencia %}
+				<li class="lp-badge">{{ icono("reloj") }}<span>{{ vista.anos_experiencia }} {{ _("años de experiencia") }}</span></li>
+			{% endif %}
+			{% if modelo_operacion %}
+				<li class="lp-badge">{{ icono("camion") }}<span>{{ modelo_operacion | e }}</span></li>
+			{% endif %}
+			<li class="lp-badge lp-badge--plan"><span>{{ _("Plan") }} {{ plan | e }}</span></li>
+			{% if verificado %}
+				<li class="lp-badge lp-badge--ok" title="{{ _('RFC y permiso SICT revisados por ENFA') }}">{{ icono("escudo") }}<span>{{ _("Verificado") }}</span></li>
+			{% endif %}
+		</ul>
+	</div>
+</section>

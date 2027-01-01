@@ -17,7 +17,10 @@ frappe.ui.form.on("Cotizacion Transportista", {
 	refresh(frm) {
 		if (!frm.is_new() && frm.doc.status === "Enviada") {
 			frm.add_custom_button(__("Aceptar cotización"), () =>
-				frm.call("aceptar").then(() => frm.reload_doc())
+				frm.call("aceptar").then(({ message: aviso }) => {
+					if (aviso) frappe.msgprint({ message: aviso, indicator: "orange" });
+					frm.reload_doc();
+				})
 			);
 		}
 	},

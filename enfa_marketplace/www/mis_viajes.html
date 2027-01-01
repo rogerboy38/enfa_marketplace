@@ -3,6 +3,7 @@
 {% block title %}{{ _("Mis Viajes") }}{% endblock %}
 
 {% block page_content %}
+{% macro dinero(valor, moneda) %}{{ frappe.format_value(valor, {"fieldtype": "Currency", "options": moneda}, currency=moneda or "MXN") }}{% endmacro %}
 <h1>{{ _("Mis Viajes") }}</h1>
 {% if not cliente %}
 <div class="alert alert-warning">{{ _("Su usuario no está vinculado a un cliente de ENFA. Contacte a ENFA.") }}</div>
@@ -12,20 +13,45 @@
 {% for v in viajes %}
 <div class="card mb-4">
 	<div class="card-body">
-		<h5 class="card-title">{{ v.name }} · {{ v.origen | e }} → {{ v.destino | e }}</h5>
-		<p class="text-muted mb-2">{{ frappe.format_date(v.fecha) }} · {{ (v.tipo_de_unidad or "") | e }} ·
-			<span class="indicator-pill {{ 'green' if v.status in ('Asignado', 'En Transito', 'Entregado') else 'blue' }}">{{ _(v.status) }}</span>
-			{% if v.cotizacion_aceptada %} · {{ _("Precio") }}: <b>{{ frappe.format_value(v.precio_cliente, {"fieldtype": "Currency", "options": v.moneda}, currency=v.moneda) }}</b>{% endif %}
-		</p>
+		<h5 class="card-title">{{ v.name }} · {{ v.origen | e }} → {{ v.destino | e }}
+			{% if v.consolidado %}<span class="indicator-pill gray">{{ _("Consolidado") }}</span>{% endif %}
+			{% if v.folio %}<span class="indicator-pill blue" title="{{ _('Folio de cotización') }}">{{ _("Folio") }} {{ v.folio | e }}</span>{% endif %}</h5>
+		<p class="text-muted mb-1">{{ frappe.format_date(v.fecha) }} · {{ (v.tipo_de_unidad or "") | e }}
+			{% if v.transportista %} · {{ _("Transportista") }}: {{ (nombres.get(v.transportista) or v.transportista) | e }}{% endif %}</p>
+
+		{% if v.status == "Cancelado" %}
+		<p><span class="indicator-pill red">{{ _("Cancelado") }}</span></p>
+		{% else %}
+		{% set actual = pasos.index(v.status) if v.status in pasos else -1 %}
+		<ol class="enfa-timeline" aria-label="{{ _('Seguimiento') }}">
+			{% for paso in pasos %}
+			<li class="{{ 'actual' if loop.index0 == actual else ('hecho' if loop.index0 < actual else '') }}">{{ _(paso) }}</li>
+			{% endfor %}
+		</ol>
+		{% endif %}
+
+		{% if v.cotizacion_aceptada and v.es_propio %}
+		<p class="mb-2">{{ _("Precio") }}: <b>{{ dinero(v.precio_cliente, v.moneda) }}</b>
+			· {{ _("IVA") }} {{ v.tasa_iva | round(2) }} %: {{ dinero(v.precio_iva, v.moneda) }}
+			· {{ _("Total") }}: <b>{{ dinero(v.precio_total, v.moneda) }}</b>
+			<br><small class="text-muted">{{ _("El transportista le factura el flete directamente y usted le paga a él.") }}
+			{% if v.cfdi_transportista_uuid %} {{ _("Folio fiscal del CFDI") }}: {{ v.cfdi_transportista_uuid | e }}{% endif %}</small></p>
+		{% endif %}
+		{% if v.precio_estimado and v.es_propio %}
+		<p class="mb-2">{{ _("Precio estimado de referencia") }}: {{ dinero(v.precio_estimado, "MXN") }} <small class="text-muted">+ IVA{% if v.distancia_km %} · ≈ {{ v.distancia_km | round(0) | int }} km{% endif %}{% if v.fuente_estimado %} · {{ v.fuente_estimado | e }}{% endif %}</small></p>
+		{% endif %}
+
 		{% if v.cotizaciones %}
 		<div class="table-responsive">
 		<table class="table table-sm">
-			<thead><tr><th>{{ _("Transportista") }}</th><th>{{ _("Precio") }}</th><th>{{ _("Observaciones") }}</th><th></th></tr></thead>
+			<thead><tr><th>{{ _("Transportista") }}</th><th>{{ _("Precio") }}</th><th>{{ _("IVA") }}</th><th>{{ _("Total") }}</th><th>{{ _("Observaciones") }}</th><th></th></tr></thead>
 			<tbody>
 			{% for c in v.cotizaciones %}
 			<tr>
 				<td>{{ (nombres.get(c.transportista) or c.transportista) | e }}</td>
-				<td>{{ frappe.format_value(c.precio_cliente, {"fieldtype": "Currency", "options": c.moneda}, currency=c.moneda) }}</td>
+				<td>{{ dinero(c.precio_cliente, c.moneda) }}</td>
+				<td>{{ dinero(c.iva, c.moneda) }}</td>
+				<td><b>{{ dinero(c.total, c.moneda) }}</b></td>
 				<td>{{ (c.observaciones or "") | e }}</td>
 				<td class="text-right">
 					{% if v.status == "Abierto" and c.status == "Enviada" %}
@@ -37,7 +63,7 @@
 			</tbody>
 		</table>
 		</div>
-		{% elif v.status == "Abierto" %}
+		{% elif v.status == "Abierto" and v.es_propio %}
 		<p class="text-muted">{{ _("Esperando cotizaciones de transportistas.") }}</p>
 		{% endif %}
 	</div>
@@ -56,7 +82,14 @@ frappe.ready(() => {
 					args: { cotizacion: btn.dataset.cotizacion },
 					freeze: true,
 				})
-				.then(() => window.location.reload())
+				.then(({ message }) => {
+					if (message && message.aviso) {
+						const d = frappe.msgprint({ title: __("Cotización aceptada"), message: message.aviso, indicator: "orange" });
+						d.onhide = () => window.location.reload();
+					} else {
+						window.location.reload();
+					}
+				})
 				.catch(() => {
 					btn.disabled = false;
 				});

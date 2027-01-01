@@ -1,0 +1,14 @@
+{#- Section 10 (spec 5.1), #preguntas: FAQ as native <details>, Premium only (PLAN_LIMITS.faq). -#}
+<section class="lp-section lp-preguntas" id="preguntas" aria-labelledby="lp-preguntas-titulo">
+	<div class="lp-container">
+		<h2 class="lp-section__titulo" id="lp-preguntas-titulo">{{ _("Preguntas frecuentes") }}</h2>
+		<div class="lp-faq">
+			{% for q in vista.preguntas %}
+				<details class="lp-faq__item">
+					<summary class="lp-faq__pregunta">{{ q.pregunta | e }}</summary>
+					{% if q.respuesta %}<p class="lp-faq__respuesta">{{ q.respuesta | e }}</p>{% endif %}
+				</details>
+			{% endfor %}
+		</div>
+	</div>
+</section>

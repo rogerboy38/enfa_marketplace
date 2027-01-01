@@ -17,6 +17,7 @@
   "column_break_moneda",
   "moneda",
   "precio_cliente",
+  "comision_estimada",
   "section_observaciones",
   "observaciones",
   "enfa_legacy_id"
@@ -99,12 +100,20 @@
    "reqd": 1
   },
   {
-   "description": "Cotización de Flete del viaje si existe; si no, Tarifa / (1 − Margen del Tipo de Unidad)",
+   "description": "= tarifa: el cliente paga la tarifa del transportista.",
    "fieldname": "precio_cliente",
    "fieldtype": "Currency",
    "label": "Precio al Cliente",
    "options": "moneda",
    "read_only": 1
+  },
+  {
+   "fieldname": "comision_estimada",
+   "fieldtype": "Currency",
+   "label": "Comisión de la Plataforma",
+   "options": "moneda",
+   "read_only": 1,
+   "description": "Solo informativo para el transportista: tarifa × % de comisión vigente."
   },
   {
    "fieldname": "section_observaciones",
@@ -127,7 +136,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-14 10:00:00.000000",
+ "modified": "2026-12-14 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "ENFA Marketplace",
  "name": "Cotizacion Transportista",

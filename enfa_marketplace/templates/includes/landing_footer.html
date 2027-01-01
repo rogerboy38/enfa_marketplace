@@ -1,0 +1,19 @@
+{% from "templates/includes/landing_icons.html" import icono %}
+{#- Section 11 (spec 5.1): name, public WhatsApp, privacy notice, platform credit and the published version. The
+    editing link appears only for the signed-in owner or staff. -#}
+<footer class="lp lp-footer" id="lp-footer">
+	<div class="lp-container lp-footer__grid">
+		<div class="lp-footer__col">
+			<strong class="lp-footer__nombre">{{ nombre | e }}</strong>
+			{% if whatsapp %}
+				<a class="lp-footer__dato" href="{{ whatsapp_url | e }}" target="_blank" rel="noopener">{{ icono("whatsapp") }}<span>{{ whatsapp | e }}</span></a>
+			{% endif %}
+		</div>
+		<ul class="lp-footer__links">
+			<li><a href="#inicio">{{ _("Inicio") }}</a></li>
+			{% if privacidad_url %}<li><a href="{{ privacidad_url | e }}">{{ _("Aviso de privacidad") }}</a></li>{% endif %}
+			{% if editar_url %}<li><a class="lp-footer__editar" href="{{ editar_url | e }}">{{ editar_etiqueta | e }}</a></li>{% endif %}
+		</ul>
+		<p class="lp-footer__credito">{{ _("Cotizador desarrollado por Kordinia · ENFA Marketplace") }}{% if version %} <span class="lp-footer__version" data-version="{{ version }}">v{{ version }}</span>{% endif %}</p>
+	</div>
+</footer>

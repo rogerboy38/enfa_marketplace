@@ -1,0 +1,179 @@
+{
+ "actions": [],
+ "autoname": "field:numero",
+ "creation": "2026-12-22 21:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "numero",
+  "digitos",
+  "activo",
+  "origen",
+  "column_break_datos",
+  "fecha_bloqueo",
+  "bloqueado_por",
+  "intentos_previos",
+  "fecha_desbloqueo",
+  "section_motivo",
+  "motivo",
+  "notas",
+  "section_meta",
+  "bloqueado_meta",
+  "fecha_bloqueo_meta",
+  "column_break_meta",
+  "respuesta_meta"
+ ],
+ "fields": [
+  {
+   "description": "E.164 con +, por ejemplo +5215512345678. Las variantes 52 / 521 de México cuentan como el mismo número.",
+   "fieldname": "numero",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Número",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "digitos",
+   "fieldtype": "Data",
+   "label": "Dígitos",
+   "read_only": 1
+  },
+  {
+   "default": "1",
+   "description": "Desmarcar (o desbloquear_numero_whatsapp) para desbloquear localmente: el bot vuelve a atender al número y los intentos anteriores dejan de contar.",
+   "fieldname": "activo",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Activo"
+  },
+  {
+   "default": "Desk",
+   "fieldname": "origen",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Origen",
+   "options": "Desk\nWhatsApp bot\nAPI",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_datos",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "fecha_bloqueo",
+   "fieldtype": "Datetime",
+   "label": "Fecha de bloqueo",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bloqueado_por",
+   "fieldtype": "Link",
+   "label": "Bloqueado por",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "description": "Intentos registrados dentro de la ventana cuando se activó el bloqueo.",
+   "fieldname": "intentos_previos",
+   "fieldtype": "Int",
+   "label": "Intentos previos",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_desbloqueo",
+   "fieldtype": "Datetime",
+   "label": "Fecha de desbloqueo",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_motivo",
+   "fieldtype": "Section Break",
+   "label": "Motivo"
+  },
+  {
+   "fieldname": "motivo",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Motivo"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_meta",
+   "fieldtype": "Section Break",
+   "label": "Bloqueo en Meta (WhatsApp)"
+  },
+  {
+   "description": "Meta también bloqueó al usuario (Block Users API vía Kapso). Solo es posible con ENFA Settings »Bloqueo en Meta habilitado« y si el número escribió en las últimas 24 h.",
+   "fieldname": "bloqueado_meta",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Bloqueado en Meta",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_bloqueo_meta",
+   "fieldtype": "Datetime",
+   "label": "Fecha de bloqueo en Meta",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_meta",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "respuesta_meta",
+   "fieldtype": "Small Text",
+   "label": "Último error de Meta",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [
+  {
+   "group": "Intentos",
+   "link_doctype": "Intento Numero WhatsApp",
+   "link_fieldname": "numero"
+  }
+ ],
+ "modified": "2026-12-22 21:45:00.000000",
+ "modified_by": "Administrator",
+ "module": "ENFA Marketplace",
+ "name": "Numero Bloqueado",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Operaciones",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -1,0 +1,49 @@
+{% from "templates/includes/landing_icons.html" import icono %}
+{#- Section 7 (spec 5.1), #cobertura: coverage chips, routes (origin, destination, unit type, days; never tarifa_base)
+    and the schedule table, live from the Supplier tables and Ruta Transportista. Routes are rendered only when the
+    plan includes them (N1). -#}
+<section class="lp-section lp-cobertura" id="cobertura" aria-labelledby="lp-cobertura-titulo">
+	<div class="lp-container">
+		<h2 class="lp-section__titulo" id="lp-cobertura-titulo">{{ _("Cobertura y horario") }}</h2>
+		{% if operacion.cobertura %}
+			<ul class="lp-chips" aria-label="{{ _('Cobertura') }}">
+				{% for c in operacion.cobertura %}
+					<li class="lp-chip">{{ icono("pin") }}<span>{{ c.estado | e }}{% if c.estado and c.ciudad %} · {% endif %}{{ c.ciudad | e }}</span></li>
+				{% endfor %}
+			</ul>
+		{% endif %}
+		{% if operacion.rutas %}
+			<h3 class="lp-section__subtitulo" id="rutas">{{ _("Rutas frecuentes") }}</h3>
+			<ul class="lp-rutas">
+				{% for r in operacion.rutas %}
+					<li class="lp-ruta">
+						<span class="lp-ruta__tramo">{{ r.origen | e }} {{ icono("ruta", "lp-ico lp-ico--ruta") }} {{ r.destino | e }}</span>
+						{% if r.tipo_de_unidad %}<span class="lp-ruta__unidad">{{ r.tipo_de_unidad | e }}</span>{% endif %}
+						{% if r.dias %}<span class="lp-ruta__dias">{{ r.dias | e }}</span>{% endif %}
+					</li>
+				{% endfor %}
+			</ul>
+		{% endif %}
+		{% if operacion.horario %}
+			<h3 class="lp-section__subtitulo" id="horario">{{ _("Horario de atención") }}</h3>
+			<div class="lp-tabla__scroll">
+				<table class="lp-tabla">
+					<caption class="lp-visualmente-oculto">{{ _("Horario de atención por día") }}</caption>
+					<thead><tr><th scope="col">{{ _("Día") }}</th><th scope="col">{{ _("Apertura") }}</th><th scope="col">{{ _("Cierre") }}</th></tr></thead>
+					<tbody>
+						{% for h in operacion.horario %}
+							<tr>
+								<th scope="row">{{ h.dia | e }}</th>
+								{% if h.cerrado %}
+									<td colspan="2">{{ _("Cerrado") }}</td>
+								{% else %}
+									<td>{{ h.apertura | e }}</td><td>{{ h.cierre | e }}</td>
+								{% endif %}
+							</tr>
+						{% endfor %}
+					</tbody>
+				</table>
+			</div>
+		{% endif %}
+	</div>
+</section>
