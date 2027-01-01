@@ -85,14 +85,20 @@
   .ws-estado.ws-estado--cot-cotizada { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
   /* Inicio dashboard (Phase 2D) */
   .ws-fecha { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 6px; }
-  .ws-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+  .ws-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 10px; margin-top: 12px; }
   .ws-kpi { display: grid; gap: 4px; align-content: start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); color: var(--ink); min-width: 0; }
   .ws-kpi:hover { border-color: #fed7aa; background: #fff7ed; }
   .ws-kpi-n { font-size: 26px; font-weight: 800; line-height: 1; }
   .ws-kpi-t { font-size: 13px; font-weight: 700; }
   .ws-kpi-s { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-  .ws-bloques { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 14px; }
+  /* one column at every width (PR #24 review, note d): the 300 px minimum track overflowed the 256 px of card content
+     at 360 px (blocks past the card's right border) and two 390 px columns at 1280 px left the En curso, Terminados and
+     Rentabilidad tables scrolling sideways; each table keeps its own .ws-scroll wrapper for the widths where it still
+     cannot fit (measured in headless Chromium, tech spec 22.7) */
+  .ws-bloques { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; }
   .ws-bloque { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+  .ws-bloque .ws-badge--inc { white-space: normal; }
+  .ws-motivo { display: block; white-space: normal; font-weight: 400; }
   .ws-bloque--ancho { grid-column: 1 / -1; }
   .ws-bloque h3 { font-size: 14px; font-weight: 700; margin: 0 0 4px; }
   .ws-bloque p { margin: 0; font-size: 12px; color: var(--muted); }
@@ -196,8 +202,9 @@
       {# Inicio (Phase 2D, instructions-27010104): the day's summary on the carrier's own data (inicio.py). Counts are
          queries, never a capped list's length; each list is capped and says so; Rentabilidad only on trips with captured
          per-trip costs (the empty state otherwise, never a fake number; never precio_cliente); the PETROIntelligence
-         national-average widget in a sandboxed iframe. Not here (owner): the page's status / verification badge and the
-         cotizador copy-link block. #}
+         national average as a new-tab link (the sandboxed iframe stays behind inicio.PETRO_IFRAME_HABILITADO until the
+         provider authorises our domains: framed, its price requests answer 403, PR #24 review). Not here (owner): the
+         page's status / verification badge and the cotizador copy-link block. #}
       <section class="ws-card ws-card--wide ws-inicio" id="inicio" data-hoy="{{ inicio.hoy | e }}">
         <h2>{{ seccion_inicio.titulo | e }} <span class="ws-fecha">{{ inicio.hoy_txt | e }}</span></h2>
         <p>{{ seccion_inicio.texto | e }}</p>
@@ -289,6 +296,7 @@
               <span>{{ _("Margen") }}<b>{% if rent.margen_pct is not none %}{{ "%.1f" | format(rent.margen_pct) }} %{% else %}—{% endif %}</b></span>
               <span>{{ _("Viajes con gastos") }}<b>{{ rent.considerados }} / {{ rent.capturados }}</b></span>
             </div>
+            {% if rent.sin_prorrateo %}<p class="ws-empty" id="inicio-rentabilidad-sin-prorrateo">{{ seccion_inicio.bloques.rentabilidad.sin_prorrateo.format(rent.sin_prorrateo) | e }}</p>{% endif %}
             <div class="ws-scroll"><table class="ws-table">
               <thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th>{% if rent.mostrar_comision %}<th class="r">{{ _("Tarifa") }}</th><th class="r">{{ _("Comisión plataforma") }}</th>{% endif %}<th class="r">{{ rent.etiqueta_ingreso | e }}</th><th class="r">{{ _("Costo") }}</th><th class="r">{{ _("Rentabilidad") }}</th></tr></thead>
               <tbody>
@@ -299,8 +307,8 @@
                 <td>{{ f.fecha_txt | e }}</td>
                 {% if rent.mostrar_comision %}<td class="r">{{ frappe.format_value(f.tarifa, {"fieldtype": "Currency"}) if f.tarifa is not none else "—" }}</td><td class="r">{{ frappe.format_value(f.comision_monto, {"fieldtype": "Currency"}) if f.comision_monto is not none else "—" }}</td>{% endif %}
                 <td class="r">{{ frappe.format_value(f.ingreso, {"fieldtype": "Currency"}) if f.ingreso is not none else "—" }}</td>
-                <td class="r">{{ frappe.format_value(f.costo, {"fieldtype": "Currency"}) if f.costo is not none else "—" }}{% if f.nota_prorrateo %} <small class="ws-muted">*</small>{% endif %}</td>
-                <td class="r">{{ frappe.format_value(f.rentabilidad, {"fieldtype": "Currency"}) if f.rentabilidad is not none else "—" }}</td>
+                <td class="r">{{ frappe.format_value(f.costo, {"fieldtype": "Currency"}) if f.costo is not none else "—" }}{% if f.nota_prorrateo %} <small class="ws-muted">*</small>{% endif %}{% if f.costo_parcial %} <small class="ws-muted">({{ seccion_inicio.bloques.rentabilidad.sin_fijos | e }})</small>{% endif %}</td>
+                <td class="r">{% if f.rentabilidad is not none %}{{ frappe.format_value(f.rentabilidad, {"fieldtype": "Currency"}) }}{% else %}—{% if f.motivo_txt %}<small class="ws-muted ws-motivo">{{ f.motivo_txt | e }}</small>{% endif %}{% endif %}</td>
               </tr>
               {% endfor %}
               </tbody>
@@ -309,11 +317,14 @@
             {% if rent.truncado %}<p class="ws-empty">{{ _("Se calculan los {0} viajes con gastos más recientes de {1}.").format(rent.filas | length, rent.capturados) }}</p>{% endif %}
             {% endif %}
           </div>
+          {# the provider's page opens in a new tab; the iframe renders only while inicio.PETRO_IFRAME_HABILITADO is on (PR #24
+             review: framed, the provider answers 403 to the price requests until it authorises our domains; when on, the
+             iframe sends our origin as referrer, which is what the provider authorises) #}
           <div class="ws-bloque ws-bloque--ancho" id="inicio-combustible">
             <h3>{{ seccion_inicio.bloques.combustible.titulo | e }}</h3>
-            <p>{{ seccion_inicio.bloques.combustible.texto | e }}</p>
-            <div class="ws-iframe"><iframe src="{{ inicio.combustible.url | e }}" title="{{ inicio.combustible.titulo | e }}" loading="lazy" sandbox="{{ inicio.combustible.sandbox | e }}" referrerpolicy="no-referrer"></iframe></div>
-            <p class="ws-nota ws-muted">{{ _("Fuente") }}: {{ inicio.combustible.fuente | e }} · <a href="{{ inicio.combustible.url | e }}" target="_blank" rel="noopener noreferrer">{{ seccion_inicio.bloques.combustible.abrir | e }}</a></p>
+            <p>{% if inicio.combustible.iframe %}{{ seccion_inicio.bloques.combustible.texto_embebido | e }}{% else %}{{ seccion_inicio.bloques.combustible.texto | e }}{% endif %}</p>
+            {% if inicio.combustible.iframe %}<div class="ws-iframe"><iframe src="{{ inicio.combustible.url | e }}" title="{{ inicio.combustible.titulo | e }}" loading="lazy" sandbox="{{ inicio.combustible.sandbox | e }}" referrerpolicy="{{ inicio.combustible.referrer | e }}"></iframe></div>{% endif %}
+            <p class="ws-nota ws-muted">{{ inicio.combustible.etiqueta | e }} · {{ _("Fuente") }}: {{ inicio.combustible.fuente | e }} · <a class="ws-pill" id="inicio-combustible-abrir" href="{{ inicio.combustible.url | e }}" target="_blank" rel="noopener noreferrer">{{ seccion_inicio.bloques.combustible.abrir | e }} ↗</a></p>
           </div>
         </div>
       </section>

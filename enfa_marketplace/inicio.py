@@ -20,12 +20,22 @@ Blocks (the owner's list):
   trip. Without a capture the explanatory empty state, never a fake number. Never precio_cliente, costo_cotizado or
   precio_cotizado (gastos.py reads none of them); tarifa and the fee only while mostrar_comision_transportista is on
   (Option A, fletes.ingreso). The Gastos UI that feeds it is 2E: the dashboard reads what 2B-1 persists.
-- Combustible: the PETROIntelligence national-average widget (regular, premium, diésel; the owner accepted the Free
-  national source, per-state later) in a sandboxed iframe with a title; the block says it is an external source.
+- Combustible: the PETROIntelligence national average (regular, premium, diésel; the owner accepted the Free national
+  source, per-state later) as a link that opens the provider's page in a new tab. The sandboxed, titled iframe of the
+  first build stays behind PETRO_IFRAME_HABILITADO (off): framed, the widget shows no prices because the provider answers
+  403 to its price requests until it authorises the embedding domains (Comet's review of PR #24; the owner writes to the
+  provider, 16.7). When the flag is on the iframe sends our origin as referrer (PETRO_REFERRER), which is what the
+  provider authorises.
 
 Not on the dashboard (owner): the public page's status / verification badge and the cotizador copy-link block.
 Dates leave as text without timezone (formatdate, or "%d/%m/%Y %H:%M" for a date-time), an empty date as "". Counts
-are queries; the lists are capped (MAX_FILAS) and the payload says so (`truncado`)."""
+are queries; the lists are capped (MAX_FILAS) and the payload says so (`truncado`).
+
+Review fixes of PR #24 (instructions-27010105): the fuel link instead of the iframe (above); a captured trip without
+dates or km cannot prorate its fixed costs, so its row says why ("sin fechas ni km; no se puede prorratear") and the
+block counts such trips (`sin_prorrateo`) instead of a bare "—"; the count per state of En curso groups the legacy rows
+whose estado_operativo is NULL together with those where it is '' (one SQL group, COALESCE), so mixed rows no longer
+short the count."""
 
 import frappe
 from frappe import _
@@ -41,10 +51,24 @@ PETRO_FUENTE = "PETROIntelligence"
 # the widget runs its own script and calls its own API (allow-scripts, allow-same-origin); it can never navigate the
 # workspace, open popups or submit forms (no allow-top-navigation, allow-popups or allow-forms)
 PETRO_SANDBOX = "allow-scripts allow-same-origin"
+# PR #24 review (2027-01-01): framed, the widget shows no prices: the provider answers 403 to the price requests until it
+# authorises the embedding domains (16.7 open item: the owner writes to contacto@petrointelligence.com for
+# enfa-test.ngrok.io and the production domain). Off, the block shows the "Abrir en PETROIntelligence" link and renders no
+# iframe; flip to True after the authorisation and check the prices in a browser on TEST. The flag is a module constant on
+# purpose: no DocType or Single field (the brief says STOP instead of adding one).
+PETRO_IFRAME_HABILITADO = False
+# with the iframe on, the referrer the provider sees: our origin only (scheme and host), never the page path with the
+# carrier's slug; the first build sent none (no-referrer), which is what an unauthorised embed looks like to the provider
+PETRO_REFERRER = "strict-origin-when-cross-origin"
+PETRO_ETIQUETA = "Precio promedio nacional"
 MAX_FILAS = 20  # rows per list block; the counts are queries
 MAX_RENTABILIDAD = 50  # trips whose profitability is computed: the most recent with a captured cost
 DIAS_RECIENTES = 30
 INCIDENCIA_SI = "Sí"
+STATUS_LEGADO_CURSO = "En Transito"  # the legacy En curso rows: status En Transito, estado_operativo NULL or ''
+# why a captured trip has no rentabilidad (gastos.rentabilidad returns None): the fixed costs cannot be prorated without
+# the trip's dates (fecha, fecha_entrega) or its km, or the trip has no tarifa recorded
+MOTIVOS_SIN_CALCULO = {"sin_prorrateo": "sin fechas ni km; no se puede prorratear", "sin_ingreso": "sin tarifa registrada"}
 CAMPOS = tuple(fletes.CAMPOS_LISTA) + ("fecha_carga_hora", "incidencia_tipo")  # never tarifa, comision_monto or precio_cliente
 
 
@@ -154,9 +178,13 @@ def bloque_en_curso(supplier, estados, desde):
 	V = _viaje()
 	cond = base(V, supplier) & condicion_bucket(V, fletes.CURSO, estados)
 	total = contar(V, cond)
+	# the count per state: NULL and '' are the same legacy state (one SQL group through COALESCE, then the same label the
+	# rows show, fletes.estado_mostrado); a Python-side `or` over two groups overwrote one with the other (review note c)
+	estado = Coalesce(V.estado_operativo, "")
 	por_estado = {}
-	for estado, n in frappe.qb.from_(V).select(V.estado_operativo, Count(V.name)).where(cond).groupby(V.estado_operativo).run():
-		por_estado[estado or "En Transito"] = int(n)
+	for valor, n in frappe.qb.from_(V).select(estado, Count(V.name)).where(cond).groupby(estado).run():
+		etiqueta = fletes.estado_mostrado(STATUS_LEGADO_CURSO, valor or None, estados)
+		por_estado[etiqueta] = por_estado.get(etiqueta, 0) + int(n)
 	lista = filas(V, cond, [(V.modified, True)], estados, desde)
 	return {
 		"total": total,
@@ -230,6 +258,12 @@ def bloque_rentabilidad(supplier, user=None):
 		}
 		if i.get("mostrar_comision") and "tarifa" in i:
 			f.update(tarifa=i.get("tarifa"), comision_monto=i.get("comision_monto"))
+		# a captured trip without a figure says why (review note a): without dates or km the fixed costs cannot be
+		# prorated (the Costo shown is then the trip's own costs only, `costo_parcial`), or the trip has no tarifa
+		motivo = None
+		if f["rentabilidad"] is None:
+			motivo = "sin_ingreso" if rent.get("ingreso") is None else "sin_prorrateo"
+		f.update(motivo=motivo, motivo_txt=_(MOTIVOS_SIN_CALCULO[motivo]) if motivo else "", costo_parcial=motivo == "sin_prorrateo")
 		if f["rentabilidad"] is not None:
 			considerados += 1
 			suma_ingreso += flt(f["ingreso"])
@@ -240,6 +274,8 @@ def bloque_rentabilidad(supplier, user=None):
 		"sin_gastos": capturados == 0,
 		"capturados": capturados,
 		"considerados": considerados,
+		"sin_calculo": len(lista) - considerados,
+		"sin_prorrateo": sum(1 for f in lista if f["motivo"] == "sin_prorrateo"),
 		"filas": lista,
 		"ingreso": flt(suma_ingreso, 2) if considerados else None,
 		"costo": flt(suma_costo, 2) if considerados else None,
@@ -254,7 +290,17 @@ def bloque_rentabilidad(supplier, user=None):
 
 
 def combustible():
-	return {"url": PETRO_URL, "titulo": _(PETRO_TITULO), "fuente": PETRO_FUENTE, "sandbox": PETRO_SANDBOX}
+	"""The fuel block: the link to the provider's page always; the iframe (`iframe`) only while PETRO_IFRAME_HABILITADO is
+	on, read at call time, with the sandbox and the referrer policy it then carries."""
+	return {
+		"url": PETRO_URL,
+		"titulo": _(PETRO_TITULO),
+		"fuente": PETRO_FUENTE,
+		"etiqueta": _(PETRO_ETIQUETA),
+		"sandbox": PETRO_SANDBOX,
+		"iframe": bool(PETRO_IFRAME_HABILITADO),
+		"referrer": PETRO_REFERRER,
+	}
 
 
 def resumen(supplier, user=None):

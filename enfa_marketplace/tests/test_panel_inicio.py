@@ -2,9 +2,11 @@
 # For license information, please see license.txt
 
 """Carrier admin workspace, Phase 2D (instructions-27010104): the Inicio dashboard (Cotizaciones abiertas, Fletes de hoy,
-En curso ahora, Terminados recientes, Rentabilidad gated on captured costs, the PETROIntelligence iframe) and the 2C
-carries (cancelled-trip quotes out of the count and the list, the WhatsApp filter before the limit, the green Cotizado
-badge). Every test rolls back."""
+En curso ahora, Terminados recientes, Rentabilidad gated on captured costs, the PETROIntelligence link with its iframe
+behind a flag) and the 2C carries (cancelled-trip quotes out of the count and the list, the WhatsApp filter before the
+limit, the green Cotizado badge), plus the review fixes of PR #24 (instructions-27010105: the fuel link instead of the
+iframe, the explanation of a captured trip without dates or km, the per-state count over NULL and '' legacy rows, the
+one-column layout). Every test rolls back."""
 
 import json
 from unittest.mock import patch
@@ -161,7 +163,7 @@ class TestDashboard(BaseInicio):
 		self.assertEqual((por[cerrado_inc.name]["incidencia"], por[cerrado_inc.name]["incidencia_tipo"], por[cerrado_inc.name]["incidencia_txt"], por[cerrado_inc.name]["sub_estado"]), (True, "Faltante de origen", "Incidencia: Faltante de origen", "cerrado"))
 		self.assertEqual((por[entregado.name]["incidencia"], por[entregado.name]["incidencia_txt"], por[entregado.name]["sub_estado"], bool(por[entregado.name]["fin_txt"])), (False, "", "cerrar_pendiente", True))
 		self.assertEqual((r["rentabilidad"]["sin_gastos"], r["rentabilidad"]["capturados"], r["rentabilidad"]["filas"], r["rentabilidad"]["rentabilidad"]), (True, 0, [], None))
-		self.assertEqual((r["combustible"]["url"], r["combustible"]["sandbox"]), (modelo.PETRO_URL, "allow-scripts allow-same-origin"))
+		self.assertEqual((r["combustible"]["url"], r["combustible"]["sandbox"], r["combustible"]["iframe"], r["combustible"]["referrer"]), (modelo.PETRO_URL, "allow-scripts allow-same-origin", False, "strict-origin-when-cross-origin"))
 		# the payload never carries the platform's prices
 		carga = json.dumps(r, default=str)
 		for ausente in ("precio_cliente", "costo_cotizado", "precio_cotizado", "7777.77", "8888.88", "tarifa", "comision_monto"):
@@ -199,6 +201,13 @@ class TestDashboard(BaseInicio):
 		from enfa_marketplace.www.transportista import admin as pagina_admin
 
 		self.assertEqual(pagina_admin.no_cache, 1)
+		# review note d of PR #24: one column of blocks at every width and KPI tiles that never exceed the container
+		# (nothing cut at 360 px, no sideways scroll at 1280 px; measured with Chromium, tech spec 22.7)
+		estilos = html[: html.index("</style>")]
+		for regla in (".ws-bloques { display: grid; grid-template-columns: minmax(0, 1fr);", ".ws-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));",
+		              ".ws-bloque .ws-badge--inc { white-space: normal; }"):
+			self.assertIn(regla, estilos, regla)
+		self.assertNotIn("minmax(300px, 1fr)", estilos)
 		# the other carrier sees only its own trips; staff by slug sees t1's dashboard behind the pill
 		sec_t2 = self.seccion_inicio(self.html(USUARIO_T2, f"/transportista/{SLUG_T2}/admin"))
 		self.assertIn(ajeno_hoy.name, self.bloque(self.html(USUARIO_T2, f"/transportista/{SLUG_T2}/admin"), "inicio-hoy"))
@@ -208,23 +217,58 @@ class TestDashboard(BaseInicio):
 		self.assertIn("Vista de staff", staff)
 		self.assertIn(carga_hoy.name, self.bloque(staff, "inicio-hoy"))
 
-	def test_iframe_de_petrointelligence(self):
+	def test_combustible_enlace_por_defecto_e_iframe_tras_autorizacion(self):
+		"""Review of PR #24 (item 3): framed, the provider answers 403 to its price requests until it authorises our
+		domains (VM3 probe of 2027-01-01: top-level 200 with prices; framed 403 with and without a referrer), so the block
+		ships the new-tab link and renders no iframe; the iframe code waits behind PETRO_IFRAME_HABILITADO."""
+		self.assertFalse(modelo.PETRO_IFRAME_HABILITADO)
 		html = self.html(USUARIO_T1, self.ruta_admin)
 		b = self.bloque(html, "inicio-combustible")
-		self.assertEqual(b.count("<iframe"), 1)
-		iframe = b[b.index("<iframe") : b.index(">", b.index("<iframe")) + 1]
-		for atributo in ('src="https://petrointelligence.com/api/api_precios.html?consulta=nac"', 'title="Precios de combustible, promedio nacional (PETROIntelligence)"',
-		                 'sandbox="allow-scripts allow-same-origin"', 'referrerpolicy="no-referrer"', 'loading="lazy"'):
-			self.assertIn(atributo, iframe, atributo)
-		self.assertNotIn("allow-top-navigation", iframe)
-		self.assertNotIn("allow-popups", iframe)
-		self.assertIn("PETROIntelligence", b)
-		self.assertIn('rel="noopener noreferrer"', b)  # the "open in a new tab" link
-		self.assertEqual(html.count("petrointelligence.com"), 2)  # the iframe and the link, nothing else
+		self.assertNotIn("<iframe", html)
+		self.assertEqual(html.count("petrointelligence.com"), 1)  # the link, nothing else
+		enlace = b[b.index("<a ") : b.index(">", b.index("<a ")) + 1]
+		for atributo in ('href="https://petrointelligence.com/api/api_precios.html?consulta=nac"', 'target="_blank"', 'rel="noopener noreferrer"', 'id="inicio-combustible-abrir"'):
+			self.assertIn(atributo, enlace, atributo)
+		for marca in ("Abrir en PETROIntelligence", "Precio promedio nacional", "Fuente", "pestaña nueva"):
+			self.assertIn(marca, b, marca)
+		self.assertNotIn("se muestra tal cual", b)
+		self.assertEqual((self.inicio()["combustible"]["iframe"], self.inicio()["combustible"]["referrer"]), (False, "strict-origin-when-cross-origin"))
+		# the flag on (after the provider's authorisation): one iframe with the exact attributes, our origin as referrer
+		with patch.object(modelo, "PETRO_IFRAME_HABILITADO", True):
+			self.assertTrue(self.inicio()["combustible"]["iframe"])
+			html = self.html(USUARIO_T1, self.ruta_admin)
+			b = self.bloque(html, "inicio-combustible")
+			self.assertEqual(b.count("<iframe"), 1)
+			iframe = b[b.index("<iframe") : b.index(">", b.index("<iframe")) + 1]
+			for atributo in ('src="https://petrointelligence.com/api/api_precios.html?consulta=nac"', 'title="Precios de combustible, promedio nacional (PETROIntelligence)"',
+			                 'sandbox="allow-scripts allow-same-origin"', 'referrerpolicy="strict-origin-when-cross-origin"', 'loading="lazy"'):
+				self.assertIn(atributo, iframe, atributo)
+			for ausente in ("no-referrer", "allow-top-navigation", "allow-popups", "allow-forms"):
+				self.assertNotIn(ausente, iframe, ausente)
+			self.assertIn('rel="noopener noreferrer"', b)  # the link stays under the iframe
+			self.assertIn("se muestra tal cual", b)
+			self.assertEqual(html.count("petrointelligence.com"), 2)  # the iframe and the link
 		# not on the dashboard (owner): the page status / verification badge, the cotizador copy-link block
 		sec = self.seccion_inicio(html)
 		for ausente in ("Estado de tu página", "verificación", "Verificación", "Copiar enlace", "cotizador", "widget.js"):
 			self.assertNotIn(ausente, sec, ausente)
+
+	def test_en_curso_cuenta_por_estado_con_legado_nulo_y_vacio(self):
+		"""Review note c of PR #24: legacy En Transito rows carry estado_operativo NULL or '' (mixed); the count per state
+		groups them once, in SQL, and adds up to the total."""
+		cargado = self.en_curso(self.viaje_t1(), "Cargado")
+		nulo, vacio = self.viaje_t1(), self.viaje_t1()
+		frappe.db.set_value("Viaje", nulo.name, {"status": "En Transito", "estado_operativo": None}, update_modified=False)
+		frappe.db.set_value("Viaje", vacio.name, {"status": "En Transito", "estado_operativo": ""}, update_modified=False)
+		self.assertEqual(frappe.db.sql("select count(*) from `tabViaje` where name = %s and estado_operativo is null", (nulo.name,))[0][0], 1)
+		self.assertEqual(frappe.db.get_value("Viaje", vacio.name, "estado_operativo"), "")
+		c = self.inicio()["en_curso"]
+		self.assertEqual((c["total"], sorted(self.nombres(c))), (3, sorted([cargado.name, nulo.name, vacio.name])))
+		self.assertEqual(c["por_estado"], [{"estado": "Cargado", "n": 1}, {"estado": "En Transito", "n": 2}])
+		self.assertEqual(sum(e["n"] for e in c["por_estado"]), c["total"])
+		self.assertEqual({f["viaje"]: f["estado_operativo"] for f in c["filas"]}[nulo.name], "En Transito")  # the rows' own label
+		sec = self.seccion_inicio(self.html(USUARIO_T1, self.ruta_admin))
+		self.assertIn("Cargado: 1 · En Transito: 2", sec)
 
 	def test_rentabilidad_vacia_y_con_gastos(self):
 		v = self.viaje_t1(tarifa=20000)
@@ -265,11 +309,25 @@ class TestDashboard(BaseInicio):
 			self.assertIn(self.moneda(20000), self.bloque(self.html(USUARIO_T1, self.ruta_admin), "inicio-rentabilidad"))
 		finally:
 			self.mostrar_comision(0)
+		# review note a of PR #24: a captured trip without dates or km cannot prorate the fixed costs, so it has no
+		# rentabilidad; its row and the block say why instead of a bare "—", and the sums skip it
+		self.gastos_viaje(otro, [{"concepto": "Casetas", "importe": 300}])
+		r = self.inicio()["rentabilidad"]
+		self.assertEqual((r["sin_gastos"], r["capturados"], r["considerados"], r["sin_calculo"], r["sin_prorrateo"], len(r["filas"])), (False, 2, 1, 1, 1, 2))
+		f_otro = next(f for f in r["filas"] if f["viaje"] == otro.name)
+		self.assertEqual((f_otro["rentabilidad"], f_otro["costo"], f_otro["costo_parcial"], f_otro["motivo"], f_otro["motivo_txt"]), (None, 300.0, True, "sin_prorrateo", "sin fechas ni km; no se puede prorratear"))
+		f_v = next(f for f in r["filas"] if f["viaje"] == v.name)
+		self.assertEqual((f_v["motivo"], f_v["motivo_txt"], f_v["costo_parcial"]), (None, "", False))
+		self.assertEqual((r["ingreso"], r["costo"], r["rentabilidad"]), (ingreso, 3200.0, flt(ingreso - 3200, 2)))
+		b = self.bloque(self.html(USUARIO_T1, self.ruta_admin), "inicio-rentabilidad")
+		for marca in ("sin fechas ni km; no se puede prorratear", "1 viaje(s) con gastos sin fechas ni km", "(sin fijos)", 'id="inicio-rentabilidad-sin-prorrateo"', self.moneda(300)):
+			self.assertIn(marca, b, marca)
 		# the km fallback is flagged; the cap counts by query and says it truncates
 		frappe.db.set_value("Viaje", otro.name, {"distancia_km": 600, "fecha_entrega": None})
 		self.gastos_viaje(otro, [{"concepto": "Casetas", "importe": 300}])
 		r = self.inicio()["rentabilidad"]
-		self.assertEqual((r["capturados"], r["considerados"], r["estimado_por_km"]), (2, 2, True))
+		self.assertEqual((r["capturados"], r["considerados"], r["estimado_por_km"], r["sin_calculo"], r["sin_prorrateo"]), (2, 2, True, 0, 0))
+		self.assertNotIn("sin fechas ni km", self.bloque(self.html(USUARIO_T1, self.ruta_admin), "inicio-rentabilidad"))
 		with patch.object(modelo, "MAX_RENTABILIDAD", 1):
 			r = self.inicio()["rentabilidad"]
 			self.assertEqual((r["capturados"], r["considerados"], len(r["filas"]), r["truncado"]), (2, 1, 1, True))
