@@ -300,10 +300,10 @@ class TestPagina(BaseCotizaciones):
 		for ausente in (frappe.format_value(cf.precio_sugerido, {"fieldtype": "Currency"}), str(cf.precio_sugerido), str(cf.costo_total), self.cliente, "precio_sugerido", "precio_cliente"):
 			self.assertNotIn(ausente, sec, ausente)
 		# Inicio and Gastos stay placeholders; the menu entry points at the live block; the script is in the page
-		self.assertEqual(html.count("Próximamente"), 2)
+		self.assertEqual(html.count("Próximamente"), 1)  # Gastos only since 2D (Inicio is live)
 		for marca in ('id="inicio"', 'id="gastos"', 'id="menu-cotizaciones"', 'href="#cotizaciones"', MARCA_SCRIPT, "enfa_marketplace.api.cotizaciones.cotizar", "enfa_marketplace.portal.comision_para_tarifa"):
 			self.assertIn(marca, html, marca)
-		self.assertEqual([s["id"] for s in panel.secciones()], ["inicio", "gastos"])
+		self.assertEqual([s["id"] for s in panel.secciones()], ["gastos"])
 		self.assertEqual(panel.seccion_cotizaciones()["id"], "cotizaciones")
 		for ausente in STOCK:
 			self.assertNotIn(ausente, html, ausente)
