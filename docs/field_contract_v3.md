@@ -564,3 +564,20 @@ No field, DocType, fixture, Web Form or Single value added or changed. Fields th
 | `Vehicle.custom_transportista` | the carrier of a bid placed by a user with several carriers | must be one the L3 rule allows (`portal.transportista_por_vehiculo`) |
 
 Rules added: at most 30 document rows per trip (`api.cierre.MAX_DOCUMENTOS`; the next upload → 400); `0000-00-00` / `0001-01-01` dates → 400 (R1); a lone surrogate in any text, amount, date, km/day or file name → 400 (R2); `slug` on `actualizar_estado_operativo`, `actualizar_estado_viaje`, the Cotizar Viaje option endpoints and `/viajes-abiertos`; a bid of a user with several carriers takes the chosen vehicle's carrier. Fix commit (instructions-26123103): fixed costs alone are not a capture (Costo and Rentabilidad keep the empty state until a per-trip row above zero exists, F2); a cancelled trip's detail row exists without a bucket (F1); unsaved cost rows survive «Guardar datos» and the reloading actions ask first (F3); a lone surrogate in a trip id, state, nota, slug, vehicle, driver id or the driver form → 400 (R2 extended).
+
+
+## 14. Carrier admin workspace, Phase 2C: field-contract deltas (2027-01-01, `feat/carrier-admin-cotizaciones`; tech spec 21)
+
+No field, DocType, fixture, Web Form or Single value added or changed. Fields the Cotizaciones Abiertas block reads or writes (all existing):
+
+| Field | Read for / written by | Rule |
+|---|---|---|
+| `Cotizacion Flete.custom_transportista_slug`, `estado`, `docstatus` | Source A: the carrier's own open quotes | submitted rows with the carrier's `Supplier.custom_slug` and `estado` Enviada or Cotizada; newest first, 200 at most |
+| `Cotizacion Flete.custom_origen_publico` | the channel tag (Widget → "Plugin", Portal, WhatsApp) | the owner's derivation rule: the stamp, else a slug → Widget, else Portal; the WhatsApp bot now stamps WhatsApp (`api.whatsapp.cotizar_y_crear_viaje`); WhatsApp rows hidden behind the Pro key `whatsapp_cotizaciones` and the flag `cotizaciones.WHATSAPP_VISIBLE` (off) |
+| `Cotizacion Flete.custom_folio_publico`, `origen`, `destino`, `fecha_viaje`, `tipo_de_unidad`, `carga`, `distancia_km`, `vigencia_hasta`, `viaje`, `creation` | the row | never `precio_sugerido`, `costo_*`, `precio_cliente` or `cliente` |
+| `Viaje.status`, `fecha_limite_cotizacion`, `cotizacion_flete`, `transportista_slug` | the "Cotizar" action (Abierto and before the deadline) and `canal_de_viaje` | the action never touches `status` or `cotizacion_aceptada` |
+| `Cotizacion Transportista.viaje`, `transportista`, `vehiculo`, `tarifa`, `observaciones`, `status`, `comision_estimada` | written by `api.cotizaciones.cotizar` (a new Enviada bid, or the carrier's own open bid updated); read for "Cotizado" | `tarifa` and `comision` leave only while `Configuracion Plataforma.mostrar_comision_transportista` is on; `ingreso` = tarifa − comision_estimada always (Option A) |
+| `Supplier.custom_plan` | the Pro key `whatsapp_cotizaciones` of `api.public.features_por_plan` | `false` on Gratis, `true` on Pro / Premium; not a field, a code constant |
+| `Vehicle.custom_transportista` | the inline form's vehicle options and the bid's vehicle check | the carrier's own vehicles only; another carrier's vehicle → 400 |
+
+Rules added: a lone surrogate in `viaje`, `slug` or `vehiculo` of `portal.comision_para_tarifa` → 400 before any lookup (flag on or off); the Cotizar Viaje web form's folder script passes `?slug=` to its option endpoints and the fee preview and returns to `/viajes-abiertos?slug=…` (no Web Form change); the flete detail's unsaved-changes mark covers Caja and the dates ("Datos sin guardar") and follows the real difference from the saved cost rows.

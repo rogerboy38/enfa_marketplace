@@ -41,6 +41,7 @@ FEATURES_GRATIS = {
 	"soporte_prioritario": False,
 	"api_acceso": False,
 	"reportes_avanzados": False,
+	"whatsapp_cotizaciones": False,  # 2C: the WhatsApp channel of Cotizaciones Abiertas (cotizaciones.py; a flag keeps it hidden until Kapso is resolved)
 }
 FEATURES_PRO = {
 	"multiples_vehiculos": True,
@@ -50,6 +51,7 @@ FEATURES_PRO = {
 	"marca_blanca": True,
 	"historial_completo": True,
 	"soporte_prioritario": True,
+	"whatsapp_cotizaciones": True,
 }
 FEATURES_PREMIUM = {"api_acceso": True, "reportes_avanzados": True}
 # "insignia_verificada" is no plan feature (spec 3.5 / D6 / D9, Landing P4b): the "Verificado" badge reads only

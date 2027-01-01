@@ -2,7 +2,8 @@
 # For license information, please see license.txt
 
 """/transportista/<slug>/admin: the carrier admin workspace, Phase 2A shell (instructions-26123005 / 26123006) with the
-Fletes lists and Kanban of Phase 2B-2 (instructions-26123102).
+Fletes lists and Kanban of Phase 2B-2 (instructions-26123102) and the Cotizaciones Abiertas block of Phase 2C
+(instructions-27010101: cotizaciones.py, the carrier's own open quotes with their channel and the "Cotizar" action).
 
 Access is the /operacion rule through api.portal.supplier_del_usuario: Guest → 302 to login, the carrier's own slug
 (a Portal User row on that Supplier) → 200, another carrier's slug → 403, System Manager → any slug, an unknown slug
@@ -14,6 +15,7 @@ from urllib.parse import quote
 import frappe
 from frappe import _
 
+from enfa_marketplace import cotizaciones as modelo_cotizaciones
 from enfa_marketplace import fletes as modelo_fletes
 from enfa_marketplace import panel_transportista as panel
 from enfa_marketplace.api.portal import ROL_ADMIN, supplier_del_usuario
@@ -45,6 +47,8 @@ def get_context(context):
 	context.menu = panel.menu(slug, con_slug=context.vista_staff or len(partes_del_usuario("Supplier")) > 1)
 	context.secciones = panel.secciones()
 	context.secciones_fletes = panel.secciones_fletes()
+	context.seccion_cotizaciones = panel.seccion_cotizaciones()
+	context.cotizaciones = modelo_cotizaciones.resumen(supplier)
 	context.fletes = modelo_fletes.resumen(supplier)
 	context.flete_url_base = f"/transportista/{slug}/flete/"
 	context.operacion_url = f"/transportista/{slug}/operacion"
