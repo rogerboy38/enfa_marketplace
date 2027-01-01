@@ -479,6 +479,7 @@ def cotizar_y_crear_viaje(telefono, args):
 			"doctype": "Cotizacion Flete",
 			"cliente": cliente,
 			"company": comisiones.company_plataforma(),
+			"custom_origen_publico": "WhatsApp",  # 2C (instructions-27010101): the channel stamp; registrar_lead_folio already assumed it
 			"origen": origen,
 			"destino": destino,
 			"fecha_viaje": fecha,

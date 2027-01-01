@@ -2,7 +2,8 @@
 // Test harness of the flete detail page script (tests/test_panel_fletes.py, TestScripts; instructions-26123103): runs the
 // inline script of /transportista/<slug>/flete/<viaje> under node with a minimal DOM and a frappe.call stub, replays the F3
 // scenario of Comet's PR #22 review (a typed cost row must survive "Guardar datos"; Asignar and Avanzar must ask before
-// reloading) and prints what happened as JSON. Never shipped to the browser.
+// reloading) and the 2C carries a–c of instructions-27010101 (an amount typed while the save runs, Caja typed but not saved,
+// a new row removed again), and prints what happened as JSON. Never shipped to the browser.
 //
 //   node flete_arnes.js <pagina.js> <entrada.json>     entrada = {"ids": [ids present in the page], "ocultos": [ids rendered hidden], "datos": the detail payload}
 "use strict";
@@ -84,7 +85,9 @@ function responder(method, args) {
   if (method === "enfa_marketplace.api.conductores.asignar_conductor") return { ok: true, viaje: datos0.viaje, conductor: args.conductor || null, nombre: args.conductor ? "Operador" : null, avisos: [] };
   return {};
 }
-const frappe = { call: ({ method, args }) => { llamadas.push({ method, args }); return new Deferred().resolve({ message: responder(method, args) }); } };
+let diferir = false;
+const pendientes = [];  // answers held back while `diferir` is on (the save in flight of carry a)
+const frappe = { call: ({ method, args }) => { llamadas.push({ method, args }); const d = new Deferred(); const respuesta = { message: responder(method, args) }; if (diferir && method === "enfa_marketplace.api.gastos.guardar_gastos_viaje") pendientes.push(() => d.resolve(respuesta)); else d.resolve(respuesta); return d; } };
 const setTimeoutInmediato = (fn) => { fn(); return 0; };
 class FileReader {}
 
@@ -96,7 +99,8 @@ function foto(nombre, extra) {
   salida[nombre] = Object.assign({
     llamadas: llamadas.map((l) => l.method), recargas, confirmaciones,
     tabla_tiene_500: elemento("fd-gastos").innerHTML.includes('value="500"'),
-    sucio_visible: !elemento("fd-gastos-sucios").hidden,
+    sucio_visible: !elemento("fd-gastos-sucios").hidden, datos_sucio_visible: !elemento("fd-datos-sucios").hidden,
+    msg_costo: elemento("fd-costo-msg").innerHTML,
     msg_datos: elemento("fd-datos-msg").textContent, msg_estado: elemento("fd-estado-msg").innerHTML, msg_operador: elemento("fd-operador-msg").textContent,
   }, extra || {});
 }
@@ -131,4 +135,34 @@ foto("tras_guardar_gastos", { filas_enviadas: llamadas[0] ? llamadas[0].args.fil
 llamadas.length = 0;
 elemento("fd-avanzar").fire("click");
 foto("avanzar_limpio");
+// 7. (carry c) a new row added and removed again: the table is as saved, the mark clears
+llamadas.length = 0;
+elemento("fd-gasto-add").fire("click");
+foto("fila_nueva");
+elemento("fd-gastos").fire("click", { target: { dataset: {}, closest: () => ({ dataset: { del: "1" } }) } });
+foto("fila_nueva_quitada");
+// 8. (carry a) an amount typed while "Guardar gastos" is still running is not lost: the server holds the sent 550, the
+//    table keeps the later 600 and the mark stays until the next save
+diferir = true; llamadas.length = 0;
+elemento("fd-gastos").fire("input", { target: { dataset: { g: "0", c: "importe" }, value: "550" } });
+elemento("fd-guardar-gastos").fire("click");
+elemento("fd-gastos").fire("input", { target: { dataset: { g: "0", c: "importe" }, value: "600" } });
+pendientes.splice(0).forEach((fn) => fn());
+diferir = false;
+foto("editado_durante_guardado", { servidor: servidor.gastos, tabla_tiene_600: elemento("fd-gastos").innerHTML.includes('value="600"'), filas_enviadas: llamadas[0] ? llamadas[0].args.filas : null });
+llamadas.length = 0;
+elemento("fd-guardar-gastos").fire("click");
+foto("reguardado", { servidor: servidor.gastos });
+// 9. (carry b) Caja typed but not saved: Asignar asks first; "Guardar datos" clears the mark and Asignar then runs
+respuestaConfirm = false; llamadas.length = 0;
+elemento("fd-caja").value = "CAJA-2"; elemento("fd-caja").fire("input");
+foto("caja_tecleada");
+elemento("fd-asignar").fire("click");
+foto("asignar_con_caja_sucia");
+llamadas.length = 0;
+elemento("fd-guardar-datos").fire("click");
+foto("caja_guardada", { caja_servidor: servidor.caja });
+llamadas.length = 0;
+elemento("fd-asignar").fire("click");
+foto("asignar_tras_guardar");
 process.stdout.write(JSON.stringify(salida));

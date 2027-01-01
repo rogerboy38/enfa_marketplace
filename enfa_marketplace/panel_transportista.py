@@ -20,9 +20,11 @@ Header data: the logo is `Supplier.custom_logo` (the approved copy the page edit
 private file never renders as a broken image. The user block reads `User.full_name` and `User.user_image`.
 
 Phase 2A shipped the shell only. Phase 2B-2 (instructions-26123102) wires the Fletes sections to the live lists and the
-Kanban (fletes.py) and adds the flete detail page /transportista/<slug>/flete/<viaje>; Inicio, Cotizaciones Abiertas and
-Gastos stay placeholders (later phases). The menu keeps the owner's labels; for a user with several carriers, or for
-staff viewing a carrier, the Viajes Abiertos link carries ?slug= so the stock page knows which carrier acts."""
+Kanban (fletes.py) and adds the flete detail page /transportista/<slug>/flete/<viaje>; Phase 2C (instructions-27010101)
+makes Cotizaciones Abiertas live (cotizaciones.py: the carrier's own open quotes with their channel and the "Cotizar"
+action); Inicio and Gastos stay placeholders (2D / 2E). The menu keeps the owner's labels; for a user with several
+carriers, or for staff viewing a carrier, the Viajes Abiertos and Cotizar Viaje links carry ?slug= so the stock page and
+the bid form know which carrier acts."""
 
 import re
 
@@ -110,8 +112,10 @@ def menu(slug, con_slug=False):
 	"""The shell menu, labels fixed by the owner (Phase 1 v2); icons are placeholders until the owner approves them.
 	Monitoreo and Vehículos stay hidden; Solicitar Viaje and Mis Viajes are customer features and never appear;
 	Viajes Abiertos and Cotizar Viaje live under Fletes; "Mi operación" keeps the vehicles and settings reachable.
-	`con_slug` (a user with several carriers, or staff): Viajes Abiertos carries ?slug= (instructions-26123102)."""
+	`con_slug` (a user with several carriers, or staff): Viajes Abiertos carries ?slug= (instructions-26123102) and so
+	does Cotizar Viaje (2C: the bid form's folder script reads it and returns to /viajes-abiertos?slug= after the bid)."""
 	viajes_abiertos = f"/viajes-abiertos?slug={slug}" if con_slug else "/viajes-abiertos"
+	cotizar_viaje = f"/cotizar-viaje/new?slug={slug}" if con_slug else "/cotizar-viaje"
 	return [
 		{"id": "inicio", "label": _("Inicio"), "href": "#inicio", "icono": "casa", "activo": True},
 		{"id": "cotizaciones", "label": _("Cotizaciones Abiertas"), "href": "#cotizaciones", "icono": "cotizaciones"},
@@ -124,7 +128,7 @@ def menu(slug, con_slug=False):
 				{"id": "fletes-curso", "label": _("En curso"), "href": "#fletes-curso"},
 				{"id": "fletes-terminado", "label": _("Terminado"), "href": "#fletes-terminado"},
 				{"id": "viajes-abiertos", "label": _("Viajes Abiertos"), "href": viajes_abiertos},
-				{"id": "cotizar-viaje", "label": _("Cotizar Viaje"), "href": "/cotizar-viaje"},
+				{"id": "cotizar-viaje", "label": _("Cotizar Viaje"), "href": cotizar_viaje},
 			],
 		},
 		{"id": "gastos", "label": _("Gastos"), "href": "#gastos", "icono": "gastos"},
@@ -134,12 +138,24 @@ def menu(slug, con_slug=False):
 
 
 def secciones():
-	"""Placeholder sections of the shell (later phases): what each block will show, no data yet."""
+	"""Placeholder sections of the shell (later phases: Inicio in 2D, Gastos in 2D / 2E): what each block will show, no
+	data yet. Cotizaciones Abiertas is live since Phase 2C (seccion_cotizaciones, cotizaciones.py)."""
 	return [
 		{"id": "inicio", "titulo": _("Inicio"), "texto": _("Resumen del día: cotizaciones abiertas, fletes de hoy, en curso ahora, terminados recientes y rentabilidad cuando haya gastos capturados.")},
-		{"id": "cotizaciones", "titulo": _("Cotizaciones Abiertas"), "texto": _("Las cotizaciones vigentes que llegan por tu cotizador y tu página pública, con su canal.")},
 		{"id": "gastos", "titulo": _("Gastos"), "texto": _("Costos fijos del transportista y gastos por viaje; la rentabilidad se calcula solo cuando hay gastos.")},
 	]
+
+
+def seccion_cotizaciones():
+	"""The Cotizaciones Abiertas block (Phase 2C): title, lead text, empty-state text and the note on what happens when the
+	customer accepts; the rows come from cotizaciones.resumen."""
+	return {
+		"id": "cotizaciones",
+		"titulo": _("Cotizaciones Abiertas"),
+		"texto": _("Las cotizaciones vigentes que llegaron por tu cotizador (Plugin) y tu página pública (Portal), con su canal: las recibidas y las que ya tienen ofertas. Cotiza las que tienen viaje publicado; el cliente decide."),
+		"vacio": _("No tienes cotizaciones abiertas."),
+		"nota": _("Cuando el cliente acepta tu cotización, el viaje pasa a Fletes · En espera."),
+	}
 
 
 def secciones_fletes():

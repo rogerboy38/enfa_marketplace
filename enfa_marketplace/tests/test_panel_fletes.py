@@ -903,7 +903,8 @@ class TestCarries(BaseFletes):
 class TestScripts(BaseFletes):
 	"""The inline scripts run under node: a syntax check of both pages and the F3 scenario of the detail page replayed with
 	a minimal DOM (tests/flete_arnes.js): an unsaved cost row survives "Guardar datos"; Asignar and Avanzar ask before
-	reloading. Skipped when node is not on PATH."""
+	reloading; the 2C carries a–c of instructions-27010101: a new row removed again clears the mark, an amount typed while the
+	save runs survives, Caja typed but not saved makes Asignar ask. Skipped when node is not on PATH."""
 
 	def setUp(self):
 		super().setUp()
@@ -969,6 +970,24 @@ class TestScripts(BaseFletes):
 		# a clean table: Avanzar runs without asking
 		a = s["avanzar_limpio"]
 		self.assertEqual((a["llamadas"], a["confirmaciones"], a["recargas"]), (["enfa_marketplace.api.fletes.mover_flete"], 3, 2))
+		# 2C carries (instructions-27010101). (c) a new row added and removed again leaves the table as saved: the mark clears
+		self.assertEqual((s["fila_nueva"]["sucio_visible"], s["fila_nueva_quitada"]["sucio_visible"], s["fila_nueva_quitada"]["tabla_tiene_500"]), (True, False, True))
+		# (a) an amount typed while "Guardar gastos" ran survives: the server holds the sent 550, the table keeps 600 and the mark stays
+		e = s["editado_durante_guardado"]
+		self.assertEqual([(f["concepto"], f["importe"]) for f in json.loads(e["filas_enviadas"])], [("Llantas", "550")])
+		self.assertEqual(([(f["concepto"], f["importe"]) for f in e["servidor"]], e["tabla_tiene_600"], e["sucio_visible"]), ([("Llantas", 550)], True, True))
+		self.assertIn("posteriores sin guardar", e["msg_costo"])
+		r = s["reguardado"]
+		self.assertEqual(([(f["concepto"], f["importe"]) for f in r["servidor"]], r["sucio_visible"]), ([("Llantas", 600)], False))
+		# (b) Caja typed but not saved: Asignar asks first; "Guardar datos" clears the mark and Asignar then runs
+		self.assertEqual((s["caja_tecleada"]["datos_sucio_visible"], s["caja_tecleada"]["sucio_visible"]), (True, False))
+		a = s["asignar_con_caja_sucia"]
+		self.assertEqual((a["llamadas"], a["confirmaciones"] - s["caja_tecleada"]["confirmaciones"]), ([], 1))
+		self.assertIn("Guardar datos", a["msg_operador"])
+		g = s["caja_guardada"]
+		self.assertEqual((g["caja_servidor"], g["datos_sucio_visible"], g["llamadas"]), ("CAJA-2", False, [GUARDAR, FLETE]))
+		a = s["asignar_tras_guardar"]
+		self.assertEqual((a["llamadas"], a["confirmaciones"]), (["enfa_marketplace.api.conductores.asignar_conductor"], g["confirmaciones"]))
 
 
 def modelo_texto_roto():

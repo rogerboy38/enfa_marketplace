@@ -126,7 +126,7 @@
           {% else %}{{ d.fechas.descarga | e if d.fechas.descarga else "—" }}{% if d.fechas.descarga and not d.fechas.descarga_propia %} <span class="fd-muted">({{ _("carta porte") }})</span>{% endif %}{% endif %}
         </dd></div>
       </dl>
-      {% if d.editable %}<div class="fd-actions"><button type="button" class="fd-btn primary" id="fd-guardar-datos">{{ _("Guardar datos") }}</button><span class="fd-muted" id="fd-datos-msg"></span></div>{% endif %}
+      {% if d.editable %}<div class="fd-actions"><button type="button" class="fd-btn primary" id="fd-guardar-datos">{{ _("Guardar datos") }}</button><span class="fd-muted" id="fd-datos-msg"></span><span class="fd-warn" id="fd-datos-sucios" hidden>{{ _("Datos sin guardar.") }}</span></div>{% endif %}
     </section>
 
     {# Estado operativo: the forward-only move; the way back is a correction request in the Desk #}
@@ -229,7 +229,9 @@
 // ("AAAA-MM-DD HH:MM:SS", taken from the datetime-local input as typed, never a UTC ISO string with its Z); an empty
 // date is sent as "" (never 0000-00-00). Cost rows typed but not yet saved survive "Guardar datos" (the refresh keeps
 // them, marked "Gastos sin guardar") and are never dropped silently: Asignar, Avanzar and Cerrar reload the page, so
-// they ask first (review F3 of PR #22, instructions-26123103).
+// they ask first (review F3 of PR #22, instructions-26123103). The 2C carries (instructions-27010101): an amount typed while
+// "Guardar gastos" runs is kept (the mark stays until it is saved), Caja and the dates typed but not saved make the
+// reloading actions ask too ("Datos sin guardar"), and the mark clears when the table is back to the saved rows.
 (() => {
   const D = {{ datos | tojson }};
   const SLUG = {{ slug | tojson }};
@@ -263,13 +265,19 @@
   }
   const filasDe = (lista) => (lista || []).map((g) => ({ concepto: g.concepto, modo: g.modo || D.catalogo.modo_default, importe: g.importe == null || Number(g.importe) === 0 ? "" : g.importe, notas: g.notas || "" }));
   let gastos = filasDe(D.gastos);
-  // unsaved rows (F3): a typed, added or removed row marks the table dirty until "Guardar gastos" succeeds; a refresh
-  // keeps the typed rows, and the actions that reload the page ask before losing them
-  let gastosSucios = false;
+  // unsaved rows (F3): the table is dirty while it differs from the rows the server holds (a typed, added or removed row;
+  // removing the new rows again clears the mark, carry c); a refresh keeps the typed rows, and the actions that reload the
+  // page ask before losing them. The same for Caja and the dates typed but not saved (carry b).
+  const firma = (filas) => JSON.stringify((filas || []).map((g) => [g.concepto, g.modo, g.importe === "" || g.importe == null ? "" : String(Number(g.importe)), g.notas || ""]));
+  let firmaGuardada = firma(gastos);
+  let gastosSucios = false, datosSucios = false;
   function marcarSucio(v) { gastosSucios = !!v; const el = $("fd-gastos-sucios"); if (el) el.hidden = !gastosSucios; }
-  const AVISO_SIN_GUARDAR = "Hay gastos sin guardar en la tabla: al continuar la página se actualiza y se pierden. ¿Continuar sin guardarlos?";
-  const PISTA_SIN_GUARDAR = "Pulsa «Guardar gastos» (o quita las filas nuevas) y vuelve a intentarlo.";
-  const confirmarSinGuardar = () => !gastosSucios || window.confirm(AVISO_SIN_GUARDAR);
+  const revisarSucio = () => marcarSucio(firma(gastos) !== firmaGuardada);
+  function marcarDatosSucios(v) { datosSucios = !!v; const el = $("fd-datos-sucios"); if (el) el.hidden = !datosSucios; }
+  const queHay = () => (gastosSucios && datosSucios ? "gastos y datos del viaje" : gastosSucios ? "gastos en la tabla" : "datos del viaje (caja o fechas)");
+  const PISTA_SIN_GUARDAR = "Pulsa «Guardar gastos» o «Guardar datos» según corresponda (o deshaz los cambios) y vuelve a intentarlo.";
+  const confirmarSinGuardar = () => (!gastosSucios && !datosSucios) || window.confirm(`Hay ${queHay()} sin guardar: al continuar la página se actualiza y se pierden. ¿Continuar sin guardarlos?`);
+  ["fd-caja", "fd-carga", "fd-descarga"].forEach((id) => { const el = $(id); if (el) { el.addEventListener("input", () => marcarDatosSucios(true)); el.addEventListener("change", () => marcarDatosSucios(true)); } });
   function pintaGastos() {
     const ed = !!D.editable, cat = D.catalogo;
     const head = `<tr><th>Concepto</th><th>Modo</th><th>Importe</th><th>Notas</th>${ed ? "<th></th>" : ""}</tr>`;
@@ -284,16 +292,21 @@
       : `<tr><td colspan="${ed ? 5 : 4}" class="fd-muted">Sin gastos capturados.</td></tr>`;
     $("fd-gastos").innerHTML = head + body;
   }
-  $("fd-gastos").addEventListener("input", (e) => { const el = e.target; if (el.dataset.g != null) { gastos[+el.dataset.g][el.dataset.c] = el.value; marcarSucio(true); } });
-  $("fd-gastos").addEventListener("click", (e) => { const b = e.target.closest("button[data-del]"); if (b) { gastos.splice(+b.dataset.del, 1); marcarSucio(true); pintaGastos(); } });
+  $("fd-gastos").addEventListener("input", (e) => { const el = e.target; if (el.dataset.g != null) { gastos[+el.dataset.g][el.dataset.c] = el.value; revisarSucio(); } });
+  $("fd-gastos").addEventListener("click", (e) => { const b = e.target.closest("button[data-del]"); if (b) { gastos.splice(+b.dataset.del, 1); revisarSucio(); pintaGastos(); } });
   const addBtn = $("fd-gasto-add");
-  if (addBtn) addBtn.addEventListener("click", () => { gastos.push({ concepto: D.catalogo.conceptos_viaje[0], modo: D.catalogo.modo_default, importe: "", notas: "" }); marcarSucio(true); pintaGastos(); });
+  if (addBtn) addBtn.addEventListener("click", () => { gastos.push({ concepto: D.catalogo.conceptos_viaje[0], modo: D.catalogo.modo_default, importe: "", notas: "" }); revisarSucio(); pintaGastos(); });
   const saveGastos = $("fd-guardar-gastos");
   if (saveGastos) saveGastos.addEventListener("click", () => {
     saveGastos.disabled = true; texto("fd-gastos-msg", "Guardando…"); caja("fd-costo-msg", "", "");
     const filas = gastos.map((g) => ({ concepto: g.concepto, modo: g.modo, importe: g.importe === "" ? "" : String(g.importe), notas: g.notas }));
+    const enviada = firma(gastos);
     llamar("enfa_marketplace.api.gastos.guardar_gastos_viaje", { viaje: D.viaje, filas: JSON.stringify(filas) })
-      .then(() => { marcarSucio(false); return refrescar().then(() => { texto("fd-gastos-msg", ""); caja("fd-costo-msg", "ok", "Gastos guardados."); }); })
+      .then(() => {
+        firmaGuardada = enviada;  // what the server holds now; an amount typed while the save ran keeps the mark (carry a)
+        revisarSucio();
+        return refrescar().then(() => { texto("fd-gastos-msg", ""); caja("fd-costo-msg", "ok", gastosSucios ? "Gastos guardados; hay cambios posteriores sin guardar." : "Gastos guardados."); });
+      })
       .fail((err) => { texto("fd-gastos-msg", ""); caja("fd-costo-msg", "bad", esc(errorDe(err))); })
       .always(() => { saveGastos.disabled = false; });
   });
@@ -303,7 +316,7 @@
   if (saveDatos) saveDatos.addEventListener("click", () => {
     saveDatos.disabled = true; texto("fd-datos-msg", "Guardando…");
     llamar("enfa_marketplace.api.gastos.guardar_gastos_viaje", { viaje: D.viaje, caja: $("fd-caja").value, fecha_carga_hora: deLocal($("fd-carga").value), fecha_descarga_hora: deLocal($("fd-descarga").value) })
-      .then(() => refrescar().then(() => texto("fd-datos-msg", gastosSucios ? "Datos guardados. Los gastos de la tabla siguen sin guardar." : "Datos guardados.")))
+      .then(() => { marcarDatosSucios(false); return refrescar().then(() => texto("fd-datos-msg", gastosSucios ? "Datos guardados. Los gastos de la tabla siguen sin guardar." : "Datos guardados.")); })
       .fail((err) => texto("fd-datos-msg", errorDe(err)))
       .always(() => { saveDatos.disabled = false; });
   });
@@ -401,7 +414,9 @@
     return frappe.call({ method: "enfa_marketplace.api.fletes.flete", type: "GET", args: { viaje: D.viaje, slug: SLUG } })
       .then(({ message: r }) => {
         Object.assign(D, r);
+        firmaGuardada = firma(filasDe(D.gastos));
         if (!gastosSucios) gastos = filasDe(D.gastos);  // F3: rows typed but not saved stay as typed
+        revisarSucio();
         pintaKpis(); pintaGastos(); pintaDocs();
       });
   }

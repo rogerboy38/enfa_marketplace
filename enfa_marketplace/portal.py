@@ -181,11 +181,20 @@ def comision_para_tarifa(tarifa, viaje=None, slug=None, vehiculo=None):
 	"""Carrier portal: the platform fee on a bid (shown before bidding). Reseller trips carry no platform fee: the
 	carrier sells the freight to the trip's Company and invoices it the tarifa. With
 	Configuracion Plataforma.mostrar_comision_transportista off, nothing but {"mostrar": false}, whoever asks: no
-	carrier-facing surface shows the tarifa or the fee then (Option A, instructions-26123103), so the caller's carrier
-	is not even resolved (a user with several carriers used to get a 403 here). On, the carrier matters (the fee rule
+	carrier-facing page shows the tarifa or the fee while it is hidden (Option A, instructions-26123103; the WhatsApp
+	reply of api.whatsapp.registrar_cotizacion echoes the carrier's own submitted tarifa, which is no disclosure: note
+	of instructions-27010101), so the caller's carrier is not even resolved (a user with several carriers used to get a
+	403 here). On, the carrier matters (the fee rule
 	may depend on it): `slug` or the chosen `vehiculo` names it; a user with several carriers and neither gets the fee
 	of each carrier it may act for, the largest at the top level (the bid itself is placed by the vehicle, 2B-2).
-	The answer carries tarifa, comision and ingreso (`neto`, the older name of the net, stays for the form's script)."""
+	The answer carries tarifa, comision and ingreso (`neto`, the older name of the net, stays for the form's script).
+	A lone surrogate in `viaje`, `slug` or `vehiculo` is a 400 before any lookup (R2; the 2C carry of instructions-27010101:
+	a broken trip id used to reach MariaDB and end in a 500 while the fee was shown)."""
+	from enfa_marketplace.gastos import codificable
+
+	for valor, etiqueta in ((viaje, "viaje"), (slug, "slug"), (vehiculo, "vehiculo")):
+		if isinstance(valor, str):
+			codificable(valor, etiqueta)
 	if not comisiones.mostrar_comision_transportista():
 		return {"mostrar": False}
 	if cstr(slug).strip():

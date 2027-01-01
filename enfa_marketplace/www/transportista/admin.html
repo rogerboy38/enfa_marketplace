@@ -44,6 +44,26 @@
   .ws-card p { margin: 0; font-size: 13px; color: var(--muted); }
   .ws-soon { display: inline-block; margin-top: 10px; font-size: 12px; color: #9a3412; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 999px; padding: 2px 10px; }
   .ws-foot { margin-top: 18px; font-size: 12px; color: var(--muted); }
+  /* Cotizaciones Abiertas (Phase 2C) */
+  .ws-canales { margin-top: 8px !important; }
+  .ws-canal { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); white-space: nowrap; margin-right: 4px; }
+  .ws-canal--widget { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+  .ws-canal--whatsapp { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+  .ws-estado--cot-enviada { background: var(--soft); color: var(--muted); border-color: var(--line); }
+  .ws-estado--cot-cotizada { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+  .ws-badge--ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+  .ws-muted { color: var(--muted); }
+  .ws-ultima { margin-top: 8px !important; font-size: 13px; color: var(--ink) !important; }
+  .ws-nota { margin-top: 10px !important; font-size: 12px; }
+  .ws-btn { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 13px; font-weight: 600; cursor: pointer; color: var(--ink); }
+  .ws-btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .ws-btn:disabled { opacity: .6; cursor: default; }
+  .ws-cotizar { margin-top: 12px; padding: 12px 14px; border: 1px solid #fed7aa; border-radius: 12px; background: #fff7ed; display: grid; gap: 8px; }
+  .ws-cotizar h3 { font-size: 14px; font-weight: 700; margin: 0; }
+  .ws-cotizar label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .ws-cotizar input, .ws-cotizar select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 13px; background: #fff; color: var(--ink); max-width: 420px; }
+  .ws-cotizar-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .ws-cotizar-aviso { font-size: 13px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
   /* Fletes lists (Phase 2B-2) */
   .ws-count { display: inline-block; min-width: 22px; padding: 1px 8px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); font-size: 12px; color: var(--muted); margin-left: 6px; text-align: center; font-weight: 600; }
   .ws-empty { color: var(--muted); font-size: 13px; margin: 8px 0 0 !important; }
@@ -152,6 +172,46 @@
 
     <div class="ws-cards">
       {% for s in secciones if s.id != "gastos" %}{{ placeholder(s) }}{% endfor %}
+
+      {# Cotizaciones Abiertas (Phase 2C, instructions-27010101): the carrier's own open quotes (Source A), channel-tagged; the
+         WhatsApp channel (Source B) stays hidden behind the Pro key and the feature flag (cotizaciones.py); "Cotizar" places a
+         bid on the quote's open trip and never accepts: the customer's acceptance moves the trip to Fletes · En espera #}
+      <section class="ws-card ws-card--wide ws-cotizaciones" id="cotizaciones" data-total="{{ cotizaciones.total }}">
+        <h2>{{ seccion_cotizaciones.titulo | e }} <span class="ws-count" id="cotizaciones-total">{{ cotizaciones.total }}</span></h2>
+        <p>{{ seccion_cotizaciones.texto | e }}</p>
+        <p class="ws-canales" id="cotizaciones-canales">{{ _("Canales") }}: {% for c in cotizaciones.canales %}<span class="ws-canal ws-canal--{{ c.canal | lower }}">{{ c.etiqueta | e }}</span>{% endfor %}</p>
+        {% if cotizaciones.ultima %}<p class="ws-ultima" id="cotizaciones-ultima">{{ _("Última") }}: <strong>{{ cotizaciones.ultima.folio | e }}</strong> · {{ cotizaciones.ultima.origen | e }} → {{ cotizaciones.ultima.destino | e }} · {{ cotizaciones.ultima.creado | e }} · <span class="ws-canal ws-canal--{{ cotizaciones.ultima.canal | lower }}">{{ cotizaciones.ultima.canal_etiqueta | e }}</span></p>{% endif %}
+        {% if cotizaciones.truncado %}<p class="ws-empty">{{ _("Se muestran las {0} cotizaciones más recientes.").format(cotizaciones.maximo) }}</p>{% endif %}
+        {% if cotizaciones.filas %}
+        <div class="ws-scroll"><table class="ws-table" id="cotizaciones-tabla">
+          <thead><tr><th>{{ _("Folio") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Unidad") }}</th><th>{{ _("Canal") }}</th><th>{{ _("Estado") }}</th><th>{{ _("Viaje") }}</th><th></th></tr></thead>
+          <tbody>
+          {% for q in cotizaciones.filas %}
+          <tr data-cotizacion="{{ q.cotizacion | e }}" data-viaje="{{ (q.viaje or '') | e }}">
+            <td><strong>{{ q.folio | e }}</strong><br><small class="ws-muted">{{ q.creado | e }}</small></td>
+            <td>{{ q.origen | e }} → {{ q.destino | e }}{% if q.carga %}<br><small class="ws-muted">{{ q.carga | e }}</small>{% endif %}</td>
+            <td>{{ q.fecha_txt | e }}</td>
+            <td>{{ q.tipo_de_unidad | e }}</td>
+            <td><span class="ws-canal ws-canal--{{ q.canal | lower }}">{{ q.canal_etiqueta | e }}</span></td>
+            <td><span class="ws-estado ws-estado--cot-{{ q.estado | lower }}">{{ q.estado_etiqueta | e }}</span></td>
+            <td>{% if q.viaje %}{{ q.viaje | e }}{% if q.viaje_abierto %} · {{ _("Abierto") }}{% if q.cierre_txt %} <small class="ws-muted">({{ _("hasta") }} {{ q.cierre_txt | e }})</small>{% endif %}{% elif q.viaje_status %} · {{ _(q.viaje_status) }}{% endif %}{% else %}<span class="ws-muted">{{ _("Sin viaje publicado") }}</span>{% endif %}</td>
+            <td class="r ws-accion">{% if q.accion == "cotizado" %}<span class="ws-badge ws-badge--ok">{{ _("Cotizado") }}</span>{% if q.mi_cotizacion %} <small>{{ _("Ingreso por viaje") }} {{ frappe.format_value(q.mi_cotizacion.ingreso, {"fieldtype": "Currency"}) }}</small>{% endif %}{% elif q.accion == "cotizar" %}<button type="button" class="ws-btn" data-cotizar="{{ q.viaje | e }}">{{ _("Cotizar") }}</button>{% else %}—{% endif %}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}<p class="ws-empty">{{ seccion_cotizaciones.vacio | e }}</p>{% endif %}
+        <form class="ws-cotizar" id="cotizar-form" hidden>
+          <h3>{{ _("Cotizar el viaje") }} <span id="cotizar-viaje"></span></h3>
+          <label>{{ _("Vehículo") }}<select id="cotizar-vehiculo" required>{% for v in cotizaciones.vehiculos %}<option value="{{ v.value | e }}">{{ v.label | e }}</option>{% endfor %}</select></label>
+          <label>{{ _("Tarifa (MXN, sin IVA)") }}<input type="number" id="cotizar-tarifa" min="1" step="0.01" max="100000000" required placeholder="0.00"></label>
+          <label>{{ _("Observaciones (opcional)") }}<input type="text" id="cotizar-obs" maxlength="500"></label>
+          <div class="ws-cotizar-aviso" id="cotizar-aviso" hidden></div>
+          <div class="ws-cotizar-acciones"><button type="submit" class="ws-btn primary" id="cotizar-enviar">{{ _("Enviar cotización") }}</button><button type="button" class="ws-btn" id="cotizar-cancelar">{{ _("Cancelar") }}</button><span class="ws-muted" id="cotizar-msg"></span></div>
+          {% if not cotizaciones.vehiculos %}<p class="ws-empty">{{ _("No tienes vehículos registrados: pide a ENFA que los dé de alta.") }}</p>{% endif %}
+        </form>
+        <p class="ws-nota ws-muted">{{ seccion_cotizaciones.nota | e }}</p>
+      </section>
 
       {# Fletes (Phase 2B-2): the three buckets of fletes.py, the carrier's own awarded trips; no money in the rows #}
       <section class="ws-card ws-card--wide" id="fletes">
@@ -328,6 +388,82 @@
       })
       .fail(() => msg("bad", "No se pudo mover el viaje."));
   }
+})();
+</script>
+
+<script>
+// Cotizaciones Abiertas (Phase 2C, instructions-27010101): the "Cotizar" row action opens the inline bid form for the
+// quote's open trip and calls api.cotizaciones.cotizar (a Cotizacion Transportista, Enviada, or the carrier's own open bid
+// updated); it never accepts: the customer accepts, and the trip then appears in Fletes · En espera. The fee preview
+// (portal.comision_para_tarifa, with the slug and the chosen vehicle) shows only while mostrar_comision_transportista is
+// on; the answer of a bid carries only "Ingreso por viaje" while the fee is hidden (Option A).
+(() => {
+  const SLUG = {{ slug | tojson }};
+  const form = document.getElementById("cotizar-form");
+  if (!form) return;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const dinero = (n) => (n == null ? "—" : new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(n));
+  const errorDe = (err) => {
+    try {
+      const raw = (err && err.responseJSON && err.responseJSON._server_messages) || (err && err._server_messages) || "";
+      const m = raw ? JSON.parse(raw).map((x) => { try { return JSON.parse(x).message; } catch (_) { return x; } }).join(" ") : "";
+      return (m || "No se pudo enviar la cotización.").replace(/<[^>]+>/g, "");
+    } catch (_) { return "No se pudo enviar la cotización."; }
+  };
+  const llamar = (method, args) => frappe.call({ method, type: "POST", args: Object.assign({}, args, { slug: SLUG }) });
+  const msg = (t) => { $("cotizar-msg").textContent = t || ""; };
+  const aviso = (html) => { const el = $("cotizar-aviso"); el.hidden = !html; el.innerHTML = html || ""; };
+  let viajeActual = null, timer = null;
+  function abrir(viaje) {
+    viajeActual = viaje;
+    $("cotizar-viaje").textContent = viaje;
+    $("cotizar-tarifa").value = ""; $("cotizar-obs").value = "";
+    aviso(""); msg("");
+    form.hidden = false;
+    if (form.scrollIntoView) form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    $("cotizar-tarifa").focus();
+  }
+  document.querySelectorAll("button[data-cotizar]").forEach((b) => b.addEventListener("click", () => abrir(b.dataset.cotizar)));
+  $("cotizar-cancelar").addEventListener("click", () => { form.hidden = true; viajeActual = null; });
+  function previsualizar() {
+    const tarifa = parseFloat($("cotizar-tarifa").value);
+    if (!viajeActual || !(tarifa > 0)) { aviso(""); return; }
+    llamar("enfa_marketplace.portal.comision_para_tarifa", { tarifa, viaje: viajeActual, vehiculo: $("cotizar-vehiculo").value })
+      .then(({ message: r }) => {
+        if (!r || !r.mostrar) { aviso(""); return; }
+        aviso(r.modelo === "Reseller"
+          ? `Sin comisión de la plataforma en este viaje · Ingreso por viaje <b>${dinero(r.ingreso)}</b>`
+          : `Comisión de la plataforma (${esc(r.porcentaje)} %) <b>${dinero(r.comision)}</b> + IVA · Ingreso por viaje <b>${dinero(r.ingreso)}</b>`);
+      })
+      .fail(() => aviso(""));
+  }
+  $("cotizar-tarifa").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(previsualizar, 400); });
+  $("cotizar-vehiculo").addEventListener("change", previsualizar);
+  function pintaFila(r) {
+    const fila = document.querySelector(`tr[data-viaje="${String(r.viaje).replace(/"/g, '\\"')}"]`);
+    if (!fila) return;
+    const celda = fila.querySelector(".ws-accion"), estado = fila.querySelector(".ws-estado");
+    const mc = r.mi_cotizacion || {};
+    if (celda) celda.innerHTML = `<span class="ws-badge ws-badge--ok">Cotizado</span>${mc.ingreso != null ? ` <small>Ingreso por viaje ${dinero(mc.ingreso)}</small>` : ""}`;
+    if (estado && r.fila && r.fila.estado_etiqueta) { estado.textContent = r.fila.estado_etiqueta; estado.className = `ws-estado ws-estado--cot-${esc(String(r.fila.estado || "").toLowerCase())}`; }
+  }
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    if (!viajeActual) return;
+    const tarifa = $("cotizar-tarifa").value, vehiculo = $("cotizar-vehiculo").value;
+    if (!(parseFloat(tarifa) > 0)) { msg("Indica una tarifa mayor que cero."); return; }
+    if (!vehiculo) { msg("Elige un vehículo."); return; }
+    const btn = $("cotizar-enviar"); btn.disabled = true; msg("Enviando…");
+    llamar("enfa_marketplace.api.cotizaciones.cotizar", { viaje: viajeActual, tarifa, vehiculo, observaciones: $("cotizar-obs").value })
+      .then(({ message: r }) => {
+        msg(r.actualizada ? "Cotización actualizada." : "Cotización enviada.");
+        pintaFila(r);
+        setTimeout(() => { form.hidden = true; viajeActual = null; }, 1200);
+      })
+      .fail((err) => msg(errorDe(err)))
+      .always(() => { btn.disabled = false; });
+  });
 })();
 </script>
 {% endblock %}
