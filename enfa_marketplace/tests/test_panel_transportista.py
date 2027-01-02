@@ -108,7 +108,7 @@ class TestCabeceraYMenu(BasePanel):
 	def test_menu_del_shell(self):
 		html = self.html(USUARIO_T1, self.ruta)
 		for etiqueta in ("Inicio", "Cotizaciones Abiertas", "Fletes", "En espera", "En curso", "Terminado", "Gastos",
-		                 "Mi cuenta", "Mi operación", "Viajes Abiertos", "Cotizar Viaje", "Próximamente"):
+		                 "Mi cuenta", "Mi operación", "Viajes Abiertos", "Cotizar Viaje", "Abrir Gastos"):  # 2E: the last placeholder is gone, the Gastos block is live
 			self.assertIn(etiqueta, html, etiqueta)
 		for enlace in ('href="/me"', f'href="/transportista/{SLUG}/operacion"', 'href="/viajes-abiertos"',
 		               'href="/cotizar-viaje"', 'id="menu-fletes"', 'id="fletes-espera"', 'id="gastos"'):

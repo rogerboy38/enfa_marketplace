@@ -4,7 +4,8 @@
 """/transportista/<slug>/admin: the carrier admin workspace, Phase 2A shell (instructions-26123005 / 26123006) with the
 Fletes lists and Kanban of Phase 2B-2 (instructions-26123102), the Cotizaciones Abiertas block of Phase 2C
 (instructions-27010101: cotizaciones.py, the carrier's own open quotes with their channel and the "Cotizar" action) and the
-Inicio dashboard of Phase 2D (instructions-27010104: inicio.py, counts by query, profitability only with captured costs).
+Inicio dashboard of Phase 2D (instructions-27010104: inicio.py, counts by query, profitability only with captured costs); the
+Gastos block is live since Phase 2E (instructions-27010108: panel_gastos.bloque, the counts and the link to /transportista/<slug>/gastos).
 
 Access is the /operacion rule through api.portal.supplier_del_usuario: Guest → 302 to login, the carrier's own slug
 (a Portal User row on that Supplier) → 200, another carrier's slug → 403, System Manager → any slug, an unknown slug
@@ -19,6 +20,7 @@ from frappe import _
 from enfa_marketplace import cotizaciones as modelo_cotizaciones
 from enfa_marketplace import fletes as modelo_fletes
 from enfa_marketplace import inicio as modelo_inicio
+from enfa_marketplace import panel_gastos
 from enfa_marketplace import panel_transportista as panel
 from enfa_marketplace.api.portal import ROL_ADMIN, supplier_del_usuario
 from enfa_marketplace.portal import partes_del_usuario
@@ -50,10 +52,12 @@ def get_context(context):
 	context.secciones = panel.secciones()
 	context.secciones_fletes = panel.secciones_fletes()
 	context.seccion_inicio = panel.seccion_inicio()
+	context.seccion_gastos = panel.seccion_gastos()
 	context.seccion_cotizaciones = panel.seccion_cotizaciones()
 	context.cotizaciones = modelo_cotizaciones.resumen(supplier)
 	context.fletes = modelo_fletes.resumen(supplier)
 	context.inicio = modelo_inicio.resumen(supplier)
+	context.gastos = panel_gastos.bloque(supplier, slug)  # 2E: the live Gastos block, counts by query, link to the page
 	context.flete_url_base = f"/transportista/{slug}/flete/"
 	context.operacion_url = f"/transportista/{slug}/operacion"
 	context.title = _("Panel · {0}").format(context.nombre)

@@ -168,7 +168,7 @@ class TestDashboard(BaseInicio):
 		carga = json.dumps(r, default=str)
 		for ausente in ("precio_cliente", "costo_cotizado", "precio_cotizado", "7777.77", "8888.88", "tarifa", "comision_monto"):
 			self.assertNotIn(ausente, carga, ausente)
-		# the page: the live Inicio block, its sub-blocks with the right trips, one placeholder left (Gastos)
+		# the page: the live Inicio block, its sub-blocks with the right trips, no placeholder left (Gastos is live since 2E)
 		respuesta = self.pagina(USUARIO_T1, self.ruta_admin)
 		self.assertEqual(respuesta.status_code, 200)
 		self.assertNotIn("max-age", respuesta.headers.get("Cache-Control", ""))
@@ -177,7 +177,7 @@ class TestDashboard(BaseInicio):
 		self.assertNotIn("no such element", html)
 		sec = self.seccion_inicio(html)
 		self.assertNotIn("ws-soon", sec)
-		self.assertEqual(html.count("Próximamente"), 1)  # Gastos only (2E)
+		self.assertEqual(html.count("Próximamente"), 0)  # no placeholder left since 2E (Gastos is live)
 		for id_ in BLOQUES:
 			self.assertIn(f'id="{id_}"', sec, id_)
 		for marca in ("Fletes de hoy", "En curso ahora", "Terminados recientes", "Rentabilidad", "Combustible", 'href="#cotizaciones"', 'href="#inicio-hoy"', "Sin gastos capturados",
@@ -194,7 +194,7 @@ class TestDashboard(BaseInicio):
 			self.assertNotIn(ajeno, sec, ajeno)
 		for ausente in ("7,777.77", "8,888.88", "7777.77", "8888.88"):
 			self.assertNotIn(ausente, sec, ausente)
-		self.assertEqual([s["id"] for s in panel.secciones()], ["gastos"])
+		self.assertEqual(panel.secciones(), [])
 		self.assertEqual(panel.seccion_inicio()["id"], "inicio")
 		for ausente in STOCK:
 			self.assertNotIn(ausente, html, ausente)

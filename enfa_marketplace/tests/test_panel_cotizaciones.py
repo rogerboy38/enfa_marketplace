@@ -299,11 +299,11 @@ class TestPagina(BaseCotizaciones):
 		cf = frappe.get_doc("Cotizacion Flete", q1.name)
 		for ausente in (frappe.format_value(cf.precio_sugerido, {"fieldtype": "Currency"}), str(cf.precio_sugerido), str(cf.costo_total), self.cliente, "precio_sugerido", "precio_cliente"):
 			self.assertNotIn(ausente, sec, ausente)
-		# Inicio and Gastos stay placeholders; the menu entry points at the live block; the script is in the page
-		self.assertEqual(html.count("Próximamente"), 1)  # Gastos only since 2D (Inicio is live)
+		# no placeholder since 2E (Inicio live since 2D, Gastos since 2E); the menu entry points at the live block; the script is in the page
+		self.assertEqual(html.count("Próximamente"), 0)
 		for marca in ('id="inicio"', 'id="gastos"', 'id="menu-cotizaciones"', 'href="#cotizaciones"', MARCA_SCRIPT, "enfa_marketplace.api.cotizaciones.cotizar", "enfa_marketplace.portal.comision_para_tarifa"):
 			self.assertIn(marca, html, marca)
-		self.assertEqual([s["id"] for s in panel.secciones()], ["gastos"])
+		self.assertEqual(panel.secciones(), [])
 		self.assertEqual(panel.seccion_cotizaciones()["id"], "cotizaciones")
 		for ausente in STOCK:
 			self.assertNotIn(ausente, html, ausente)
@@ -327,19 +327,23 @@ class TestPagina(BaseCotizaciones):
 		if not node:
 			self.skipTest("node is not on PATH")
 		q = self.cotizacion(publicar=True)
+		otra = self.cotizacion(publicar=True)  # the next quote the carrier bids on right after the first (4b, instructions-27010108)
+		enviada = self.cotizacion(publicar=True)  # a quote with the carrier's own open bid: "Modificar cotización enviada" (4a)
+		self.cotizar(USUARIO_T1, enviada.viaje, 12000)
 		html = self.html(USUARIO_T1, self.ruta_admin)
 		entrada = {"ids": sorted(set(re.findall(r'\bid="([^"]+)"', html))), "ocultos": sorted(set(re.findall(r'<[^>]*\bid="([^"]+)"[^>]*\shidden[\s>]', html))),
-		           "botones": re.findall(r'data-cotizar="([^"]+)"', html),
+		           "botones": re.findall(r'data-cotizar="([^"]+)"', self.seccion(html)), "modificar": re.findall(r'data-modificar="([^"]+)"', self.seccion(html)),  # the block, not the script's template
 		           "comision": {"mostrar": True, "modelo": "Marketplace", "porcentaje": 2.5, "comision": 25.0, "tarifa": 1000.0, "ingreso": 975.0, "neto": 975.0}}
-		self.assertEqual(entrada["botones"], [q.viaje])
+		self.assertEqual((sorted(entrada["botones"]), entrada["modificar"]), (sorted([q.viaje, otra.viaje]), [enviada.viaje]))
+		entrada["botones"] = [q.viaje, otra.viaje]
 		arnes = os.path.join(os.path.dirname(__file__), "cotizaciones_arnes.js")
 		with tempfile.TemporaryDirectory() as carpeta:
 			script = os.path.join(carpeta, "pagina.js")
 			with open(script, "w") as f:
 				f.write(self.script_de(html, MARCA_SCRIPT))
 			s = self.correr(node, arnes, script, entrada)
-		self.assertEqual((s["inicio"]["form_oculto"], s["inicio"]["llamadas"]), (True, []))
-		self.assertEqual((s["abierto"]["form_oculto"], s["abierto"]["viaje_txt"], s["abierto"]["aviso_oculto"]), (False, q.viaje, True))
+		self.assertEqual((s["inicio"]["form_oculto"], s["inicio"]["llamadas"], s["inicio"]["modo_oculto"]), (True, [], True))
+		self.assertEqual((s["abierto"]["form_oculto"], s["abierto"]["viaje_txt"], s["abierto"]["aviso_oculto"], s["abierto"]["modo_oculto"], s["abierto"]["boton_txt"]), (False, q.viaje, True, True, "Enviar cotización"))
 		t = s["tarifa"]
 		self.assertEqual(t["llamadas"], ["enfa_marketplace.portal.comision_para_tarifa"])
 		self.assertEqual(t["args"][0], {"tarifa": 1000, "viaje": q.viaje, "vehiculo": "TST-V5-1", "slug": SLUG})
@@ -352,8 +356,21 @@ class TestPagina(BaseCotizaciones):
 		self.assertEqual(e["args"][0], {"viaje": q.viaje, "tarifa": "1000", "vehiculo": "TST-V5-1", "observaciones": "nota", "slug": SLUG})
 		self.assertIn("Cotizado", e["accion_html"])
 		self.assertIn("Ingreso por viaje", e["accion_html"])
-		self.assertEqual((e["estado_txt"], e["form_oculto"]), ("Con ofertas", True))  # the harness runs the timeout at once
+		self.assertIn("Modificar cotización enviada", e["accion_html"])  # the repainted row offers the change while the trip is open (4a)
+		self.assertEqual((e["estado_txt"], e["form_oculto"], e["temporizadores"]), ("Con ofertas", False, 1))  # the close waits for its 1.2 s
 		self.assertIn("enviada", e["msg"])
+		self.assertTrue(s["cerrado_tras_enviar"]["form_oculto"])  # nothing else opened: the timer closes the form
+		# 4b: a bid, then "Cotizar" on the next quote and a price typed before the delayed close fires: the form stays, with the price
+		c = s["carrera"]
+		self.assertEqual((c["form_oculto"], c["viaje_txt"], c["tarifa_valor"], c["temporizadores"]), (False, otra.viaje, "2000", 0))
+		# 4a: "Modificar cotización enviada" opens the form for that trip in its mode, the price empty; the same endpoint updates the bid
+		m = s["modificar"]
+		self.assertEqual((m["form_oculto"], m["viaje_txt"], m["modo_oculto"], m["boton_txt"], m["tarifa_valor"]), (False, enviada.viaje, False, "Actualizar cotización", ""))
+		m = s["modificado"]
+		self.assertEqual((m["llamadas"], m["args"][0]["viaje"], m["args"][0]["tarifa"]), (["enfa_marketplace.api.cotizaciones.cotizar"], enviada.viaje, "1200"))
+		self.assertIn("actualizada", m["msg"])
+		self.assertIn("Modificar cotización enviada", m["accion_html"])
+		self.assertTrue(s["cerrado_tras_modificar"]["form_oculto"])
 		self.assertTrue(s["cancelado"]["form_oculto"])
 
 

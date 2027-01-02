@@ -3,7 +3,8 @@
 // inline script of /transportista/<slug>/flete/<viaje> under node with a minimal DOM and a frappe.call stub, replays the F3
 // scenario of Comet's PR #22 review (a typed cost row must survive "Guardar datos"; Asignar and Avanzar must ask before
 // reloading) and the 2C carries a–c of instructions-27010101 (an amount typed while the save runs, Caja typed but not saved,
-// a new row removed again), and prints what happened as JSON. Never shipped to the browser.
+// a new row removed again) plus the 2E carries 6 / 7 of instructions-27010108 (Caja typed while the save runs, undone by hand),
+// and prints what happened as JSON. Never shipped to the browser.
 //
 //   node flete_arnes.js <pagina.js> <entrada.json>     entrada = {"ids": [ids present in the page], "ocultos": [ids rendered hidden], "datos": the detail payload}
 "use strict";
@@ -165,4 +166,18 @@ foto("caja_guardada", { caja_servidor: servidor.caja });
 llamadas.length = 0;
 elemento("fd-asignar").fire("click");
 foto("asignar_tras_guardar");
+// 10. (2E carry 6, instructions-27010108) Caja typed while "Guardar datos" runs: the server holds the sent value, the input keeps
+//     the later one and the mark stays until the next save
+diferir = true; llamadas.length = 0;
+elemento("fd-caja").value = "CAJA-3"; elemento("fd-caja").fire("input");
+elemento("fd-guardar-datos").fire("click");
+elemento("fd-caja").value = "CAJA-4"; elemento("fd-caja").fire("input");
+pendientes.splice(0).forEach((fn) => fn());
+diferir = false;
+foto("caja_editada_durante_guardado", { caja_servidor: servidor.caja, caja_input: elemento("fd-caja").value });
+// 11. (2E carry 7) undoing by hand clears the mark; typing again sets it
+elemento("fd-caja").value = "CAJA-3"; elemento("fd-caja").fire("input");
+foto("caja_deshecha");
+elemento("fd-caja").value = "CAJA-5"; elemento("fd-caja").fire("input");
+foto("caja_retecleada");
 process.stdout.write(JSON.stringify(salida));
