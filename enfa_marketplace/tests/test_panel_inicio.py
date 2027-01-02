@@ -322,6 +322,15 @@ class TestDashboard(BaseInicio):
 		b = self.bloque(self.html(USUARIO_T1, self.ruta_admin), "inicio-rentabilidad")
 		for marca in ("sin fechas ni km; no se puede prorratear", "1 viaje(s) con gastos sin fechas ni km", "(sin fijos)", 'id="inicio-rentabilidad-sin-prorrateo"', self.moneda(300)):
 			self.assertIn(marca, b, marca)
+		# the advice is one the carrier can follow: the unload date-time of the trip page does not feed the proration, the
+		# delivery date (set when the trip is marked Entregado) does
+		self.assertIn("que se registra al marcar el viaje como Entregado", b)
+		self.assertNotIn("en el detalle del flete", b)
+		frappe.db.set_value("Viaje", otro.name, {"fecha_carga_hora": f"{otro.fecha} 08:00:00", "fecha_descarga_hora": f"{otro.fecha} 18:00:00"})
+		self.assertEqual(self.inicio()["rentabilidad"]["sin_prorrateo"], 1)
+		frappe.db.set_value("Viaje", otro.name, "fecha_entrega", otro.fecha)
+		self.assertEqual(self.inicio()["rentabilidad"]["sin_prorrateo"], 0)
+		frappe.db.set_value("Viaje", otro.name, "fecha_entrega", None)
 		# the km fallback is flagged; the cap counts by query and says it truncates
 		frappe.db.set_value("Viaje", otro.name, {"distancia_km": 600, "fecha_entrega": None})
 		self.gastos_viaje(otro, [{"concepto": "Casetas", "importe": 300}])

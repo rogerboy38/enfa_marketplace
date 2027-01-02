@@ -164,7 +164,7 @@ def seccion_inicio():
 				"texto": _("Ingreso por viaje menos los gastos del viaje y la parte proporcional de tus costos fijos, solo en los viajes con gastos capturados."),
 				"vacio": _("Sin gastos capturados: la rentabilidad aparece cuando capturas los gastos de un viaje en el detalle del flete. Nunca se estima con datos de la plataforma."),
 				# review note a of PR #24: a captured trip without dates or km has no figure, and the block says why
-				"sin_prorrateo": _("{0} viaje(s) con gastos sin fechas ni km: los costos fijos no se pueden prorratear y no hay rentabilidad. Captura la fecha de entrega o los km del viaje en el detalle del flete."),
+				"sin_prorrateo": _("{0} viaje(s) con gastos sin fechas ni km: los costos fijos no se pueden prorratear y no hay rentabilidad. Aparece con la fecha de entrega, que se registra al marcar el viaje como Entregado."),
 				"sin_fijos": _("sin fijos"),
 			},
 			# the link always; the iframe text only while inicio.PETRO_IFRAME_HABILITADO is on (PR #24 review: the provider
