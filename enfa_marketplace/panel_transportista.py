@@ -22,9 +22,10 @@ private file never renders as a broken image. The user block reads `User.full_na
 Phase 2A shipped the shell only. Phase 2B-2 (instructions-26123102) wires the Fletes sections to the live lists and the
 Kanban (fletes.py) and adds the flete detail page /transportista/<slug>/flete/<viaje>; Phase 2C (instructions-27010101)
 makes Cotizaciones Abiertas live (cotizaciones.py: the carrier's own open quotes with their channel and the "Cotizar"
-action); Inicio and Gastos stay placeholders (2D / 2E). The menu keeps the owner's labels; for a user with several
-carriers, or for staff viewing a carrier, the Viajes Abiertos and Cotizar Viaje links carry ?slug= so the stock page and
-the bid form know which carrier acts."""
+action); Phase 2D (instructions-27010104) makes Inicio a live dashboard (inicio.py: the day's summary, profitability
+only with captured costs, the PETROIntelligence fuel link, its iframe behind a flag); Gastos stays a placeholder (2E). The menu keeps the owner's
+labels; for a user with several carriers, or for staff viewing a carrier, the Viajes Abiertos and Cotizar Viaje links
+carry ?slug= so the stock page and the bid form know which carrier acts."""
 
 import re
 
@@ -138,12 +139,44 @@ def menu(slug, con_slug=False):
 
 
 def secciones():
-	"""Placeholder sections of the shell (later phases: Inicio in 2D, Gastos in 2D / 2E): what each block will show, no
-	data yet. Cotizaciones Abiertas is live since Phase 2C (seccion_cotizaciones, cotizaciones.py)."""
+	"""Placeholder sections of the shell (later phases: Gastos in 2E): what the block will show, no data yet. Cotizaciones
+	Abiertas is live since Phase 2C (seccion_cotizaciones, cotizaciones.py) and Inicio since Phase 2D (seccion_inicio,
+	inicio.py)."""
 	return [
-		{"id": "inicio", "titulo": _("Inicio"), "texto": _("Resumen del día: cotizaciones abiertas, fletes de hoy, en curso ahora, terminados recientes y rentabilidad cuando haya gastos capturados.")},
 		{"id": "gastos", "titulo": _("Gastos"), "texto": _("Costos fijos del transportista y gastos por viaje; la rentabilidad se calcula solo cuando hay gastos.")},
 	]
+
+
+def seccion_inicio():
+	"""The Inicio dashboard block (Phase 2D): title, lead text and, per sub-block, its title, lead text and empty state;
+	the figures come from inicio.resumen."""
+	return {
+		"id": "inicio",
+		"titulo": _("Inicio"),
+		"texto": _("Resumen del día: cotizaciones abiertas, fletes de hoy, en curso ahora, terminados recientes y rentabilidad cuando haya gastos capturados."),
+		"bloques": {
+			"cotizaciones": {"titulo": _("Cotizaciones abiertas"), "vacio": _("No tienes cotizaciones abiertas.")},
+			"hoy": {"titulo": _("Fletes de hoy"), "texto": _("Viajes en espera con carga programada para hoy (la fecha y hora de carga que capturaste; si no hay, la fecha del viaje)."), "vacio": _("Hoy no tienes cargas programadas.")},
+			"curso": {"titulo": _("En curso ahora"), "texto": _("Viajes en camino, con su estado operativo."), "vacio": _("No tienes viajes en curso.")},
+			"terminados": {"titulo": _("Terminados recientes"), "texto": _("Viajes entregados o cerrados en los últimos {0} días; las incidencias van marcadas."), "vacio": _("Sin viajes terminados en los últimos {0} días.")},
+			"rentabilidad": {
+				"titulo": _("Rentabilidad"),
+				"texto": _("Ingreso por viaje menos los gastos del viaje y la parte proporcional de tus costos fijos, solo en los viajes con gastos capturados."),
+				"vacio": _("Sin gastos capturados: la rentabilidad aparece cuando capturas los gastos de un viaje en el detalle del flete. Nunca se estima con datos de la plataforma."),
+				# review note a of PR #24: a captured trip without dates or km has no figure, and the block says why
+				"sin_prorrateo": _("{0} viaje(s) con gastos sin fechas ni km: los costos fijos no se pueden prorratear y no hay rentabilidad. Aparece con la fecha de entrega, que se registra al marcar el viaje como Entregado."),
+				"sin_fijos": _("sin fijos"),
+			},
+			# the link always; the iframe text only while inicio.PETRO_IFRAME_HABILITADO is on (PR #24 review: the provider
+			# answers 403 to framed price requests until it authorises our domains)
+			"combustible": {
+				"titulo": _("Combustible · promedio nacional"),
+				"texto": _("Precios promedio nacionales de gasolina regular, premium y diésel publicados por PETROIntelligence (fuente externa; se abre en una pestaña nueva)."),
+				"texto_embebido": _("Precios promedio nacionales de gasolina regular, premium y diésel publicados por PETROIntelligence (fuente externa; se muestra tal cual)."),
+				"abrir": _("Abrir en PETROIntelligence"),
+			},
+		},
+	}
 
 
 def seccion_cotizaciones():

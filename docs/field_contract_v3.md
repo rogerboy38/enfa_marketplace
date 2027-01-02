@@ -581,3 +581,22 @@ No field, DocType, fixture, Web Form or Single value added or changed. Fields th
 | `Vehicle.custom_transportista` | the inline form's vehicle options and the bid's vehicle check | the carrier's own vehicles only; another carrier's vehicle → 400 |
 
 Rules added: a lone surrogate in `viaje`, `slug` or `vehiculo` of `portal.comision_para_tarifa` → 400 before any lookup (flag on or off); the Cotizar Viaje web form's folder script passes `?slug=` to its option endpoints and the fee preview and returns to `/viajes-abiertos?slug=…` (no Web Form change); the flete detail's unsaved-changes mark covers Caja and the dates ("Datos sin guardar") and follows the real difference from the saved cost rows.
+
+
+## 15. Carrier admin workspace, Phase 2D: field-contract deltas (2027-01-01, `feat/carrier-admin-inicio`; tech spec 22)
+
+No field, DocType, fixture, Web Form or Single value added or changed; nothing is written. Fields the Inicio dashboard reads (all existing):
+
+| Field | Read for | Rule |
+|---|---|---|
+| `Viaje.transportista`, `cotizacion_aceptada`, `status`, `estado_operativo` | the buckets as query conditions (`inicio.condicion_bucket`, the twin of `fletes.bucket`: En espera / En curso / Terminado, Borrador and Cancelado excluded, legacy rows by status) | counts are queries, never a capped list's length |
+| `Viaje.fecha_carga_hora`, `fecha` | Fletes de hoy | the own loading date-time within today, else (no capture) the trip date today; no Carta Porte fallback |
+| `Viaje.fecha_cierre`, `fecha_entrega`, `fecha`, `hubo_incidencias`, `incidencia_tipo` | Terminados recientes | the last 30 days by `COALESCE(fecha_cierre, fecha_entrega, fecha)`; the incidencia badge when `hubo_incidencias` = Sí |
+| `Viaje.origen`, `destino`, `conductor`, `vehiculo`, `caja`, `modified`, `creation` | the rows | as in the 2B-2 lists; never `tarifa`, `comision_monto` or `precio_cliente` in a row |
+| `Gasto Viaje.importe` (child of `Viaje.gastos`) | the Rentabilidad gate | a trip counts with a row above zero (D3, F2); the count is a query |
+| `Viaje.tarifa`, `comision_monto`, `tier`, `distancia_km`, `fecha_entrega`; `Supplier.custom_gastos_fijos`, `Gasto Nomina Transportista`, `custom_km_por_dia`, `Portal User.custom_km_por_dia`, `ENFA Settings.km_por_dia_default` | `gastos.rentabilidad` per captured trip (19) | "Ingreso por viaje" = tarifa − comision_monto (Marketplace) or tarifa (Reseller); `tarifa` and the fee surface only while `Configuracion Plataforma.mostrar_comision_transportista` is on; never `precio_cliente`, `costo_cotizado`, `precio_cotizado` |
+| `Cotizacion Flete.*` of section 14 and `Viaje.status` of the quote's trip | Cotizaciones abiertas (count and newest) | a quote whose trip is Cancelado is out; hidden WhatsApp rows filtered before the limit (`cotizaciones.consulta`, `contar`) |
+
+External source: the PETROIntelligence page `https://petrointelligence.com/api/api_precios.html?consulta=nac`, opened through a new-tab link (`rel="noopener noreferrer"`). The iframe (`sandbox="allow-scripts allow-same-origin"`, titled, `referrerpolicy="strict-origin-when-cross-origin"`) renders only while `inicio.PETRO_IFRAME_HABILITADO` is on, after the provider authorises our domains (tech spec 16.7 and 22.7, review of PR #24): it then receives our origin as referrer, the only data of ours that leaves to it.
+
+Review fixes of PR #24 (2027-01-01, no field changed): the Rentabilidad payload carries, per row, `motivo` / `motivo_txt` / `costo_parcial` and, per block, `sin_calculo` / `sin_prorrateo` (a captured trip without dates or km cannot prorate its fixed costs; note a); the En curso count per state groups `estado_operativo` NULL and '' as one legacy group (note c).

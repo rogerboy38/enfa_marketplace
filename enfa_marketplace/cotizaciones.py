@@ -25,10 +25,17 @@ Adjudicado and appears in Fletes · En espera (2B), and the quote leaves this li
 
 Money: never precio_sugerido, costo_* or precio_cliente (the customer's prices) and never the customer's identity; the
 carrier's own bid shows only "Ingreso por viaje" (tarifa − comision_estimada) while Configuracion Plataforma
-.mostrar_comision_transportista is off, and tarifa + comision + ingreso when on (Option A, instructions-26123103)."""
+.mostrar_comision_transportista is off, and tarifa + comision + ingreso when on (Option A, instructions-26123103).
+
+Phase 2D carries (instructions-27010104): a quote whose trip is Cancelado is out of the list and the count (the trip's
+cancellation never moves the quote's estado, so such rows used to stay with no action); the hidden WhatsApp rows are
+filtered in the query, before the row limit (once the bot stamps carrier slugs they could push real rows out of the 200);
+the count is a query (`contar`), never the length of the capped list."""
 
 import frappe
 from frappe import _
+from frappe.query_builder import Criterion, Order
+from frappe.query_builder.functions import Coalesce, Count
 from frappe.utils import cstr, flt, formatdate, get_datetime
 
 from enfa_marketplace import comisiones
@@ -39,6 +46,7 @@ from enfa_marketplace.portal import cotizaciones_cerradas
 ESTADOS_ABIERTOS = ("Enviada", "Cotizada")
 STATUS_VIAJE_ABIERTO = "Abierto"
 STATUS_OFERTA_ABIERTA = "Enviada"
+STATUS_VIAJE_CANCELADO = "Cancelado"  # 2D carry: a cancelled trip's quote stays Enviada / Cotizada but is out of the list and the count
 CANAL_WIDGET, CANAL_WHATSAPP, CANAL_PORTAL = "Widget", "WhatsApp", "Portal"
 CANALES = (CANAL_WIDGET, CANAL_WHATSAPP, CANAL_PORTAL)  # Cotizacion Flete.custom_origen_publico options
 ETIQUETAS_CANAL = {CANAL_WIDGET: "Plugin", CANAL_WHATSAPP: "WhatsApp", CANAL_PORTAL: "Portal"}
@@ -172,31 +180,54 @@ def fila(r, c, viaje=None, oferta=None, mostrar_comision=None):
 	)
 
 
-def listar(supplier, plan=None, mostrar_comision=None):
-	"""(rows, truncated) of the carrier's open quotes, newest first; WhatsApp rows only when Source B is enabled."""
-	slug = frappe.db.get_value("Supplier", supplier, "custom_slug") if supplier else None
+def _slug(supplier):
+	return frappe.db.get_value("Supplier", supplier, "custom_slug") if supplier else None
+
+
+def consulta(slug, ver_whatsapp):
+	"""(query, CF) of the carrier's open quotes: submitted, the carrier's slug, estado Enviada / Cotizada, without a trip or
+	with a trip that is not Cancelado (2D carry), and the WhatsApp rows filtered here, before any limit (2D carry; the
+	derivation rule yields WhatsApp only from the stamp, so the column test is exact)."""
+	CF = frappe.qb.DocType("Cotizacion Flete")
+	V = frappe.qb.DocType("Viaje")
+	q = (
+		frappe.qb.from_(CF)
+		.left_join(V)
+		.on(V.name == CF.viaje)
+		.where((CF.docstatus == 1) & (CF.custom_transportista_slug == slug) & CF.estado.isin(list(ESTADOS_ABIERTOS)))
+		.where(Criterion.any([V.name.isnull(), V.status != STATUS_VIAJE_CANCELADO]))
+	)
+	if not ver_whatsapp:
+		q = q.where(Coalesce(CF.custom_origen_publico, "") != CANAL_WHATSAPP)
+	return q, CF
+
+
+def contar(supplier, plan=None):
+	"""The exact count of the carrier's open quotes as the list shows them (a query, never a capped list's length)."""
+	slug = _slug(supplier)
+	if not slug:
+		return 0
+	q, CF = consulta(slug, whatsapp_habilitado(plan or plan_de(supplier)))
+	filas_ = q.select(Count(CF.name)).run()
+	return int(filas_[0][0]) if filas_ else 0
+
+
+def listar(supplier, plan=None, mostrar_comision=None, limite=None):
+	"""(rows, at the limit) of the carrier's open quotes, newest first, `limite` rows at most (MAX_COTIZACIONES); the
+	WhatsApp rows only when Source B is enabled, filtered before the limit."""
+	slug = _slug(supplier)
 	if not slug:
 		return [], False
+	limite = limite or MAX_COTIZACIONES
 	plan = plan or plan_de(supplier)
-	ver_whatsapp = whatsapp_habilitado(plan)
 	if mostrar_comision is None:
 		mostrar_comision = comisiones.mostrar_comision_transportista()
-	rows = frappe.get_all(
-		"Cotizacion Flete",
-		filters={"docstatus": 1, "custom_transportista_slug": slug, "estado": ["in", list(ESTADOS_ABIERTOS)]},
-		fields=list(CAMPOS),
-		order_by="creation desc",
-		limit=MAX_COTIZACIONES,
-	)
+	q, CF = consulta(slug, whatsapp_habilitado(plan))
+	rows = q.select(*[getattr(CF, c) for c in CAMPOS]).orderby(CF.creation, order=Order.desc).limit(limite).run(as_dict=True)
 	viajes = _viajes([r.viaje for r in rows if r.viaje])
 	ofertas = _mis_ofertas(supplier, list(viajes))
-	salida = []
-	for r in rows:
-		c = canal(r.custom_origen_publico, r.custom_transportista_slug)
-		if c == CANAL_WHATSAPP and not ver_whatsapp:
-			continue  # Source B hidden: a Free plan, or the flag off for everyone
-		salida.append(fila(r, c, viajes.get(r.viaje), ofertas.get(r.viaje), mostrar_comision))
-	return salida, len(rows) >= MAX_COTIZACIONES
+	salida = [fila(r, canal(r.custom_origen_publico, r.custom_transportista_slug), viajes.get(r.viaje), ofertas.get(r.viaje), mostrar_comision) for r in rows]
+	return salida, len(rows) >= limite
 
 
 def filas(supplier):
@@ -223,12 +254,13 @@ def resumen(supplier):
 	"""Everything the Cotizaciones Abiertas block needs, for one carrier."""
 	plan = plan_de(supplier)
 	mostrar = comisiones.mostrar_comision_transportista()
-	lista, truncado = listar(supplier, plan, mostrar)
+	lista, _al_limite = listar(supplier, plan, mostrar)
+	total = contar(supplier, plan)  # a query: the list above is capped
 	return {
 		"supplier": supplier,
 		"plan": plan,
 		"filas": lista,
-		"total": len(lista),
+		"total": total,
 		"ultima": lista[0] if lista else None,
 		"canales": [{"canal": c, "etiqueta": etiqueta_canal(c)} for c in canales_visibles(plan)],
 		"whatsapp_visible": whatsapp_habilitado(plan),
@@ -236,7 +268,7 @@ def resumen(supplier):
 		"estados": list(ESTADOS_ABIERTOS),
 		"vehiculos": vehiculos(supplier),
 		"maximo": MAX_COTIZACIONES,
-		"truncado": truncado,
+		"truncado": total > len(lista),
 	}
 
 

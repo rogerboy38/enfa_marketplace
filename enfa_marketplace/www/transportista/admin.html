@@ -49,9 +49,6 @@
   .ws-canal { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); white-space: nowrap; margin-right: 4px; }
   .ws-canal--widget { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
   .ws-canal--whatsapp { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
-  .ws-estado--cot-enviada { background: var(--soft); color: var(--muted); border-color: var(--line); }
-  .ws-estado--cot-cotizada { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
-  .ws-badge--ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
   .ws-muted { color: var(--muted); }
   .ws-ultima { margin-top: 8px !important; font-size: 13px; color: var(--ink) !important; }
   .ws-nota { margin-top: 10px !important; font-size: 12px; }
@@ -80,6 +77,37 @@
   .ws-sub-estado { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
   .ws-sub-estado--cerrar_pendiente { background: #fffbeb; color: #a16207; border-color: #fde68a; }
   .ws-sub-estado--cerrado { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+  /* modifiers after their base rules (2D carry: .ws-badge--ok and .ws-estado--cot-* were declared before .ws-badge /
+     .ws-estado with equal specificity, so the base colours won and Cotizado never rendered green) */
+  .ws-badge.ws-badge--ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+  .ws-badge.ws-badge--inc { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+  .ws-estado.ws-estado--cot-enviada { background: var(--soft); color: var(--muted); border-color: var(--line); }
+  .ws-estado.ws-estado--cot-cotizada { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+  /* Inicio dashboard (Phase 2D) */
+  .ws-fecha { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 6px; }
+  .ws-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 10px; margin-top: 12px; }
+  .ws-kpi { display: grid; gap: 4px; align-content: start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); color: var(--ink); min-width: 0; }
+  .ws-kpi:hover { border-color: #fed7aa; background: #fff7ed; }
+  .ws-kpi-n { font-size: 26px; font-weight: 800; line-height: 1; }
+  .ws-kpi-t { font-size: 13px; font-weight: 700; }
+  .ws-kpi-s { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  /* one column at every width (PR #24 review, note d): the 300 px minimum track overflowed the 256 px of card content
+     at 360 px (blocks past the card's right border) and two 390 px columns at 1280 px left the En curso, Terminados and
+     Rentabilidad tables scrolling sideways; each table keeps its own .ws-scroll wrapper for the widths where it still
+     cannot fit (measured in headless Chromium, tech spec 22.7) */
+  .ws-bloques { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; }
+  .ws-bloque { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+  .ws-bloque .ws-badge--inc { white-space: normal; }
+  .ws-motivo { display: block; white-space: normal; font-weight: 400; }
+  .ws-bloque--ancho { grid-column: 1 / -1; }
+  .ws-bloque h3 { font-size: 14px; font-weight: 700; margin: 0 0 4px; }
+  .ws-bloque p { margin: 0; font-size: 12px; color: var(--muted); }
+  .ws-bloque .ws-table { font-size: 12px; }
+  .ws-rent { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .ws-rent b { display: block; font-size: 16px; color: var(--ink); }
+  .ws-rent b.neg { color: #b91c1c; }
+  .ws-iframe { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; }
+  .ws-iframe iframe { display: block; width: 100%; height: 280px; border: 0; }
   .ws-vista { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
   .ws-vista button { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 13px; font-weight: 600; cursor: pointer; color: var(--muted); }
   .ws-vista button.on { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
@@ -171,7 +199,135 @@
     </header>
 
     <div class="ws-cards">
-      {% for s in secciones if s.id != "gastos" %}{{ placeholder(s) }}{% endfor %}
+      {# Inicio (Phase 2D, instructions-27010104): the day's summary on the carrier's own data (inicio.py). Counts are
+         queries, never a capped list's length; each list is capped and says so; Rentabilidad only on trips with captured
+         per-trip costs (the empty state otherwise, never a fake number; never precio_cliente); the PETROIntelligence
+         national average as a new-tab link (the sandboxed iframe stays behind inicio.PETRO_IFRAME_HABILITADO until the
+         provider authorises our domains: framed, its price requests answer 403, PR #24 review). Not here (owner): the
+         page's status / verification badge and the cotizador copy-link block. #}
+      <section class="ws-card ws-card--wide ws-inicio" id="inicio" data-hoy="{{ inicio.hoy | e }}">
+        <h2>{{ seccion_inicio.titulo | e }} <span class="ws-fecha">{{ inicio.hoy_txt | e }}</span></h2>
+        <p>{{ seccion_inicio.texto | e }}</p>
+        <div class="ws-kpis">
+          <a class="ws-kpi" id="inicio-cotizaciones" href="#cotizaciones">
+            <span class="ws-kpi-n">{{ inicio.cotizaciones.total }}</span><span class="ws-kpi-t">{{ seccion_inicio.bloques.cotizaciones.titulo | e }}</span>
+            {% if inicio.cotizaciones.ultima %}<span class="ws-kpi-s">{{ _("Última") }}: <strong>{{ inicio.cotizaciones.ultima.folio | e }}</strong> · {{ inicio.cotizaciones.ultima.origen | e }} → {{ inicio.cotizaciones.ultima.destino | e }} · {{ inicio.cotizaciones.ultima.creado | e }} <span class="ws-canal ws-canal--{{ inicio.cotizaciones.ultima.canal | lower }}">{{ inicio.cotizaciones.ultima.canal_etiqueta | e }}</span></span>
+            {% else %}<span class="ws-kpi-s">{{ seccion_inicio.bloques.cotizaciones.vacio | e }}</span>{% endif %}
+            <span class="ws-kpi-s">{{ _("Canales") }}: {% for c in inicio.cotizaciones.canales %}<span class="ws-canal ws-canal--{{ c.canal | lower }}">{{ c.etiqueta | e }}</span>{% endfor %}</span>
+          </a>
+          <a class="ws-kpi" id="inicio-hoy-kpi" href="#inicio-hoy"><span class="ws-kpi-n">{{ inicio.fletes_hoy.total }}</span><span class="ws-kpi-t">{{ seccion_inicio.bloques.hoy.titulo | e }}</span><span class="ws-kpi-s">{{ _("En espera con carga el") }} {{ inicio.hoy_txt | e }}</span></a>
+          <a class="ws-kpi" id="inicio-curso-kpi" href="#inicio-curso"><span class="ws-kpi-n">{{ inicio.en_curso.total }}</span><span class="ws-kpi-t">{{ seccion_inicio.bloques.curso.titulo | e }}</span><span class="ws-kpi-s">{% for e in inicio.en_curso.por_estado %}{{ e.estado | e }}: {{ e.n }}{% if not loop.last %} · {% endif %}{% else %}{{ seccion_inicio.bloques.curso.vacio | e }}{% endfor %}</span></a>
+          <a class="ws-kpi" id="inicio-terminados-kpi" href="#inicio-terminados"><span class="ws-kpi-n">{{ inicio.terminados.total }}</span><span class="ws-kpi-t">{{ seccion_inicio.bloques.terminados.titulo | e }}</span><span class="ws-kpi-s">{{ _("Últimos {0} días").format(inicio.terminados.dias) }} · {{ _("con incidencias") }}: {{ inicio.terminados.con_incidencias }}</span></a>
+        </div>
+        <div class="ws-bloques">
+          <div class="ws-bloque" id="inicio-hoy">
+            <h3>{{ seccion_inicio.bloques.hoy.titulo | e }} <span class="ws-count">{{ inicio.fletes_hoy.total }}</span></h3>
+            <p>{{ seccion_inicio.bloques.hoy.texto | e }}</p>
+            {% if inicio.fletes_hoy.filas %}
+            <div class="ws-scroll"><table class="ws-table">
+              <thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Carga") }}</th><th>{{ _("Conductor") }}</th><th>{{ _("Unidad") }}</th></tr></thead>
+              <tbody>
+              {% for f in inicio.fletes_hoy.filas %}
+              <tr data-viaje="{{ f.viaje | e }}">
+                <td><a class="ws-viaje" href="{{ flete_url_base | e }}{{ f.viaje | urlencode }}">{{ f.viaje | e }}</a></td>
+                <td>{{ f.origen | e }} → {{ f.destino | e }}</td>
+                <td>{% if f.carga_txt %}{{ f.carga_txt | e }}{% else %}{{ f.fecha_txt | e }} <small class="ws-muted">({{ _("fecha del viaje") }})</small>{% endif %}</td>
+                <td>{% if f.conductor_nombre %}{{ f.conductor_nombre | e }}{% elif f.badge %}<span class="ws-badge">{{ f.badge | e }}</span>{% else %}—{% endif %}</td>
+                <td>{% if f.vehiculo %}{{ f.vehiculo | e }}{% else %}—{% endif %}{% if f.caja %} · {{ f.caja | e }}{% endif %}</td>
+              </tr>
+              {% endfor %}
+              </tbody>
+            </table></div>
+            {% if inicio.fletes_hoy.truncado %}<p class="ws-empty">{{ _("Se muestran {0} de {1}.").format(inicio.fletes_hoy.filas | length, inicio.fletes_hoy.total) }}</p>{% endif %}
+            {% else %}<p class="ws-empty">{{ seccion_inicio.bloques.hoy.vacio | e }}</p>{% endif %}
+          </div>
+          <div class="ws-bloque" id="inicio-curso">
+            <h3>{{ seccion_inicio.bloques.curso.titulo | e }} <span class="ws-count">{{ inicio.en_curso.total }}</span></h3>
+            <p>{{ seccion_inicio.bloques.curso.texto | e }}</p>
+            {% if inicio.en_curso.filas %}
+            <div class="ws-scroll"><table class="ws-table">
+              <thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Estado") }}</th><th>{{ _("Conductor") }}</th><th>{{ _("Unidad") }}</th></tr></thead>
+              <tbody>
+              {% for f in inicio.en_curso.filas %}
+              <tr data-viaje="{{ f.viaje | e }}">
+                <td><a class="ws-viaje" href="{{ flete_url_base | e }}{{ f.viaje | urlencode }}">{{ f.viaje | e }}</a></td>
+                <td>{{ f.origen | e }} → {{ f.destino | e }}</td>
+                <td><span class="ws-estado">{{ f.estado_operativo | e }}</span></td>
+                <td>{% if f.conductor_nombre %}{{ f.conductor_nombre | e }}{% else %}—{% endif %}</td>
+                <td>{% if f.vehiculo %}{{ f.vehiculo | e }}{% else %}—{% endif %}{% if f.caja %} · {{ f.caja | e }}{% endif %}</td>
+              </tr>
+              {% endfor %}
+              </tbody>
+            </table></div>
+            {% if inicio.en_curso.truncado %}<p class="ws-empty">{{ _("Se muestran {0} de {1}.").format(inicio.en_curso.filas | length, inicio.en_curso.total) }}</p>{% endif %}
+            {% else %}<p class="ws-empty">{{ seccion_inicio.bloques.curso.vacio | e }}</p>{% endif %}
+          </div>
+          <div class="ws-bloque" id="inicio-terminados">
+            <h3>{{ seccion_inicio.bloques.terminados.titulo | e }} <span class="ws-count">{{ inicio.terminados.total }}</span></h3>
+            <p>{{ seccion_inicio.bloques.terminados.texto.format(inicio.terminados.dias) | e }}</p>
+            {% if inicio.terminados.filas %}
+            <div class="ws-scroll"><table class="ws-table">
+              <thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Cierre") }}</th><th>{{ _("Incidencias") }}</th></tr></thead>
+              <tbody>
+              {% for f in inicio.terminados.filas %}
+              <tr data-viaje="{{ f.viaje | e }}">
+                <td><a class="ws-viaje" href="{{ flete_url_base | e }}{{ f.viaje | urlencode }}">{{ f.viaje | e }}</a></td>
+                <td>{{ f.origen | e }} → {{ f.destino | e }}</td>
+                <td>{{ f.fin_txt | e }}</td>
+                <td>{% if f.sub_estado %}<span class="ws-sub-estado ws-sub-estado--{{ f.sub_estado }}">{{ f.sub_estado_etiqueta | e }}</span>{% else %}—{% endif %}</td>
+                <td>{% if f.incidencia %}<span class="ws-badge ws-badge--inc">{{ f.incidencia_txt | e }}</span>{% else %}<span class="ws-muted">{{ _("Sin incidencias") }}</span>{% endif %}</td>
+              </tr>
+              {% endfor %}
+              </tbody>
+            </table></div>
+            {% if inicio.terminados.truncado %}<p class="ws-empty">{{ _("Se muestran {0} de {1}.").format(inicio.terminados.filas | length, inicio.terminados.total) }}</p>{% endif %}
+            {% else %}<p class="ws-empty">{{ seccion_inicio.bloques.terminados.vacio.format(inicio.terminados.dias) | e }}</p>{% endif %}
+          </div>
+          <div class="ws-bloque" id="inicio-rentabilidad">
+            <h3>{{ seccion_inicio.bloques.rentabilidad.titulo | e }}{% if not inicio.rentabilidad.sin_gastos %} <span class="ws-count">{{ inicio.rentabilidad.capturados }}</span>{% endif %}</h3>
+            <p>{{ seccion_inicio.bloques.rentabilidad.texto | e }}</p>
+            {% if inicio.rentabilidad.sin_gastos %}<p class="ws-empty">{{ seccion_inicio.bloques.rentabilidad.vacio | e }}</p>
+            {% else %}
+            {% set rent = inicio.rentabilidad %}
+            <div class="ws-rent">
+              <span>{{ rent.etiqueta_ingreso | e }}<b>{{ frappe.format_value(rent.ingreso, {"fieldtype": "Currency"}) if rent.ingreso is not none else "—" }}</b></span>
+              <span>{{ _("Costo") }}<b>{{ frappe.format_value(rent.costo, {"fieldtype": "Currency"}) if rent.costo is not none else "—" }}</b></span>
+              <span>{{ _("Rentabilidad") }}<b{% if rent.rentabilidad is not none and rent.rentabilidad < 0 %} class="neg"{% endif %}>{{ frappe.format_value(rent.rentabilidad, {"fieldtype": "Currency"}) if rent.rentabilidad is not none else "—" }}</b></span>
+              <span>{{ _("Margen") }}<b>{% if rent.margen_pct is not none %}{{ "%.1f" | format(rent.margen_pct) }} %{% else %}—{% endif %}</b></span>
+              <span>{{ _("Viajes con gastos") }}<b>{{ rent.considerados }} / {{ rent.capturados }}</b></span>
+            </div>
+            {% if rent.sin_prorrateo %}<p class="ws-empty" id="inicio-rentabilidad-sin-prorrateo">{{ seccion_inicio.bloques.rentabilidad.sin_prorrateo.format(rent.sin_prorrateo) | e }}</p>{% endif %}
+            <div class="ws-scroll"><table class="ws-table">
+              <thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th>{% if rent.mostrar_comision %}<th class="r">{{ _("Tarifa") }}</th><th class="r">{{ _("Comisión plataforma") }}</th>{% endif %}<th class="r">{{ rent.etiqueta_ingreso | e }}</th><th class="r">{{ _("Costo") }}</th><th class="r">{{ _("Rentabilidad") }}</th></tr></thead>
+              <tbody>
+              {% for f in rent.filas %}
+              <tr data-viaje="{{ f.viaje | e }}">
+                <td><a class="ws-viaje" href="{{ flete_url_base | e }}{{ f.viaje | urlencode }}">{{ f.viaje | e }}</a></td>
+                <td>{{ f.origen | e }} → {{ f.destino | e }}</td>
+                <td>{{ f.fecha_txt | e }}</td>
+                {% if rent.mostrar_comision %}<td class="r">{{ frappe.format_value(f.tarifa, {"fieldtype": "Currency"}) if f.tarifa is not none else "—" }}</td><td class="r">{{ frappe.format_value(f.comision_monto, {"fieldtype": "Currency"}) if f.comision_monto is not none else "—" }}</td>{% endif %}
+                <td class="r">{{ frappe.format_value(f.ingreso, {"fieldtype": "Currency"}) if f.ingreso is not none else "—" }}</td>
+                <td class="r">{{ frappe.format_value(f.costo, {"fieldtype": "Currency"}) if f.costo is not none else "—" }}{% if f.nota_prorrateo %} <small class="ws-muted">*</small>{% endif %}{% if f.costo_parcial %} <small class="ws-muted">({{ seccion_inicio.bloques.rentabilidad.sin_fijos | e }})</small>{% endif %}</td>
+                <td class="r">{% if f.rentabilidad is not none %}{{ frappe.format_value(f.rentabilidad, {"fieldtype": "Currency"}) }}{% else %}—{% if f.motivo_txt %}<small class="ws-muted ws-motivo">{{ f.motivo_txt | e }}</small>{% endif %}{% endif %}</td>
+              </tr>
+              {% endfor %}
+              </tbody>
+            </table></div>
+            {% if rent.estimado_por_km %}<p class="ws-empty">* {{ _("Costos fijos estimados por km (faltan fechas del viaje).") }}</p>{% endif %}
+            {% if rent.truncado %}<p class="ws-empty">{{ _("Se calculan los {0} viajes con gastos más recientes de {1}.").format(rent.filas | length, rent.capturados) }}</p>{% endif %}
+            {% endif %}
+          </div>
+          {# the provider's page opens in a new tab; the iframe renders only while inicio.PETRO_IFRAME_HABILITADO is on (PR #24
+             review: framed, the provider answers 403 to the price requests until it authorises our domains; when on, the
+             iframe sends our origin as referrer, which is what the provider authorises) #}
+          <div class="ws-bloque ws-bloque--ancho" id="inicio-combustible">
+            <h3>{{ seccion_inicio.bloques.combustible.titulo | e }}</h3>
+            <p>{% if inicio.combustible.iframe %}{{ seccion_inicio.bloques.combustible.texto_embebido | e }}{% else %}{{ seccion_inicio.bloques.combustible.texto | e }}{% endif %}</p>
+            {% if inicio.combustible.iframe %}<div class="ws-iframe"><iframe src="{{ inicio.combustible.url | e }}" title="{{ inicio.combustible.titulo | e }}" loading="lazy" sandbox="{{ inicio.combustible.sandbox | e }}" referrerpolicy="{{ inicio.combustible.referrer | e }}"></iframe></div>{% endif %}
+            <p class="ws-nota ws-muted">{{ inicio.combustible.etiqueta | e }} · {{ _("Fuente") }}: {{ inicio.combustible.fuente | e }} · <a class="ws-pill" id="inicio-combustible-abrir" href="{{ inicio.combustible.url | e }}" target="_blank" rel="noopener noreferrer">{{ seccion_inicio.bloques.combustible.abrir | e }} ↗</a></p>
+          </div>
+        </div>
+      </section>
 
       {# Cotizaciones Abiertas (Phase 2C, instructions-27010101): the carrier's own open quotes (Source A), channel-tagged; the
          WhatsApp channel (Source B) stays hidden behind the Pro key and the feature flag (cotizaciones.py); "Cotizar" places a
