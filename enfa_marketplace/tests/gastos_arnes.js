@@ -3,7 +3,8 @@
 // script of /transportista/<slug>/gastos under node with a minimal DOM and a frappe.call stub, replays the fixed-costs
 // scenario (the seven concepts with empty amounts, a typed amount, the save that sends only the rows with content, the
 // refresh from the server, the mark that clears when an edit is undone by hand and stays when an amount is typed while the
-// save runs, a row removed, a row added) and prints what happened as JSON. Never shipped to the browser.
+// save runs, a row removed, a row added, a save whose repaint from the server fails: the PR #25 review, instructions-27010201)
+// and prints what happened as JSON. Never shipped to the browser.
 //
 //   node gastos_arnes.js <pagina.js> <entrada.json>     entrada = {"ids": [ids present in the page], "ocultos": [ids rendered hidden], "datos": the page payload}
 "use strict";
@@ -65,7 +66,15 @@ function responder(method, args) {
 }
 let diferir = false;
 const pendientes = [];  // answers held back while `diferir` is on (the save in flight)
-const frappe = { call: ({ method, args }) => { llamadas.push({ method, args }); const d = new Deferred(); const respuesta = { message: responder(method, args) }; if (diferir && method === "enfa_marketplace.api.gastos.guardar_gastos_fijos") pendientes.push(() => d.resolve(respuesta)); else d.resolve(respuesta); return d; } };
+let fallarLectura = false;  // the next read of the rows fails: the save worked, the repaint did not (PR #25 review)
+const frappe = { call: ({ method, args }) => {
+  llamadas.push({ method, args });
+  const d = new Deferred();
+  if (fallarLectura && method === "enfa_marketplace.api.gastos.gastos_fijos") { fallarLectura = false; return d.reject({ _server_messages: "" }); }
+  const respuesta = { message: responder(method, args) };
+  if (diferir && method === "enfa_marketplace.api.gastos.guardar_gastos_fijos") pendientes.push(() => d.resolve(respuesta)); else d.resolve(respuesta);
+  return d;
+} };
 
 new Function("window", "document", "frappe", code)(window, document, frappe);
 
@@ -119,4 +128,14 @@ elemento("gf-add").fire("click");
 foto("agregada");
 quitar(7);
 foto("agregada_quitada");
+// 7. the save works but the repaint fails (PR #25 review): the message reports the save and the failed repaint, the sent rows
+//    count as saved (no mark), the next save repaints as usual
+llamadas.length = 0;
+teclear(1, "importe_mensual", "1700");
+fallarLectura = true;
+elemento("gf-guardar").fire("click");
+foto("guardado_sin_refresco");
+llamadas.length = 0;
+elemento("gf-guardar").fire("click");
+foto("tras_refresco_fallido", { tiene_1700: tabla.innerHTML.includes('value="1700"') });
 process.stdout.write(JSON.stringify(salida));

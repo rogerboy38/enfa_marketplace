@@ -554,7 +554,9 @@
 // on; the answer of a bid carries only "Ingreso por viaje" while the fee is hidden (Option A).
 // 2E carries (instructions-27010108): 4a a row with the carrier's own open bid offers "Modificar cotización enviada" (the same
 // endpoint updates that bid; the price starts empty, never prefilled); 4b the delayed close of the form after a bid never hides
-// a form opened since, so a price typed for the next quote is not lost.
+// a form opened since, so a price typed for the next quote is not lost. PR #25 review (instructions-27010201): the bid records
+// the form opening that sent it; an answer that arrives after another opening repaints the row but skips the message and the
+// close timer (an error then names its trip), so a late answer never touches the newer form or the price typed in it.
 (() => {
   const SLUG = {{ slug | tojson }};
   const form = document.getElementById("cotizar-form");
@@ -572,9 +574,10 @@
   const llamar = (method, args) => frappe.call({ method, type: "POST", args: Object.assign({}, args, { slug: SLUG }) });
   const msg = (t) => { $("cotizar-msg").textContent = t || ""; };
   const aviso = (html) => { const el = $("cotizar-aviso"); el.hidden = !html; el.innerHTML = html || ""; };
-  let viajeActual = null, timer = null, cierre = null, modificando = false;
+  let viajeActual = null, timer = null, cierre = null, modificando = false, apertura = 0;  // apertura counts the form openings (4b)
   function abrir(viaje, modificar) {
     clearTimeout(cierre); cierre = null;  // 4b: a pending close of the last bid never hides the form opened now
+    apertura += 1;  // 4b (PR #25 review): a bid answered after this opening leaves this form alone
     viajeActual = viaje; modificando = !!modificar;
     $("cotizar-viaje").textContent = viaje;
     $("cotizar-tarifa").value = ""; $("cotizar-obs").value = "";
@@ -587,7 +590,7 @@
   }
   document.querySelectorAll("button[data-cotizar]").forEach((b) => b.addEventListener("click", () => abrir(b.dataset.cotizar)));
   document.querySelectorAll("button[data-modificar]").forEach((b) => b.addEventListener("click", () => abrir(b.dataset.modificar, true)));  // 4a
-  $("cotizar-cancelar").addEventListener("click", () => { clearTimeout(cierre); cierre = null; form.hidden = true; viajeActual = null; });
+  $("cotizar-cancelar").addEventListener("click", () => { clearTimeout(cierre); cierre = null; form.hidden = true; viajeActual = null; apertura += 1; });
   function previsualizar() {
     const tarifa = parseFloat($("cotizar-tarifa").value);
     if (!viajeActual || !(tarifa > 0)) { aviso(""); return; }
@@ -621,14 +624,15 @@
     if (!(parseFloat(tarifa) > 0)) { msg("Indica una tarifa mayor que cero."); return; }
     if (!vehiculo) { msg("Elige un vehículo."); return; }
     const btn = $("cotizar-enviar"); btn.disabled = true; msg("Enviando…");
-    llamar("enfa_marketplace.api.cotizaciones.cotizar", { viaje: viajeActual, tarifa, vehiculo, observaciones: $("cotizar-obs").value })
+    const enviado = viajeActual, envio = apertura;  // 4b (PR #25 review): the trip and the form opening that send this bid
+    llamar("enfa_marketplace.api.cotizaciones.cotizar", { viaje: enviado, tarifa, vehiculo, observaciones: $("cotizar-obs").value })
       .then(({ message: r }) => {
+        pintaFila(r);  // the bid's row, whatever form is open now
+        if (apertura !== envio) return;  // 4b: another form was opened since; its message and its close are not this bid's
         msg(r.actualizada ? "Cotización actualizada." : "Cotización enviada.");
-        pintaFila(r);
-        const enviado = viajeActual;
-        cierre = setTimeout(() => { cierre = null; if (viajeActual === enviado) { form.hidden = true; viajeActual = null; } }, 1200);  // 4b
+        cierre = setTimeout(() => { cierre = null; if (apertura === envio) { form.hidden = true; viajeActual = null; } }, 1200);  // 4b
       })
-      .fail((err) => msg(errorDe(err)))
+      .fail((err) => msg((apertura !== envio ? `Cotización de ${enviado}: ` : "") + errorDe(err)))  // an error is never lost; it names its trip when another form is open
       .always(() => { btn.disabled = false; });
   });
 })();

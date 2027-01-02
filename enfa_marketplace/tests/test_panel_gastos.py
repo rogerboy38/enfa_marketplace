@@ -4,7 +4,8 @@
 """Carrier admin workspace, Phase 2E (instructions-27010108): the Gastos page /transportista/<slug>/gastos (access, the
 fixed-costs form that never prefills, the trips with their capture state), the live Gastos block and menu entry of /admin
 (no placeholder left), the read-only rule on closed trips as the page meets it, the 4a button of Cotizaciones Abiertas and
-the page script under node (tests/gastos_arnes.js). Every test rolls back."""
+the page script under node (tests/gastos_arnes.js); the review fixes of PR #25 (instructions-27010201: the staff correction paths
+on a closed trip proven, the save whose repaint fails). Every test rolls back."""
 
 import json
 import os
@@ -13,7 +14,7 @@ import tempfile
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, flt, now_datetime
 
 from enfa_marketplace import gastos as modelo_gastos
 from enfa_marketplace import inicio as modelo_inicio
@@ -195,6 +196,22 @@ class TestPaginaGastos(BaseGastos):
 		self.assertEqual(self.descargar(USUARIO_T1, cerrado.name, documentos[0]["name"])[0], "evidencia.pdf")
 		self.assertEqual(self.fijos([{"concepto": "Seguro", "importe_mensual": 30000}])["total_mensual"], 30000.0)
 		self.assertEqual(frappe.db.get_value("Viaje", cerrado.name, "status"), "Cerrado")
+		# staff corrections on the closed trip (23.4, PR #25 review): through the endpoint with the slug (an Info comment on the
+		# timeline) and through the Desk (System Manager saves the Viaje with its cost rows); the status and the closing stamps stay,
+		# the carrier still reads only
+		cerrado_por, fecha_cierre = frappe.db.get_value("Viaje", cerrado.name, ["cerrado_por", "fecha_cierre"])
+		notas = lambda: frappe.db.count("Comment", {"reference_doctype": "Viaje", "reference_name": cerrado.name, "comment_type": "Info"})
+		antes = notas()
+		r = self.como("Administrator", api_gastos.guardar_gastos_viaje, cerrado.name, json.dumps([{"concepto": "Viáticos", "importe": 450}]), SLUG)
+		self.assertEqual((r["ok"], r["filas"], notas()), (True, 1, antes + 1))
+		doc = frappe.get_doc("Viaje", cerrado.name)
+		self.assertEqual((doc.status, flt(doc.gastos[0].importe)), ("Cerrado", 450.0))
+		doc.gastos[0].importe = 475
+		doc.save()  # the Desk way, as Administrator: no endpoint, no ignore_permissions
+		doc = frappe.get_doc("Viaje", cerrado.name)
+		self.assertEqual((doc.status, flt(doc.gastos[0].importe), doc.cerrado_por, str(doc.fecha_cierre), modelo_gastos.variable_viaje(doc)), ("Cerrado", 475.0, cerrado_por, str(fecha_cierre), 475.0))
+		self.assertEqual({f["viaje"]: f["gastos_viaje"] for f in modelo.resumen(self.t1, SLUG)["viajes"]["filas"]}[cerrado.name], 475.0)
+		self.assertIn("Viaje cerrado — no se pueden modificar gastos", str(self.assert400(self.gastos_viaje, cerrado.name, [{"concepto": "Casetas", "importe": 1}])))
 		# Rentabilidad stays wired where it was: Inicio counts the two captured trips, the detail shows Costo from the rows
 		r = modelo_inicio.resumen(self.t1, USUARIO_T1)["rentabilidad"]
 		self.assertEqual((r["sin_gastos"], r["capturados"]), (False, 2))
@@ -223,7 +240,7 @@ class TestCarriesGastos(BaseGastos):
 		self.assertIn(f'data-cotizar="{sin_oferta.viaje}"', sec)
 		self.assertIn('id="cotizar-modo"', sec)
 		script = self.script_de(html, MARCA_SCRIPT_COTIZACIONES)
-		for marca in ("button[data-modificar]", "Actualizar cotización", "clearTimeout(cierre)", "viajeActual === enviado"):
+		for marca in ("button[data-modificar]", "Actualizar cotización", "clearTimeout(cierre)", "apertura === envio", "apertura !== envio"):  # 4b keyed on the form opening (PR #25 review)
 			self.assertIn(marca, script, marca)
 		# the row action uses the same endpoint, which updates the carrier's own open bid (never a second one)
 		antes = frappe.db.count("Cotizacion Transportista")
@@ -270,3 +287,12 @@ class TestScriptGastos(BaseGastos):
 		self.assertEqual((q["enviadas"], q["servidor"], q["filas"], q["con_importe"], q["sucio_visible"]), ([["Pagos", "1500"]], [["Pagos", 1500]], 7, 1, False))
 		# a row added then removed again: the table is as saved
 		self.assertEqual((s["agregada"]["filas"], s["agregada"]["sucio_visible"], s["agregada_quitada"]["filas"], s["agregada_quitada"]["sucio_visible"]), (8, True, 7, False))
+		# the save worked but the repaint failed (PR #25 review): the message reports the save and the failed repaint, never a failed
+		# save; the server holds the sent rows and the mark stays clear; the next save repaints as usual
+		f = s["guardado_sin_refresco"]
+		self.assertEqual((f["llamadas"], f["servidor"], f["sucio_visible"], f["msg"]), ([GUARDAR, LEER], [["Pagos", 1700]], False, ""))
+		self.assertIn("Costos fijos guardados; la tabla no se pudo actualizar", f["resultado"])
+		self.assertNotIn("No se pudieron guardar", f["resultado"])
+		t = s["tras_refresco_fallido"]
+		self.assertEqual((t["llamadas"], t["servidor"], t["sucio_visible"], t["con_importe"], t["tiene_1700"]), ([GUARDAR, LEER], [["Pagos", 1700]], False, 1, True))
+		self.assertIn("Costos fijos guardados.", t["resultado"])

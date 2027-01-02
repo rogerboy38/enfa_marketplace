@@ -188,7 +188,8 @@
 // without a saved row starts empty and a row left entirely empty is not sent, so only captured concepts persist; km/day is
 // not touched (omitted, the endpoint keeps it). Unsaved rows are marked as on the flete detail (F3): the mark is the
 // difference between the typed rows and the rows the server holds, so undoing by hand clears it and an amount typed while
-// the save runs keeps it until the next save.
+// the save runs keeps it until the next save. A save that succeeded while the repaint from the server failed says so (PR #25
+// review, instructions-27010201) instead of reporting a failed save, and the sent rows then count as saved.
 (() => {
   const D = {{ datos | tojson }};
   const SLUG = {{ slug | tojson }};
@@ -250,10 +251,11 @@
   if (guardar) guardar.addEventListener("click", () => {
     guardar.disabled = true; texto("gf-msg", "Guardando…"); caja("gf-resultado", "", "");
     const enviada = firma(filas);
+    let guardado = false;  // PR #25 review: a failure after this flips is a failed repaint, not a failed save
     frappe.call({ method: "enfa_marketplace.api.gastos.guardar_gastos_fijos", type: "POST", args: { slug: SLUG, filas: JSON.stringify(paraEnviar()) } })
-      .then(() => refrescar(enviada))
+      .then(() => { guardado = true; firmaGuardada = enviada; marcar(); return refrescar(enviada); })  // the sent rows are saved even if the repaint fails
       .then(() => { texto("gf-msg", ""); caja("gf-resultado", "ok", firma(filas) !== firmaGuardada ? "Costos guardados; hay cambios posteriores sin guardar." : "Costos fijos guardados."); })
-      .fail((err) => { texto("gf-msg", ""); caja("gf-resultado", "bad", esc(errorDe(err))); })
+      .fail((err) => { texto("gf-msg", ""); caja("gf-resultado", guardado ? "ok" : "bad", guardado ? "Costos fijos guardados; la tabla no se pudo actualizar. Recarga la página para verla al día." : esc(errorDe(err))); })
       .always(() => { guardar.disabled = false; });
   });
   pinta(); marcar();

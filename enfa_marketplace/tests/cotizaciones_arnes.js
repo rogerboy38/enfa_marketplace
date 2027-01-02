@@ -2,8 +2,9 @@
 // Test harness of the Cotizaciones Abiertas script of /transportista/<slug>/admin (tests/test_panel_cotizaciones.py,
 // Phase 2C; the 2E carries 4a / 4b of instructions-27010108): runs the page's inline script under node with a minimal DOM
 // (the inline bid form by id, the quote rows with their "Cotizar" or "Modificar cotización enviada" buttons), a frappe.call
-// stub and queued timers (the debounce of the fee preview and the delayed close of the form fire only when the scenario
-// says so), replays the bid scenario and prints what happened as JSON. Never shipped to the browser.
+// stub whose answers can be held back (a bid answered late, after the next quote was opened: the PR #25 review,
+// instructions-27010201) and queued timers (the debounce of the fee preview and the delayed close of the form fire only when
+// the scenario says so), replays the bid scenario and prints what happened as JSON. Never shipped to the browser.
 //
 //   node cotizaciones_arnes.js <pagina.js> <entrada.json>   entrada = {"ids": [ids in the page], "ocultos": [ids rendered hidden], "botones": [trip ids with a Cotizar button: the first is bid on, the second opened right after it (4b)], "modificar": [trip ids with the modify button (4a)], "comision": <answer of comision_para_tarifa>}
 "use strict";
@@ -81,7 +82,15 @@ function responder(method, args) {
   }
   return {};
 }
-const frappe = { call: ({ method, args }) => { llamadas.push({ method, args }); return new Deferred().resolve({ message: responder(method, args) }); } };
+let diferir = false;
+const pendientes = [];  // bids whose answer is held back while `diferir` is on: each answers (ok) or fails (error) when the scenario says
+const frappe = { call: ({ method, args }) => {
+  llamadas.push({ method, args });
+  const d = new Deferred(), respuesta = { message: responder(method, args) };
+  if (diferir && method === "enfa_marketplace.api.cotizaciones.cotizar") pendientes.push({ ok: () => d.resolve(respuesta), error: (e) => d.reject(e) });
+  else d.resolve(respuesta);
+  return d;
+} };
 // queued timers: the scenario decides when the debounce of the preview (400 ms) and the delayed close of the form (1.2 s) fire
 const temporizadores = [];
 let siguienteId = 0;
@@ -139,6 +148,48 @@ if (viaje) {
     correr();
     foto("carrera");
     elemento("cotizar-cancelar").fire("click");
+  }
+  // 5b. (4b, PR #25 review) the answer of a bid arrives after the carrier opened the next quote and typed its price: the bid's
+  //     row repaints, but no message and no close timer reach the newer form, and its price stays
+  if (otro) {
+    llamadas.length = 0;
+    filas[viaje].boton.fire("click");
+    elemento("cotizar-tarifa").value = "1000";
+    diferir = true;
+    form.fire("submit");
+    diferir = false;
+    foto("tardia_pendiente", { pendientes: pendientes.length });
+    filas[otro].boton.fire("click");
+    elemento("cotizar-tarifa").value = "2000";
+    foto("tardia_otro_abierto");
+    pendientes.splice(0).forEach((p) => p.ok());
+    foto("tardia_respondida", { accion_html: filas[viaje].accion.innerHTML, enviar_deshabilitado: elemento("cotizar-enviar").disabled });
+    correr();
+    foto("tardia_tras_correr");
+    // the same with an error answer: the message is shown and names the bid's trip; the newer form stays as it was
+    llamadas.length = 0;
+    filas[viaje].boton.fire("click");
+    elemento("cotizar-tarifa").value = "1000";
+    diferir = true;
+    form.fire("submit");
+    diferir = false;
+    filas[otro].boton.fire("click");
+    elemento("cotizar-tarifa").value = "2500";
+    pendientes.splice(0).forEach((p) => p.error({ _server_messages: JSON.stringify([JSON.stringify({ message: "Prueba de error" })]) }));
+    foto("tardia_error");
+    correr();
+    foto("tardia_error_tras_correr");
+    // and a late answer with no other opening behaves as an instant one: the message, then the close
+    llamadas.length = 0;
+    filas[viaje].boton.fire("click");
+    elemento("cotizar-tarifa").value = "1000";
+    diferir = true;
+    form.fire("submit");
+    diferir = false;
+    pendientes.splice(0).forEach((p) => p.ok());
+    foto("tardia_misma");
+    correr();
+    foto("tardia_misma_cerrada");
   }
   // 6. (4a) "Modificar cotización enviada" opens the form for that trip in its mode, the price empty; the same endpoint updates the bid
   if (modificar) {
