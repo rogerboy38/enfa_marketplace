@@ -600,3 +600,17 @@ No field, DocType, fixture, Web Form or Single value added or changed; nothing i
 External source: the PETROIntelligence page `https://petrointelligence.com/api/api_precios.html?consulta=nac`, opened through a new-tab link (`rel="noopener noreferrer"`). The iframe (`sandbox="allow-scripts allow-same-origin"`, titled, `referrerpolicy="strict-origin-when-cross-origin"`) renders only while `inicio.PETRO_IFRAME_HABILITADO` is on, after the provider authorises our domains (tech spec 16.7 and 22.7, review of PR #24): it then receives our origin as referrer, the only data of ours that leaves to it.
 
 Review fixes of PR #24 (2027-01-01, no field changed): the Rentabilidad payload carries, per row, `motivo` / `motivo_txt` / `costo_parcial` and, per block, `sin_calculo` / `sin_prorrateo` (a captured trip without dates or km cannot prorate its fixed costs; note a); the En curso count per state groups `estado_operativo` NULL and '' as one legacy group (note c).
+
+## 16. Carrier admin workspace, Phase 2E: field-contract deltas (2027-01-02, `feat/carrier-admin-gastos`; tech spec 23)
+
+No field, DocType, fixture, Web Form or Single value added or changed. What the Gastos page and the live Gastos block read and write (all existing, through the 2B-1 endpoints of tech spec 19.3):
+
+| Field | Read / written for | Rule |
+|---|---|---|
+| `Supplier.custom_gastos_fijos` (child `Gasto Fijo Transportista`: `concepto`, `descripcion`, `importe_mensual`, `notas`) | the fixed-costs form, general concepts | written only through `api.gastos.guardar_gastos_fijos` (own Supplier; another carrier 403); amounts never prefilled; a stored 0 shows empty; rows left entirely empty are not sent |
+| `Gasto Nomina Transportista` (`transportista`, `concepto` Salario / IMSS base, `descripcion`, `importe_mensual`, `notas`) | the same form, payroll concepts | System Manager only as a DocType (Ruling 5); the carrier reads and writes its own rows through the same endpoint, which presents one list |
+| `Supplier.custom_km_por_dia`, `Portal User.custom_km_por_dia`, `ENFA Settings.km_por_dia_default` | not on the page | `km_por_dia` is never sent by the page (omitted, the endpoint keeps it); it surfaces only in the Rentabilidad fallback note |
+| `Viaje.transportista`, `cotizacion_aceptada`, `status`, `estado_operativo`, `origen`, `destino`, `fecha`, `fecha_entrega`, `fecha_cierre`; `Viaje.gastos` (`Gasto Viaje.importe`) | the trips' capture state and the counts | `fletes.filas` rows (no money), `gastos.capturado_viaje` / `variable_viaje` per listed trip, the counts by query (`inicio.contar`, `inicio.viajes_con_gastos`); never `precio_cliente`, `costo_cotizado`, `precio_cotizado`, `tarifa`, `comision_monto` |
+| `Cotizacion Transportista` of the carrier's open bid (`status`, `tarifa`, `comision_estimada`) | the 4a button | read as in 2C (`cotizaciones.mi_cotizacion`: only the net while the fee is hidden); the update goes through `api.cotizaciones.cotizar` |
+
+Carries 4b, 6 and 7 change page scripts only (no field).

@@ -231,7 +231,9 @@
 // them, marked "Gastos sin guardar") and are never dropped silently: Asignar, Avanzar and Cerrar reload the page, so
 // they ask first (review F3 of PR #22, instructions-26123103). The 2C carries (instructions-27010101): an amount typed while
 // "Guardar gastos" runs is kept (the mark stays until it is saved), Caja and the dates typed but not saved make the
-// reloading actions ask too ("Datos sin guardar"), and the mark clears when the table is back to the saved rows.
+// reloading actions ask too ("Datos sin guardar"), and the mark clears when the table is back to the saved rows. The 2E
+// carries 6 / 7 (instructions-27010108): the mark of Caja and the dates is a signature against the saved values too, so a
+// value typed while "Guardar datos" runs keeps it and undoing an edit by hand clears it.
 (() => {
   const D = {{ datos | tojson }};
   const SLUG = {{ slug | tojson }};
@@ -274,10 +276,16 @@
   function marcarSucio(v) { gastosSucios = !!v; const el = $("fd-gastos-sucios"); if (el) el.hidden = !gastosSucios; }
   const revisarSucio = () => marcarSucio(firma(gastos) !== firmaGuardada);
   function marcarDatosSucios(v) { datosSucios = !!v; const el = $("fd-datos-sucios"); if (el) el.hidden = !datosSucios; }
+  // Caja and the dates (2E carries 6 / 7): their mark is the difference between what the inputs hold and what the server
+  // holds, the same rule as the table
+  const valor = (id) => { const el = $(id); return el ? el.value || "" : ""; };
+  const firmaDatos = () => JSON.stringify([valor("fd-caja"), valor("fd-carga"), valor("fd-descarga")]);
+  let firmaDatosGuardada = firmaDatos();
+  const revisarDatosSucios = () => marcarDatosSucios(firmaDatos() !== firmaDatosGuardada);
   const queHay = () => (gastosSucios && datosSucios ? "gastos y datos del viaje" : gastosSucios ? "gastos en la tabla" : "datos del viaje (caja o fechas)");
   const PISTA_SIN_GUARDAR = "Pulsa «Guardar gastos» o «Guardar datos» según corresponda (o deshaz los cambios) y vuelve a intentarlo.";
   const confirmarSinGuardar = () => (!gastosSucios && !datosSucios) || window.confirm(`Hay ${queHay()} sin guardar: al continuar la página se actualiza y se pierden. ¿Continuar sin guardarlos?`);
-  ["fd-caja", "fd-carga", "fd-descarga"].forEach((id) => { const el = $(id); if (el) { el.addEventListener("input", () => marcarDatosSucios(true)); el.addEventListener("change", () => marcarDatosSucios(true)); } });
+  ["fd-caja", "fd-carga", "fd-descarga"].forEach((id) => { const el = $(id); if (el) { el.addEventListener("input", revisarDatosSucios); el.addEventListener("change", revisarDatosSucios); } });
   function pintaGastos() {
     const ed = !!D.editable, cat = D.catalogo;
     const head = `<tr><th>Concepto</th><th>Modo</th><th>Importe</th><th>Notas</th>${ed ? "<th></th>" : ""}</tr>`;
@@ -315,8 +323,9 @@
   const saveDatos = $("fd-guardar-datos");
   if (saveDatos) saveDatos.addEventListener("click", () => {
     saveDatos.disabled = true; texto("fd-datos-msg", "Guardando…");
+    const enviada = firmaDatos();  // what the server will hold: a value typed while the save runs keeps the mark (carry 6)
     llamar("enfa_marketplace.api.gastos.guardar_gastos_viaje", { viaje: D.viaje, caja: $("fd-caja").value, fecha_carga_hora: deLocal($("fd-carga").value), fecha_descarga_hora: deLocal($("fd-descarga").value) })
-      .then(() => { marcarDatosSucios(false); return refrescar().then(() => texto("fd-datos-msg", gastosSucios ? "Datos guardados. Los gastos de la tabla siguen sin guardar." : "Datos guardados.")); })
+      .then(() => { firmaDatosGuardada = enviada; revisarDatosSucios(); return refrescar().then(() => texto("fd-datos-msg", datosSucios ? "Datos guardados; hay cambios posteriores sin guardar." : gastosSucios ? "Datos guardados. Los gastos de la tabla siguen sin guardar." : "Datos guardados.")); })
       .fail((err) => texto("fd-datos-msg", errorDe(err)))
       .always(() => { saveDatos.disabled = false; });
   });

@@ -548,7 +548,7 @@ class TestPaginas(BaseFletes):
 		self.assertNotIn(entregado.name, espera_html)
 		self.assertIn(f'href="{self.flete_url}{espera.name}"', html)
 		self.assertNotIn(otro.name, html)  # another carrier's trip never renders
-		for marca in ('id="kanban"', 'id="kb-board"', 'id="kb-vista"', 'data-vista="kanban"', "enfa_marketplace.api.fletes.mover_flete", "Próximamente", 'id="gastos"', 'id="menu-fletes"',
+		for marca in ('id="kanban"', 'id="kb-board"', 'id="kb-vista"', 'data-vista="kanban"', "enfa_marketplace.api.fletes.mover_flete", 'id="gastos"', 'id="gastos-abrir"', 'id="menu-fletes"',
 		              'data-bucket="${esc(col.bucket)}"', "hashchange", "kb-col--foco", 'a[href^="#fletes-"]', 'href="#fletes-curso"'):
 			self.assertIn(marca, html, marca)
 		self.assertNotIn("web-sidebar", html)
@@ -904,7 +904,8 @@ class TestScripts(BaseFletes):
 	"""The inline scripts run under node: a syntax check of both pages and the F3 scenario of the detail page replayed with
 	a minimal DOM (tests/flete_arnes.js): an unsaved cost row survives "Guardar datos"; Asignar and Avanzar ask before
 	reloading; the 2C carries a–c of instructions-27010101: a new row removed again clears the mark, an amount typed while the
-	save runs survives, Caja typed but not saved makes Asignar ask. Skipped when node is not on PATH."""
+	save runs survives, Caja typed but not saved makes Asignar ask; the 2E carries 6 / 7 of instructions-27010108 (Caja typed
+	while "Guardar datos" runs keeps its mark, undoing by hand clears it). Skipped when node is not on PATH."""
 
 	def setUp(self):
 		super().setUp()
@@ -988,6 +989,12 @@ class TestScripts(BaseFletes):
 		self.assertEqual((g["caja_servidor"], g["datos_sucio_visible"], g["llamadas"]), ("CAJA-2", False, [GUARDAR, FLETE]))
 		a = s["asignar_tras_guardar"]
 		self.assertEqual((a["llamadas"], a["confirmaciones"]), (["enfa_marketplace.api.conductores.asignar_conductor"], g["confirmaciones"]))
+		# 2E carries (instructions-27010108). (6) Caja typed while "Guardar datos" ran: the server holds the sent value, the input keeps
+		# the later one and the mark stays; (7) undoing by hand clears the mark, typing again sets it
+		c = s["caja_editada_durante_guardado"]
+		self.assertEqual((c["caja_servidor"], c["caja_input"], c["datos_sucio_visible"]), ("CAJA-3", "CAJA-4", True))
+		self.assertIn("posteriores sin guardar", c["msg_datos"])
+		self.assertEqual((s["caja_deshecha"]["datos_sucio_visible"], s["caja_retecleada"]["datos_sucio_visible"]), (False, True))
 
 
 def modelo_texto_roto():

@@ -42,7 +42,6 @@
   .ws-card--wide { grid-column: 1 / -1; }
   .ws-card h2 { font-size: 15px; font-weight: 700; margin: 0 0 6px; }
   .ws-card p { margin: 0; font-size: 13px; color: var(--muted); }
-  .ws-soon { display: inline-block; margin-top: 10px; font-size: 12px; color: #9a3412; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 999px; padding: 2px 10px; }
   .ws-foot { margin-top: 18px; font-size: 12px; color: var(--muted); }
   /* Cotizaciones Abiertas (Phase 2C) */
   .ws-canales { margin-top: 8px !important; }
@@ -152,14 +151,6 @@
 {%- else -%}<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>
 {%- endif -%}
 </svg>
-{%- endmacro %}
-
-{% macro placeholder(s) -%}
-      <section class="ws-card" id="{{ s.id }}">
-        <h2>{{ s.titulo | e }}</h2>
-        <p>{{ s.texto | e }}</p>
-        <span class="ws-soon">{{ _("Próximamente") }}</span>
-      </section>
 {%- endmacro %}
 
 <div class="ws" id="ws">
@@ -351,14 +342,14 @@
             <td><span class="ws-canal ws-canal--{{ q.canal | lower }}">{{ q.canal_etiqueta | e }}</span></td>
             <td><span class="ws-estado ws-estado--cot-{{ q.estado | lower }}">{{ q.estado_etiqueta | e }}</span></td>
             <td>{% if q.viaje %}{{ q.viaje | e }}{% if q.viaje_abierto %} · {{ _("Abierto") }}{% if q.cierre_txt %} <small class="ws-muted">({{ _("hasta") }} {{ q.cierre_txt | e }})</small>{% endif %}{% elif q.viaje_status %} · {{ _(q.viaje_status) }}{% endif %}{% else %}<span class="ws-muted">{{ _("Sin viaje publicado") }}</span>{% endif %}</td>
-            <td class="r ws-accion">{% if q.accion == "cotizado" %}<span class="ws-badge ws-badge--ok">{{ _("Cotizado") }}</span>{% if q.mi_cotizacion %} <small>{{ _("Ingreso por viaje") }} {{ frappe.format_value(q.mi_cotizacion.ingreso, {"fieldtype": "Currency"}) }}</small>{% endif %}{% elif q.accion == "cotizar" %}<button type="button" class="ws-btn" data-cotizar="{{ q.viaje | e }}">{{ _("Cotizar") }}</button>{% else %}—{% endif %}</td>
+            <td class="r ws-accion">{% if q.accion == "cotizado" %}<span class="ws-badge ws-badge--ok">{{ _("Cotizado") }}</span>{% if q.mi_cotizacion %} <small>{{ _("Ingreso por viaje") }} {{ frappe.format_value(q.mi_cotizacion.ingreso, {"fieldtype": "Currency"}) }}</small>{% endif %}{% if q.viaje_abierto %} <button type="button" class="ws-btn" data-modificar="{{ q.viaje | e }}">{{ _("Modificar cotización enviada") }}</button>{% endif %}{% elif q.accion == "cotizar" %}<button type="button" class="ws-btn" data-cotizar="{{ q.viaje | e }}">{{ _("Cotizar") }}</button>{% else %}—{% endif %}</td>
           </tr>
           {% endfor %}
           </tbody>
         </table></div>
         {% else %}<p class="ws-empty">{{ seccion_cotizaciones.vacio | e }}</p>{% endif %}
         <form class="ws-cotizar" id="cotizar-form" hidden>
-          <h3>{{ _("Cotizar el viaje") }} <span id="cotizar-viaje"></span></h3>
+          <h3>{{ _("Cotizar el viaje") }} <span id="cotizar-viaje"></span> <small id="cotizar-modo" class="ws-muted" hidden>{{ _("Modificas tu cotización enviada: la nueva tarifa reemplaza a la anterior.") }}</small></h3>
           <label>{{ _("Vehículo") }}<select id="cotizar-vehiculo" required>{% for v in cotizaciones.vehiculos %}<option value="{{ v.value | e }}">{{ v.label | e }}</option>{% endfor %}</select></label>
           <label>{{ _("Tarifa (MXN, sin IVA)") }}<input type="number" id="cotizar-tarifa" min="1" step="0.01" max="100000000" required placeholder="0.00"></label>
           <label>{{ _("Observaciones (opcional)") }}<input type="text" id="cotizar-obs" maxlength="500"></label>
@@ -414,7 +405,15 @@
         <div id="kb-msg"></div>
       </section>
 
-      {% for s in secciones if s.id == "gastos" %}{{ placeholder(s) }}{% endfor %}
+      {# Gastos (Phase 2E, instructions-27010108): the block is live, the last placeholder gone; the fixed-costs form and the
+         trips' capture state live on /transportista/<slug>/gastos (panel_gastos.py); the counts are queries #}
+      <section class="ws-card ws-card--wide" id="gastos">
+        <h2>{{ seccion_gastos.titulo | e }}</h2>
+        <p>{{ seccion_gastos.texto | e }}</p>
+        <p class="ws-ultima" id="gastos-fijos-resumen">{% if gastos.fijos.sin_fijos %}{{ seccion_gastos.bloque.sin_fijos | e }}{% else %}{{ seccion_gastos.bloque.fijos.format(gastos.fijos.n_capturados, gastos.fijos.n_conceptos, frappe.format_value(gastos.fijos.total_mensual, {"fieldtype": "Currency"})) | e }}{% endif %}</p>
+        <p class="ws-ultima" id="gastos-viajes-resumen">{% if gastos.viajes_total %}{{ seccion_gastos.bloque.viajes.format(gastos.viajes_capturados, gastos.viajes_sin_capturar) | e }}{% else %}{{ seccion_gastos.bloque.sin_viajes | e }}{% endif %}</p>
+        <p class="ws-nota"><a class="ws-pill" id="gastos-abrir" href="{{ gastos.url | e }}">{{ seccion_gastos.abrir | e }} →</a></p>
+      </section>
     </div>
     <p class="ws-foot">{{ _("Tus unidades, rutas, horario, cobertura, verificación y la edición de tu página siguen en") }} <a href="{{ operacion_url | e }}"><strong>{{ _("Mi operación") }}</strong></a>.</p>
   </div>
@@ -553,6 +552,11 @@
 // updated); it never accepts: the customer accepts, and the trip then appears in Fletes · En espera. The fee preview
 // (portal.comision_para_tarifa, with the slug and the chosen vehicle) shows only while mostrar_comision_transportista is
 // on; the answer of a bid carries only "Ingreso por viaje" while the fee is hidden (Option A).
+// 2E carries (instructions-27010108): 4a a row with the carrier's own open bid offers "Modificar cotización enviada" (the same
+// endpoint updates that bid; the price starts empty, never prefilled); 4b the delayed close of the form after a bid never hides
+// a form opened since, so a price typed for the next quote is not lost. PR #25 review (instructions-27010201): the bid records
+// the form opening that sent it; an answer that arrives after another opening repaints the row but skips the message and the
+// close timer (an error then names its trip), so a late answer never touches the newer form or the price typed in it.
 (() => {
   const SLUG = {{ slug | tojson }};
   const form = document.getElementById("cotizar-form");
@@ -570,18 +574,23 @@
   const llamar = (method, args) => frappe.call({ method, type: "POST", args: Object.assign({}, args, { slug: SLUG }) });
   const msg = (t) => { $("cotizar-msg").textContent = t || ""; };
   const aviso = (html) => { const el = $("cotizar-aviso"); el.hidden = !html; el.innerHTML = html || ""; };
-  let viajeActual = null, timer = null;
-  function abrir(viaje) {
-    viajeActual = viaje;
+  let viajeActual = null, timer = null, cierre = null, modificando = false, apertura = 0;  // apertura counts the form openings (4b)
+  function abrir(viaje, modificar) {
+    clearTimeout(cierre); cierre = null;  // 4b: a pending close of the last bid never hides the form opened now
+    apertura += 1;  // 4b (PR #25 review): a bid answered after this opening leaves this form alone
+    viajeActual = viaje; modificando = !!modificar;
     $("cotizar-viaje").textContent = viaje;
     $("cotizar-tarifa").value = ""; $("cotizar-obs").value = "";
+    const modo = $("cotizar-modo"); if (modo) modo.hidden = !modificando;
+    $("cotizar-enviar").textContent = modificando ? "Actualizar cotización" : "Enviar cotización";
     aviso(""); msg("");
     form.hidden = false;
     if (form.scrollIntoView) form.scrollIntoView({ behavior: "smooth", block: "nearest" });
     $("cotizar-tarifa").focus();
   }
   document.querySelectorAll("button[data-cotizar]").forEach((b) => b.addEventListener("click", () => abrir(b.dataset.cotizar)));
-  $("cotizar-cancelar").addEventListener("click", () => { form.hidden = true; viajeActual = null; });
+  document.querySelectorAll("button[data-modificar]").forEach((b) => b.addEventListener("click", () => abrir(b.dataset.modificar, true)));  // 4a
+  $("cotizar-cancelar").addEventListener("click", () => { clearTimeout(cierre); cierre = null; form.hidden = true; viajeActual = null; apertura += 1; });
   function previsualizar() {
     const tarifa = parseFloat($("cotizar-tarifa").value);
     if (!viajeActual || !(tarifa > 0)) { aviso(""); return; }
@@ -601,7 +610,11 @@
     if (!fila) return;
     const celda = fila.querySelector(".ws-accion"), estado = fila.querySelector(".ws-estado");
     const mc = r.mi_cotizacion || {};
-    if (celda) celda.innerHTML = `<span class="ws-badge ws-badge--ok">Cotizado</span>${mc.ingreso != null ? ` <small>Ingreso por viaje ${dinero(mc.ingreso)}</small>` : ""}`;
+    if (celda) {
+      celda.innerHTML = `<span class="ws-badge ws-badge--ok">Cotizado</span>${mc.ingreso != null ? ` <small>Ingreso por viaje ${dinero(mc.ingreso)}</small>` : ""}${r.fila && r.fila.viaje_abierto ? ` <button type="button" class="ws-btn" data-modificar="${esc(r.viaje)}">Modificar cotización enviada</button>` : ""}`;
+      const b = celda.querySelector ? celda.querySelector("button[data-modificar]") : null;  // 4a: the repainted row can still change the bid
+      if (b) b.addEventListener("click", () => abrir(b.dataset.modificar, true));
+    }
     if (estado && r.fila && r.fila.estado_etiqueta) { estado.textContent = r.fila.estado_etiqueta; estado.className = `ws-estado ws-estado--cot-${esc(String(r.fila.estado || "").toLowerCase())}`; }
   }
   form.addEventListener("submit", (ev) => {
@@ -611,13 +624,15 @@
     if (!(parseFloat(tarifa) > 0)) { msg("Indica una tarifa mayor que cero."); return; }
     if (!vehiculo) { msg("Elige un vehículo."); return; }
     const btn = $("cotizar-enviar"); btn.disabled = true; msg("Enviando…");
-    llamar("enfa_marketplace.api.cotizaciones.cotizar", { viaje: viajeActual, tarifa, vehiculo, observaciones: $("cotizar-obs").value })
+    const enviado = viajeActual, envio = apertura;  // 4b (PR #25 review): the trip and the form opening that send this bid
+    llamar("enfa_marketplace.api.cotizaciones.cotizar", { viaje: enviado, tarifa, vehiculo, observaciones: $("cotizar-obs").value })
       .then(({ message: r }) => {
+        pintaFila(r);  // the bid's row, whatever form is open now
+        if (apertura !== envio) return;  // 4b: another form was opened since; its message and its close are not this bid's
         msg(r.actualizada ? "Cotización actualizada." : "Cotización enviada.");
-        pintaFila(r);
-        setTimeout(() => { form.hidden = true; viajeActual = null; }, 1200);
+        cierre = setTimeout(() => { cierre = null; if (apertura === envio) { form.hidden = true; viajeActual = null; } }, 1200);  // 4b
       })
-      .fail((err) => msg(errorDe(err)))
+      .fail((err) => msg((apertura !== envio ? `Cotización de ${enviado}: ` : "") + errorDe(err)))  // an error is never lost; it names its trip when another form is open
       .always(() => { btn.disabled = false; });
   });
 })();

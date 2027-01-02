@@ -1,0 +1,264 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{# The workspace shows neither the site's top bar nor the "Powered by" footer (owner Q1 = A, PR #20 carry-over); the page
+   carries the shell of /admin (menu, header) with Gastos as the active entry. #}
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+
+{% block page_content %}
+<style>
+  .ws { --ink:#0f172a; --muted:#64748b; --line:#e5e7eb; --accent:#f97316; --soft:#f8fafc;
+        max-width: 1180px; margin: 0 auto; padding: 16px; color: var(--ink);
+        display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .ws a { color: inherit; text-decoration: none; }
+  .ws-side { border: 1px solid var(--line); border-radius: 14px; background: #fff; padding: 14px; position: sticky; top: 16px; }
+  .ws-brand { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); min-height: 52px; }
+  .ws-logo { width: 40px; height: 40px; border-radius: 10px; object-fit: contain; background: var(--soft); border: 1px solid var(--line); flex: none; }
+  .ws-brand-text { width: 40px; height: 40px; border-radius: 10px; background: var(--soft); border: 1px solid var(--line); display: grid; place-items: center; font-weight: 800; font-size: 14px; color: var(--muted); flex: none; }
+  .ws-brand-name { font-weight: 700; font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; }
+  .ws-nav { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+  .ws-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--ink); }
+  .ws-item:hover { background: var(--soft); }
+  .ws-item--activo { background: #fff7ed; color: #9a3412; }
+  .ws-ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .ws-group > summary { list-style: none; cursor: pointer; }
+  .ws-group > summary::-webkit-details-marker { display: none; }
+  .ws-group > summary::after { content: "▾"; margin-left: auto; color: var(--muted); font-size: 12px; }
+  .ws-group[open] > summary::after { content: "▴"; }
+  .ws-sub { display: block; padding: 7px 10px 7px 38px; border-radius: 8px; font-size: 13px; color: var(--muted); }
+  .ws-sub:hover { background: var(--soft); color: var(--ink); }
+  .ws-main { min-width: 0; }
+  .ws-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .ws-head h1 { font-size: 24px; font-weight: 800; margin: 0; overflow-wrap: anywhere; }
+  .ws-user { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+  .ws-avatar { width: 36px; height: 36px; border-radius: 999px; object-fit: cover; border: 1px solid var(--line); background: var(--soft); flex: none; }
+  .ws-avatar-text { width: 36px; height: 36px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); display: grid; place-items: center; font-weight: 700; font-size: 13px; color: var(--muted); flex: none; }
+  .ws-user-name { font-size: 14px; font-weight: 600; }
+  .ws-pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: #fff; white-space: nowrap; }
+  .ws-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 16px; }
+  .ws-card { border: 1px solid var(--line); border-radius: 14px; background: #fff; padding: 14px 16px; min-width: 0; scroll-margin-top: 16px; }
+  .ws-card h2 { font-size: 15px; font-weight: 700; margin: 0 0 6px; }
+  .ws-card p { margin: 0; font-size: 13px; color: var(--muted); }
+  .ws-count { display: inline-block; min-width: 22px; padding: 1px 8px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); font-size: 12px; color: var(--muted); margin-left: 6px; text-align: center; font-weight: 600; }
+  .ws-muted { color: var(--muted); }
+  .ws-warn { color: #a16207; font-size: 13px; font-weight: 600; }
+  .ws-nota { margin-top: 10px !important; font-size: 12px; }
+  .ws-empty { color: var(--muted); font-size: 13px; margin: 8px 0 0 !important; }
+  .ws-scroll { overflow-x: auto; margin-top: 10px; }
+  .ws-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .ws-table th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .ws-table td { padding: 7px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+  .ws-table td.r, .ws-table th.r { text-align: right; white-space: nowrap; }
+  .ws-table a.ws-viaje { color: #9a3412; font-weight: 700; }
+  .ws-table input, .ws-table select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; background: #fff; color: var(--ink); font-family: inherit; width: 100%; min-width: 110px; max-width: 100%; }
+  .ws-table input.ancha { min-width: 160px; }
+  .ws-estado { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; white-space: nowrap; }
+  .ws-estado--espera { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+  .ws-estado--terminado { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+  .ws-sub-estado { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .ws-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #fef3c7; color: #92400e; border: 1px solid #fde68a; white-space: nowrap; }
+  .ws-btn { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 13px; font-weight: 600; cursor: pointer; color: var(--ink); }
+  .ws-btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .ws-btn.small { padding: 3px 9px; font-size: 12px; }
+  .ws-btn:disabled { opacity: .6; cursor: default; }
+  .ws-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .ws-msg { margin-top: 10px; font-size: 13px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+  .ws-msg.ok { border-color: #a7f3d0; background: #f0fdf4; }
+  .ws-msg.bad { border-color: #fecaca; background: #fef2f2; }
+  .ws-kpis { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .ws-kpis b { display: block; font-size: 16px; color: var(--ink); }
+  @media (max-width: 767px) {
+    .ws { grid-template-columns: 1fr; gap: 14px; padding: 12px; }
+    .ws-side { position: static; }
+    .ws-nav { flex-direction: row; flex-wrap: wrap; }
+    .ws-group { flex-basis: 100%; }
+    .ws-sub { display: inline-block; padding-left: 10px; }
+    .ws-head h1 { font-size: 20px; }
+  }
+</style>
+
+{% macro icono(nombre) -%}
+<svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+{%- if nombre == "casa" -%}<path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>
+{%- elif nombre == "cotizaciones" -%}<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h6M9 16h6"/>
+{%- elif nombre == "fletes" -%}<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/>
+{%- elif nombre == "gastos" -%}<circle cx="12" cy="12" r="8"/><path d="M12 8v8M9.5 10.5h3.5a1.5 1.5 0 0 1 0 3h-2a1.5 1.5 0 0 0 0 3H15"/>
+{%- elif nombre == "cuenta" -%}<circle cx="12" cy="9" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>
+{%- else -%}<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
+
+{% set s = seccion_gastos %}
+<div class="ws" id="ws">
+  <aside class="ws-side" aria-label="{{ _('Menú del transportista') }}">
+    <div class="ws-brand">
+      {% if logo %}<img class="ws-logo" src="{{ logo | e }}" width="40" height="40" alt="{{ nombre | e }}">
+      {% else %}<span class="ws-brand-text" aria-hidden="true">{{ nombre[:2] | upper | e }}</span>{% endif %}
+      <span class="ws-brand-name">{{ nombre | e }}</span>
+    </div>
+    <nav class="ws-nav" id="ws-menu">
+      {% for item in menu %}
+        {% if item.hijos %}
+        <details class="ws-group" id="menu-{{ item.id }}" open>
+          <summary class="ws-item">{{ icono(item.icono) }}<span>{{ item.label | e }}</span></summary>
+          {% for hijo in item.hijos %}<a class="ws-sub" id="menu-{{ hijo.id }}" href="{{ hijo.href | e }}">{{ hijo.label | e }}</a>
+          {% endfor %}
+        </details>
+        {% else %}
+        <a class="ws-item{% if item.activo %} ws-item--activo{% endif %}" id="menu-{{ item.id }}" href="{{ item.href | e }}"{% if item.activo %} aria-current="page"{% endif %}>{{ icono(item.icono) }}<span>{{ item.label | e }}</span></a>
+        {% endif %}
+      {% endfor %}
+    </nav>
+  </aside>
+
+  <div class="ws-main">
+    <header class="ws-head">
+      <div>
+        <h1>{{ s.titulo | e }} · {{ nombre | e }}</h1>
+        {% if vista_staff %}<span class="ws-pill">{{ _("Vista de staff") }}</span>{% endif %}
+      </div>
+      <div class="ws-user" id="ws-usuario">
+        {% if usuario.imagen %}<img class="ws-avatar" src="{{ usuario.imagen | e }}" width="36" height="36" alt="">
+        {% else %}<span class="ws-avatar-text" aria-hidden="true">{{ usuario.iniciales | e }}</span>{% endif %}
+        <span class="ws-user-name">{{ usuario.nombre | e }}</span>
+        <a class="ws-pill" id="ws-salir" href="/logout">{{ _("Cerrar sesión") }}</a>
+      </div>
+    </header>
+
+    <div class="ws-cards">
+      {# Costos fijos (Phase 2E, instructions-27010108): the seven concepts as rows, amounts never prefilled; saved through
+         api.gastos.guardar_gastos_fijos (own Supplier only; Salario / IMSS base routed to Gasto Nomina Transportista, Ruling 5);
+         km/day is not here (owner: only the Rentabilidad fallback note names it). The rows render from the payload below. #}
+      <section class="ws-card" id="gastos-fijos">
+        <h2>{{ s.fijos.titulo | e }} <span class="ws-count" id="gf-total" title="{{ s.fijos.total | e }}">{{ frappe.format_value(datos.fijos.total_mensual, {"fieldtype": "Currency"}) }}</span></h2>
+        <p>{{ s.fijos.texto | e }}</p>
+        <div class="ws-scroll"><table class="ws-table" id="gf-tabla"></table></div>
+        <div class="ws-acciones">
+          <button type="button" class="ws-btn" id="gf-add">+ {{ s.fijos.agregar | e }}</button>
+          <button type="button" class="ws-btn primary" id="gf-guardar">{{ s.fijos.guardar | e }}</button>
+          <span class="ws-muted" id="gf-msg"></span>
+          <span class="ws-warn" id="gf-sucios" hidden>{{ s.fijos.sin_guardar | e }}</span>
+        </div>
+        <p class="ws-nota ws-muted">{{ s.fijos.nota | e }}</p>
+        <div id="gf-resultado"></div>
+      </section>
+
+      {# Gastos por viaje: the carrier's awarded trips with their capture state; the per-trip form lives on each flete detail
+         (2B-2 table, api.gastos.guardar_gastos_viaje); a Cerrado / Cancelado trip is read-only there (Ruling 4) #}
+      <section class="ws-card" id="gastos-viajes">
+        <h2>{{ s.viajes.titulo | e }} <span class="ws-count" id="gv-conteo">{{ datos.viajes.capturados }} / {{ datos.viajes.total }}</span></h2>
+        <p>{{ s.viajes.texto | e }}</p>
+        {% if datos.viajes.filas %}
+        <div class="ws-scroll"><table class="ws-table" id="gv-tabla">
+          <thead><tr><th>{{ _("Viaje") }}</th><th>{{ _("Ruta") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Estado") }}</th><th class="r">{{ _("Gastos del viaje") }}</th><th></th></tr></thead>
+          <tbody>
+          {% for f in datos.viajes.filas %}
+          <tr data-viaje="{{ f.viaje | e }}">
+            <td><a class="ws-viaje" href="{{ flete_url_base | e }}{{ f.viaje | urlencode }}#fd-costo">{{ f.viaje | e }}</a></td>
+            <td>{{ f.origen | e }} → {{ f.destino | e }}</td>
+            <td>{{ f.fecha_txt | e }}</td>
+            <td><span class="ws-estado ws-estado--{{ f.bucket }}">{{ f.estado_operativo | e }}</span>{% if f.sub_estado_etiqueta %} <span class="ws-sub-estado">{{ f.sub_estado_etiqueta | e }}</span>{% endif %}{% if not f.editable %} <span class="ws-pill">{{ _("Solo lectura") }}</span>{% endif %}</td>
+            <td class="r">{% if f.capturado %}{{ frappe.format_value(f.gastos_viaje, {"fieldtype": "Currency"}) }} <small class="ws-muted">({{ f.filas_gastos }})</small>{% else %}<span class="ws-badge">{{ s.viajes.sin_capturar | e }}</span>{% endif %}</td>
+            <td class="r"><a class="ws-pill" href="{{ flete_url_base | e }}{{ f.viaje | urlencode }}#fd-costo">{% if f.capturado or not f.editable %}{{ s.viajes.ver | e }}{% else %}{{ s.viajes.capturar | e }}{% endif %}</a></td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% if datos.viajes.truncado %}<p class="ws-empty">{{ _("Se muestran {0} de {1}.").format(datos.viajes.filas | length, datos.viajes.total) }}</p>{% endif %}
+        {% else %}<p class="ws-empty">{{ s.viajes.vacio | e }}</p>{% endif %}
+      </section>
+
+      {# Rentabilidad stays where it was wired (Inicio, 2D; the flete detail, 2B-2): the page states the rule and points there #}
+      <section class="ws-card" id="gastos-rentabilidad">
+        <h2>{{ s.rentabilidad.titulo | e }}</h2>
+        <p>{{ s.rentabilidad.texto | e }}</p>
+        <p class="ws-nota"><a class="ws-pill" id="gastos-ver-inicio" href="{{ admin_url | e }}#inicio-rentabilidad">{{ s.rentabilidad.ver | e }} →</a></p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+// Gastos (Phase 2E, instructions-27010108): the fixed-costs table of /transportista/<slug>/gastos. The server owns every
+// rule (api.gastos.guardar_gastos_fijos validates and saves the carrier's own rows, the payroll ones apart, Ruling 5); this
+// script only sends what the carrier typed and repaints from api.gastos.gastos_fijos. Amounts are never prefilled: a concept
+// without a saved row starts empty and a row left entirely empty is not sent, so only captured concepts persist; km/day is
+// not touched (omitted, the endpoint keeps it). Unsaved rows are marked as on the flete detail (F3): the mark is the
+// difference between the typed rows and the rows the server holds, so undoing by hand clears it and an amount typed while
+// the save runs keeps it until the next save. A save that succeeded while the repaint from the server failed says so (PR #25
+// review, instructions-27010201) instead of reporting a failed save, and the sent rows then count as saved.
+(() => {
+  const D = {{ datos | tojson }};
+  const SLUG = {{ slug | tojson }};
+  const $ = (id) => document.getElementById(id);
+  const tabla = $("gf-tabla");
+  if (!tabla) return;
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const dinero = (n) => (n == null ? "—" : new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(n));
+  const texto = (id, t) => { const el = $(id); if (el) el.textContent = t || ""; };
+  const caja = (id, clase, html) => { const el = $(id); if (el) el.innerHTML = html ? `<div class="ws-msg ${clase}">${html}</div>` : ""; };
+  const errorDe = (err) => {
+    try {
+      const raw = (err && err.responseJSON && err.responseJSON._server_messages) || (err && err._server_messages) || "";
+      const m = raw ? JSON.parse(raw).map((x) => { try { return JSON.parse(x).message; } catch (_) { return x; } }).join(" ") : "";
+      return (m || "No se pudieron guardar los costos fijos.").replace(/<[^>]+>/g, "");
+    } catch (_) { return "No se pudieron guardar los costos fijos."; }
+  };
+  const CONCEPTOS = D.catalogo.conceptos_fijos, NOMINA = D.catalogo.conceptos_nomina;
+  const limpia = (f) => ({ concepto: f.concepto, descripcion: f.descripcion || "", importe_mensual: f.importe_mensual === "" || f.importe_mensual == null || Number(f.importe_mensual) === 0 ? "" : Number(f.importe_mensual), notas: f.notas || "" });
+  // the saved rows in catalogue order plus one empty row for every concept without one (what the server rendered too)
+  const completar = (filas) => {
+    const por = {};
+    (filas || []).forEach((f) => { (por[f.concepto] = por[f.concepto] || []).push(f); });
+    const salida = [];
+    CONCEPTOS.forEach((c) => (por[c] || [{ concepto: c }]).forEach((f) => salida.push(limpia(f))));
+    return salida;
+  };
+  let filas = D.fijos.filas.map(limpia);
+  const firma = (fs) => JSON.stringify(fs.map((f) => [f.concepto, f.descripcion, f.importe_mensual === "" ? "" : String(Number(f.importe_mensual)), f.notas]));
+  let firmaGuardada = firma(filas);
+  const conContenido = (f) => f.importe_mensual !== "" || f.descripcion.trim() || f.notas.trim();
+  const paraEnviar = () => filas.filter(conContenido).map((f) => ({ concepto: f.concepto, descripcion: f.descripcion, importe_mensual: f.importe_mensual === "" ? "" : String(f.importe_mensual), notas: f.notas }));
+  function marcar() { const el = $("gf-sucios"); if (el) el.hidden = firma(filas) === firmaGuardada; }
+  function pinta() {
+    const head = "<tr><th>Concepto</th><th>Descripción</th><th>Importe mensual</th><th>Notas</th><th></th></tr>";
+    const body = filas.map((f, i) => `<tr data-fila="${i}"><td><select data-g="${i}" data-c="concepto">${CONCEPTOS.map((c) => `<option${c === f.concepto ? " selected" : ""}>${esc(c)}</option>`).join("")}</select>${NOMINA.includes(f.concepto) ? ' <small class="ws-muted">(nómina: solo ENFA lo lee)</small>' : ""}</td>
+        <td><input type="text" class="ancha" maxlength="140" data-g="${i}" data-c="descripcion" value="${esc(f.descripcion)}" placeholder="Opcional"></td>
+        <td><input type="number" step="0.01" min="0" max="100000000" data-g="${i}" data-c="importe_mensual" value="${esc(f.importe_mensual)}" placeholder="0.00"></td>
+        <td><input type="text" class="ancha" maxlength="500" data-g="${i}" data-c="notas" value="${esc(f.notas)}" placeholder="Opcional"></td>
+        <td><button type="button" class="ws-btn small" data-del="${i}" title="Quitar">✕</button></td></tr>`).join("");
+    tabla.innerHTML = head + body;
+  }
+  tabla.addEventListener("input", (e) => { const el = e.target; if (el.dataset.g != null) { filas[+el.dataset.g][el.dataset.c] = el.value; marcar(); } });
+  tabla.addEventListener("change", (e) => { const el = e.target; if (el.dataset.g != null) { filas[+el.dataset.g][el.dataset.c] = el.value; marcar(); } });
+  tabla.addEventListener("click", (e) => { const b = e.target.closest("button[data-del]"); if (b) { filas.splice(+b.dataset.del, 1); marcar(); pinta(); } });
+  const agregar = $("gf-add");
+  if (agregar) agregar.addEventListener("click", () => { filas.push(limpia({ concepto: CONCEPTOS[CONCEPTOS.length - 1] })); marcar(); pinta(); });
+  function refrescar(enviada) {
+    return frappe.call({ method: "enfa_marketplace.api.gastos.gastos_fijos", type: "GET", args: { slug: SLUG } })
+      .then(({ message: r }) => {
+        const servidor = completar(r.filas);
+        firmaGuardada = firma(servidor);
+        if (firma(filas) === enviada) filas = servidor;  // nothing typed while the save ran: the table is the server's rows
+        texto("gf-total", dinero(r.total_mensual));
+        marcar(); pinta();
+      });
+  }
+  const guardar = $("gf-guardar");
+  if (guardar) guardar.addEventListener("click", () => {
+    guardar.disabled = true; texto("gf-msg", "Guardando…"); caja("gf-resultado", "", "");
+    const enviada = firma(filas);
+    let guardado = false;  // PR #25 review: a failure after this flips is a failed repaint, not a failed save
+    frappe.call({ method: "enfa_marketplace.api.gastos.guardar_gastos_fijos", type: "POST", args: { slug: SLUG, filas: JSON.stringify(paraEnviar()) } })
+      .then(() => { guardado = true; firmaGuardada = enviada; marcar(); return refrescar(enviada); })  // the sent rows are saved even if the repaint fails
+      .then(() => { texto("gf-msg", ""); caja("gf-resultado", "ok", firma(filas) !== firmaGuardada ? "Costos guardados; hay cambios posteriores sin guardar." : "Costos fijos guardados."); })
+      .fail((err) => { texto("gf-msg", ""); caja("gf-resultado", guardado ? "ok" : "bad", guardado ? "Costos fijos guardados; la tabla no se pudo actualizar. Recarga la página para verla al día." : esc(errorDe(err))); })
+      .always(() => { guardar.disabled = false; });
+  });
+  pinta(); marcar();
+})();
+</script>
+{% endblock %}

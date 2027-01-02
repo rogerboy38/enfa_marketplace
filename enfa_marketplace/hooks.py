@@ -381,6 +381,7 @@ website_route_rules = [
 	{"from_route": "/transportista/<slug>/operacion", "to_route": "transportista/operacion"},
 	{"from_route": "/transportista/<slug>/admin", "to_route": "transportista/admin"},
 	{"from_route": "/transportista/<slug>/flete/<viaje>", "to_route": "transportista/flete"},
+	{"from_route": "/transportista/<slug>/gastos", "to_route": "transportista/gastos"},
 	{"from_route": "/transportista/<slug>/landing", "to_route": "transportista/landing"},
 	{"from_route": "/transportista/<slug>", "to_route": "transportista/landing"},
 ]

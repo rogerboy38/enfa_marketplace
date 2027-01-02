@@ -23,7 +23,8 @@ Phase 2A shipped the shell only. Phase 2B-2 (instructions-26123102) wires the Fl
 Kanban (fletes.py) and adds the flete detail page /transportista/<slug>/flete/<viaje>; Phase 2C (instructions-27010101)
 makes Cotizaciones Abiertas live (cotizaciones.py: the carrier's own open quotes with their channel and the "Cotizar"
 action); Phase 2D (instructions-27010104) makes Inicio a live dashboard (inicio.py: the day's summary, profitability
-only with captured costs, the PETROIntelligence fuel link, its iframe behind a flag); Gastos stays a placeholder (2E). The menu keeps the owner's
+only with captured costs, the PETROIntelligence fuel link, its iframe behind a flag); Phase 2E (instructions-27010108) makes Gastos live
+(panel_gastos.py: the page /transportista/<slug>/gastos and the block on /admin), so no placeholder is left. The menu keeps the owner's
 labels; for a user with several carriers, or for staff viewing a carrier, the Viajes Abiertos and Cotizar Viaje links
 carry ?slug= so the stock page and the bid form know which carrier acts."""
 
@@ -109,42 +110,81 @@ def usuario_actual():
 	return {"nombre": nombre, "imagen": _imagen_publica(datos.get("user_image")), "iniciales": iniciales(nombre)}
 
 
-def menu(slug, con_slug=False):
+def menu(slug, con_slug=False, pagina="admin"):
 	"""The shell menu, labels fixed by the owner (Phase 1 v2); icons are placeholders until the owner approves them.
 	Monitoreo and Vehículos stay hidden; Solicitar Viaje and Mis Viajes are customer features and never appear;
 	Viajes Abiertos and Cotizar Viaje live under Fletes; "Mi operación" keeps the vehicles and settings reachable.
 	`con_slug` (a user with several carriers, or staff): Viajes Abiertos carries ?slug= (instructions-26123102) and so
-	does Cotizar Viaje (2C: the bid form's folder script reads it and returns to /viajes-abiertos?slug= after the bid)."""
+	does Cotizar Viaje (2C: the bid form's folder script reads it and returns to /viajes-abiertos?slug= after the bid).
+	`pagina` names the page that renders the menu (2E): on /admin the blocks are anchors of the same page and Inicio is
+	the active entry; on the Gastos page the anchors point back at /admin and Gastos is the active entry."""
 	viajes_abiertos = f"/viajes-abiertos?slug={slug}" if con_slug else "/viajes-abiertos"
 	cotizar_viaje = f"/cotizar-viaje/new?slug={slug}" if con_slug else "/cotizar-viaje"
+	ancla = "" if pagina == "admin" else f"/transportista/{slug}/admin"
 	return [
-		{"id": "inicio", "label": _("Inicio"), "href": "#inicio", "icono": "casa", "activo": True},
-		{"id": "cotizaciones", "label": _("Cotizaciones Abiertas"), "href": "#cotizaciones", "icono": "cotizaciones"},
+		{"id": "inicio", "label": _("Inicio"), "href": f"{ancla}#inicio", "icono": "casa", "activo": pagina == "admin"},
+		{"id": "cotizaciones", "label": _("Cotizaciones Abiertas"), "href": f"{ancla}#cotizaciones", "icono": "cotizaciones"},
 		{
 			"id": "fletes",
 			"label": _("Fletes"),
 			"icono": "fletes",
 			"hijos": [
-				{"id": "fletes-espera", "label": _("En espera"), "href": "#fletes-espera"},
-				{"id": "fletes-curso", "label": _("En curso"), "href": "#fletes-curso"},
-				{"id": "fletes-terminado", "label": _("Terminado"), "href": "#fletes-terminado"},
+				{"id": "fletes-espera", "label": _("En espera"), "href": f"{ancla}#fletes-espera"},
+				{"id": "fletes-curso", "label": _("En curso"), "href": f"{ancla}#fletes-curso"},
+				{"id": "fletes-terminado", "label": _("Terminado"), "href": f"{ancla}#fletes-terminado"},
 				{"id": "viajes-abiertos", "label": _("Viajes Abiertos"), "href": viajes_abiertos},
 				{"id": "cotizar-viaje", "label": _("Cotizar Viaje"), "href": cotizar_viaje},
 			],
 		},
-		{"id": "gastos", "label": _("Gastos"), "href": "#gastos", "icono": "gastos"},
+		{"id": "gastos", "label": _("Gastos"), "href": f"/transportista/{slug}/gastos", "icono": "gastos", "activo": pagina == "gastos"},
 		{"id": "cuenta", "label": _("Mi cuenta"), "href": "/me", "icono": "cuenta"},
 		{"id": "operacion", "label": _("Mi operación"), "href": f"/transportista/{slug}/operacion", "icono": "operacion"},
 	]
 
 
 def secciones():
-	"""Placeholder sections of the shell (later phases: Gastos in 2E): what the block will show, no data yet. Cotizaciones
-	Abiertas is live since Phase 2C (seccion_cotizaciones, cotizaciones.py) and Inicio since Phase 2D (seccion_inicio,
-	inicio.py)."""
-	return [
-		{"id": "gastos", "titulo": _("Gastos"), "texto": _("Costos fijos del transportista y gastos por viaje; la rentabilidad se calcula solo cuando hay gastos.")},
-	]
+	"""Placeholder sections of the shell: none since Phase 2E (Cotizaciones Abiertas live since 2C, Inicio since 2D, Gastos
+	since 2E: seccion_gastos and panel_gastos.py). Kept for the template context."""
+	return []
+
+
+def seccion_gastos():
+	"""The Gastos block of /admin and the texts of the Gastos page (Phase 2E): titles, lead texts, the block's count lines
+	and the empty states; the figures come from panel_gastos."""
+	return {
+		"id": "gastos",
+		"titulo": _("Gastos"),
+		"texto": _("Costos fijos del transportista y gastos por viaje; la rentabilidad se calcula solo cuando hay gastos."),
+		"abrir": _("Abrir Gastos"),
+		"bloque": {
+			"fijos": _("Costos fijos: {0} de {1} conceptos capturados · {2} al mes."),
+			"sin_fijos": _("Costos fijos: sin capturar."),
+			"viajes": _("Viajes: {0} con gastos capturados · {1} sin capturar."),
+			"sin_viajes": _("Viajes: sin viajes adjudicados todavía."),
+		},
+		"fijos": {
+			"titulo": _("Costos fijos mensuales"),
+			"texto": _("Lo que pagas al mes aunque no haya viajes: seguro, pagos, permisos, depreciación, salario e IMSS base, otros. Es opcional; los importes empiezan vacíos y nunca se rellenan solos. Salario e IMSS base se guardan aparte y solo ENFA los lee en el escritorio."),
+			"nota": _("Un importe vacío no cuenta. Estos costos se prorratean por viaje: por días con la fecha de entrega; si no hay, por km con la nota «estimado por km; faltan fechas»."),
+			"guardar": _("Guardar costos fijos"),
+			"agregar": _("Agregar fila"),
+			"sin_guardar": _("Costos sin guardar."),
+			"total": _("Total mensual"),
+		},
+		"viajes": {
+			"titulo": _("Gastos por viaje"),
+			"texto": _("Tus viajes adjudicados y si ya tienen gastos capturados. Los gastos de cada viaje (llantas, mantenimiento, refacciones, combustible, casetas, viáticos, comidas, otro) se capturan en el detalle del flete; un viaje cerrado o cancelado ya no admite cambios."),
+			"vacio": _("Aún no tienes viajes adjudicados."),
+			"capturar": _("Capturar gastos"),
+			"ver": _("Ver gastos"),
+			"sin_capturar": _("Sin capturar"),
+		},
+		"rentabilidad": {
+			"titulo": _("Rentabilidad"),
+			"texto": _("Ingreso por viaje menos los gastos del viaje y la parte proporcional de tus costos fijos; solo en los viajes con gastos capturados, nunca estimada con datos de la plataforma. La ves en Inicio y en el detalle de cada flete."),
+			"ver": _("Ver en Inicio"),
+		},
+	}
 
 
 def seccion_inicio():
